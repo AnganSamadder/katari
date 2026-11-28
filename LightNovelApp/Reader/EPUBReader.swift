@@ -782,7 +782,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 target.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
                 return true;
                 """
-            func place() async -> Bool {
+            @MainActor func place() async -> Bool {
                 guard let page = VisiblePassage.settledPage(in: reader.view) else { return false }
                 let moved = try? await page.callAsyncJavaScript(script, arguments: ["href": chapter.href, "id": id],
                                                                 in: nil, contentWorld: .page)
