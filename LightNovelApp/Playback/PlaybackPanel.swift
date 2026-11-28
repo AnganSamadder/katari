@@ -5,6 +5,7 @@ import SwiftUI
 struct PlaybackPanel: View {
     let edition: Edition
     let store: LibraryStore
+    @AppStorage("audio.private") private var privateLockScreen = true
     @State private var player: PlaybackCoordinator?
     @Environment(\.dismiss) private var dismiss
 
@@ -32,16 +33,28 @@ struct PlaybackPanel: View {
             }
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("Playback options", systemImage: "ellipsis.circle") {
+                        Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         .onAppear {
             guard player == nil else { return }
             let session = PlaybackCoordinator(edition: edition, store: store)
+            session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
             player = session
             store.markOpened(edition)
             session.play()
         }
-        .onDisappear { player?.pause() }
+        .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
+        .onDisappear {
+            player?.close()
+            player = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
             .receive(on: RunLoop.main)) { event in
             let context = event.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext

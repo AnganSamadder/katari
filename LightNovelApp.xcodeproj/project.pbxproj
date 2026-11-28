@@ -10,6 +10,7 @@
 		104762EA66288646F656F618 /* BrandTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */; };
 		15A2D7E05D3F2646FA653822 /* EPUBTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07747B13FF9A4C802D4C2A7E /* EPUBTimeline.swift */; };
 		1A6B660A094814DF01ACC1EB /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; productRef = 51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */; };
+		24DEA841C90FEF7748850251 /* PlaybackSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */; };
 		27B849BC638D3B65CDA61924 /* LightNovelApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92665DECC4EA957658E0C900 /* LightNovelApp.swift */; };
 		2D0F1907BFD6BFCD5ACFB978 /* ShellSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */; };
 		2F998DBED91C109E7CB4F5B4 /* PlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19FD3F9D1DEF64FC9C3CB556 /* PlaybackTests.swift */; };
@@ -30,6 +31,7 @@
 		C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */; };
 		C9A379176B78E29BCAF50550 /* NativePlaybackOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */; };
 		D5B88224615CAD24A0DA795D /* EditionAnchorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02DA6920C448037EFC8AF3CA /* EditionAnchorTests.swift */; };
+		D6B50BF130F790F1BA43FD54 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AB5530FE15AFF9AE3D5BCDCB /* PrivacyInfo.xcprivacy */; };
 		DE820ABD1157E1CC78100C64 /* PlaybackPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE209C911D63852406E92850 /* PlaybackPanelTests.swift */; };
 		EBEA4C9FAA62740E0CBA62D7 /* EPUBStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A139C13BF80FF1CF7063BFAB /* EPUBStyles.swift */; };
 		EC54FE5B61DC66A9971AF0F0 /* ShelfImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08C5A457FB0C79F46384649 /* ShelfImportTests.swift */; };
@@ -72,9 +74,11 @@
 		58C1FEB45A10FA4236DBC8A1 /* EPUBMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBMarkup.swift; sourceTree = "<group>"; };
 		75AD2ED6B57D04725C49C874 /* PlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackCoordinator.swift; sourceTree = "<group>"; };
 		79C95E571F536B5F94E890F5 /* Edition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edition.swift; sourceTree = "<group>"; };
+		7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSystem.swift; sourceTree = "<group>"; };
 		92665DECC4EA957658E0C900 /* LightNovelApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightNovelApp.swift; sourceTree = "<group>"; };
 		9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandTheme.swift; sourceTree = "<group>"; };
 		A139C13BF80FF1CF7063BFAB /* EPUBStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBStyles.swift; sourceTree = "<group>"; };
+		AB5530FE15AFF9AE3D5BCDCB /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AE209C911D63852406E92850 /* PlaybackPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackPanelTests.swift; sourceTree = "<group>"; };
 		B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBImportTests.swift; sourceTree = "<group>"; };
 		BE3425BD417DACF6F9678258 /* ShelfDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfDetails.swift; sourceTree = "<group>"; };
@@ -111,6 +115,7 @@
 				170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */,
 				75AD2ED6B57D04725C49C874 /* PlaybackCoordinator.swift */,
 				E71C53F69C5DE5F989D992E0 /* PlaybackPanel.swift */,
+				7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */,
 			);
 			path = Playback;
 			sourceTree = "<group>";
@@ -177,6 +182,14 @@
 			path = EPUB;
 			sourceTree = "<group>";
 		};
+		6AEE237A4806BECFC708A19C /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AB5530FE15AFF9AE3D5BCDCB /* PrivacyInfo.xcprivacy */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		AE5FF030C986D6058756BC0F /* LightNovelApp */ = {
 			isa = PBXGroup;
 			children = (
@@ -186,6 +199,7 @@
 				67366DE18D22C3D2B9831988 /* EPUB */,
 				F178A7E012688905C73DF0EC /* Library */,
 				025A57744698B8B7B8E3987D /* Playback */,
+				6AEE237A4806BECFC708A19C /* Resources */,
 			);
 			path = LightNovelApp;
 			sourceTree = "<group>";
@@ -339,6 +353,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FFCBCA1FF7185FC04F324279 /* Assets.xcassets in Resources */,
+				D6B50BF130F790F1BA43FD54 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -411,6 +426,7 @@
 				C9A379176B78E29BCAF50550 /* NativePlaybackOutput.swift in Sources */,
 				3707ABE1825C9FDCBCD464BD /* PlaybackCoordinator.swift in Sources */,
 				EF45738DDBBD3B10DEFBFBA7 /* PlaybackPanel.swift in Sources */,
+				24DEA841C90FEF7748850251 /* PlaybackSystem.swift in Sources */,
 				3CC3AB1C7431D98EDAD50223 /* ShelfDetails.swift in Sources */,
 				9D9D49BE679CDCB90E9D657F /* ShelfView.swift in Sources */,
 			);
