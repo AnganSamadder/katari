@@ -30,7 +30,7 @@ final class EPUBReaderTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(restore.frame.width, 44)
             XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
             for control in [menu, listen, toggle, caption, app.buttons["reader.readHere"], app.buttons["reader.follow"]] {
-                XCTAssertFalse(control.isHittable)
+                XCTAssertFalse(control.exists && control.isHittable)
             }
         }
 
@@ -61,6 +61,32 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testHideAndShowControlsKeepsDeepVerticalPassageVisible() async throws {
+        let app = try await openMarkerReader(vertical: true)
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 70\n")
+        let result = app.buttons["find.passage.69"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.navigationBars["Find in book"].waitForNonExistence(timeout: 10))
+        let target = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 70 ")).firstMatch
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertGreaterThan(target.frame.height, target.frame.width)
+        menu.tap()
+        app.buttons["Hide controls"].tap()
+        let restore = app.buttons["reader.show-controls"]
+        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 70 ") })
+        restore.tap()
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 70 ") })
     }
 
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
@@ -526,14 +552,16 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
-                                            longFirstMarker: Bool = false, secondChapterOpening: String? = nil) async throws -> XCUIApplication {
+                                            longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
+                                            vertical: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
         app.launch()
         XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
         app.terminate()
-        let demo = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        let demoName = vertical ? "LanternFerryJA" : "LanternFerry"
+        let demo = try XCTUnwrap(Bundle(for: Self.self).url(forResource: demoName, withExtension: "epub"))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
         defer { try? FileManager.default.removeItem(at: url) }
         try FileManager.default.copyItem(at: demo, to: url)
@@ -541,13 +569,17 @@ final class EPUBReaderTests: XCTestCase {
         func replaceChapter(_ path: String, paragraphs: String) async throws {
             let entries = try await archive.entries()
             try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
-            let html = Data(("<html><body>" + paragraphs + "</body></html>").utf8)
+            let head = vertical ? "<head><link rel=\"stylesheet\" href=\"../Styles/book.css\"/></head>" : ""
+            let html = Data(("<html>" + head + "<body>" + paragraphs + "</body></html>").utf8)
             try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
                 html.subdata(in: Int(start)..<(Int(start) + length))
             }
         }
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
         let lines = (1...markerCount).map { index in
+            if vertical {
+                return "<p>Marker \(index) " + String(repeating: "船が岸辺に戻るのを待つ", count: 12) + "。</p>"
+            }
             let extra = longFirstMarker && index == 1 ? String(repeating: " and watch the tide", count: 35) : ""
             return "<p>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
         }
