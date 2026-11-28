@@ -98,10 +98,15 @@ final class EPUBReaderTests: XCTestCase {
             options.tap()
             XCTAssertTrue(theme.waitForExistence(timeout: 5))
         }
+        openOptions()
+        theme.tap()
+        app.buttons["Paper"].tap()
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.webViews.firstMatch.swipeUp()
         app.webViews.firstMatch.swipeUp()
         let markers = try visibleMarkers(in: app)
         XCTAssertFalse(markers.isEmpty)
+        XCTAssertFalse(markers.contains { $0.hasPrefix("Marker 1 ") })
         let middle = markers[markers.count / 2]
         openOptions()
         theme.tap()

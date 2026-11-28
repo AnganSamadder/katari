@@ -397,7 +397,11 @@ extension EPUBImportTests {
     @MainActor
     func testReaderThemeChangesRenderedColorsWithSystemAndKeepsTextSize() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
-        let edition = try await store.importBook(fixture("LanternFerry")).edition
+        let html = """
+            <html><body><p>The ferry is ready. <a style="text-decoration: none" href="ch2.xhtml">Continue</a>.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await store.importBook(source).edition
         let defaults = UserDefaults.standard
         let savedTheme = defaults.object(forKey: "reading.theme")
         let savedSize = defaults.object(forKey: "reading.scale")
@@ -416,7 +420,7 @@ extension EPUBImportTests {
         defer { window.isHidden = true; window.rootViewController = nil }
 
         func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-            let expected = [surface, ink, "130%"]
+            let expected = [surface, ink, "underline", "130%"]
             var rendered: [String]?
             let deadline = ContinuousClock.now + .seconds(12)
             repeat {
@@ -424,7 +428,8 @@ extension EPUBImportTests {
                     rendered = try? await page.evaluateJavaScript("""
                         [getComputedStyle(document.documentElement).backgroundColor,
                          getComputedStyle(document.querySelector("p")).color,
-                         getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize").trim()]
+                         getComputedStyle(document.querySelector("a[href]")).textDecorationLine,
+                         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")) + "%"]
                         """) as? [String]
                     if rendered == expected { return }
                 }
@@ -467,6 +472,7 @@ extension EPUBImportTests {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let book = ReaderBook()
+        book.applyTheme(.sepia, darkSystem: false)
         let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
@@ -513,6 +519,8 @@ extension EPUBImportTests {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
             await book.resizeText(to: scale, in: edition)
+            let surface = try await page.evaluateJavaScript("getComputedStyle(document.documentElement).backgroundColor")
+            XCTAssertEqual(surface as? String, "rgb(241, 227, 203)", "Resizing must preserve the chosen theme")
             let measured = try await glyphExtents()
             for (actual, original) in zip(measured, baseline) {
                 XCTAssertEqual(actual, original * scale, accuracy: max(2, original * scale * 0.04), "Rendered extent at \(scale)")
