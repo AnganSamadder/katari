@@ -9,6 +9,7 @@ struct PlaybackPanel: View {
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var player: PlaybackCoordinator?
     @State private var choosingVoice = false
+    @State private var showingNightstand = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -38,15 +39,7 @@ struct PlaybackPanel: View {
                             HStack(spacing: 20) { playbackOptions(for: player) }
                             VStack { playbackOptions(for: player) }
                         }
-                        if case .minutes = player.sleepTimer {
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
-                                Text(remaining.formatted(.time(pattern: .minuteSecond)))
-                                    .monospacedDigit()
-                                    .accessibilityLabel("Sleep timer remaining")
-                                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
-                            }
-                        }
+                        SleepCountdown(player: player)
                         transport(for: player)
                     }
                     .padding(.vertical, 8)
@@ -58,6 +51,9 @@ struct PlaybackPanel: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let player {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Nightstand", systemImage: "moon.fill") { showingNightstand = true }
+                    }
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("Chapters", systemImage: "list.bullet") {
                             ForEach(edition.chapters) { chapter in
@@ -75,6 +71,11 @@ struct PlaybackPanel: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .navigationDestination(isPresented: $showingNightstand) {
+                if let player {
+                    nightstand(for: player)
+                }
             }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {
@@ -116,6 +117,42 @@ struct PlaybackPanel: View {
             .frame(minHeight: 44)
     }
 
+    private func nightstand(for player: PlaybackCoordinator) -> some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Text(store.title(for: edition))
+                    .font(.title2)
+                    .multilineTextAlignment(.center)
+                playButton(for: player)
+                    .font(.largeTitle)
+                    .controlSize(.extraLarge)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.white)
+                    .foregroundStyle(.black)
+                VStack {
+                    SleepTimerMenu(player: player, inline: true)
+                    SleepCountdown(player: player)
+                }
+                Button("Exit nightstand") { showingNightstand = false }
+                    .frame(minHeight: 44)
+            }
+            .padding(32)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .tint(.white)
+        .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func playButton(for player: PlaybackCoordinator) -> some View {
+        Button(player.isPlaying ? "Pause" : "Play",
+               systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+            if player.isPlaying { player.pause() } else { player.play() }
+        }
+        .accessibilityIdentifier("player.toggle")
+    }
+
     private func transport(for player: PlaybackCoordinator) -> some View {
         HStack {
             Button("Previous passage", systemImage: "backward.end.fill") {
@@ -123,11 +160,7 @@ struct PlaybackPanel: View {
             }
             .labelStyle(.iconOnly)
             .disabled(player.position == 0)
-            Button(player.isPlaying ? "Pause" : "Play",
-                   systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
-                if player.isPlaying { player.pause() } else { player.play() }
-            }
-            .accessibilityIdentifier("player.toggle")
+            playButton(for: player)
             Button("Next passage", systemImage: "forward.end.fill") {
                 player.seek(to: player.position + 1)
             }
@@ -250,8 +283,27 @@ struct NarrationSpeedMenu: View {
     }
 }
 
+private struct SleepCountdown: View {
+    let player: PlaybackCoordinator
+
+    var body: some View {
+        if case .minutes = player.sleepTimer {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
+                Text(remaining.formatted(.time(pattern: .minuteSecond)))
+                    .monospacedDigit()
+                    .accessibilityLabel("Sleep timer remaining")
+                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
+            }
+        }
+    }
+}
+
 struct SleepTimerMenu: View {
     let player: PlaybackCoordinator
+
+    var inline = false
+    @State private var expanded = false
 
     private var title: String {
         switch player.sleepTimer {
@@ -262,14 +314,38 @@ struct SleepTimerMenu: View {
     }
 
     var body: some View {
-        Menu(title) {
-            ForEach([5, 15, 30, 60], id: \.self) { minutes in
-                Button("\(minutes) minutes") { player.setSleep(minutes: minutes) }
+        if inline {
+            Button {
+                expanded.toggle()
+            } label: {
+                Label(title, systemImage: expanded ? "chevron.up" : "chevron.down")
+                    .frame(minHeight: 44)
             }
-            Button("End of chapter") { player.sleepAtChapterEnd() }
-            Button("Turn off timer") { player.clearSleep() }
+            .accessibilityIdentifier("player.sleep")
+            .accessibilityHint(expanded ? "Hides timer options" : "Shows timer options")
+            if expanded { choices }
+        } else {
+            Menu(title) { choices }
+                .accessibilityIdentifier("player.sleep")
         }
-        .accessibilityIdentifier("player.sleep")
+    }
+
+    @ViewBuilder private var choices: some View {
+        ForEach([5, 15, 30, 60], id: \.self) { minutes in
+            choice("\(minutes) minutes") { player.setSleep(minutes: minutes) }
+        }
+        choice("End of chapter") { player.sleepAtChapterEnd() }
+        choice("Turn off timer") { player.clearSleep() }
+    }
+
+    private func choice(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            expanded = false
+        } label: {
+            Text(title)
+                .frame(minHeight: inline ? 44 : nil)
+        }
     }
 }
 

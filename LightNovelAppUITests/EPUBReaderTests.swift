@@ -266,6 +266,49 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.label, "Pause")
     }
 
+    @MainActor func testNightstandSharesPlaybackAndTimerInAShortWindow() async throws {
+        let app = try await openMarkerReader(markerCount: 3, longFirstMarker: true)
+        XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.listen"].tap()
+        let toggle = app.buttons["player.toggle"]
+        let timer = app.buttons["player.sleep"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        timer.tap()
+        app.buttons["15 minutes"].tap()
+        app.buttons["Nightstand"].tap()
+        let exit = app.buttons["Exit nightstand"]
+        XCTAssertTrue(exit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["player.chapters"].isHittable)
+        XCTAssertEqual(toggle.label, "Pause")
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertEqual(timer.label, "Sleep timer · 15 min")
+
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        timer.tap()
+        app.buttons["5 minutes"].tap()
+        XCTAssertEqual(timer.label, "Sleep timer · 5 min")
+        let countdown = app.staticTexts["Sleep timer remaining"]
+        XCTAssertTrue(countdown.exists)
+        XCTAssertTrue(try XCTUnwrap(countdown.value as? String).contains("minute"))
+        XCTAssertFalse(app.buttons["5 minutes"].exists)
+        timer.tap()
+        let chapterEnd = app.buttons["End of chapter"]
+        if !chapterEnd.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        chapterEnd.tap()
+        XCTAssertFalse(countdown.exists)
+        if !exit.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        exit.tap()
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.buttons["player.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(timer.label, "Sleep at chapter end")
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 stands")).firstMatch.exists)
+    }
+
     @MainActor func testSleepTimerInListenPanelAndReader() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let listen = app.buttons["reader.listenHere"]
