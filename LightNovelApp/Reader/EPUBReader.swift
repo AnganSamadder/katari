@@ -447,12 +447,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
         if case .bookmark = destination, !restoreFollowOnFailure {
             browsedLocation = await reader.firstVisibleElementLocator() ?? reader.currentLocation
         }
-        let restored = await showPassage(target, in: edition, reader: reader)
+        var changedChapter = false
+        let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter)
         guard navigator === reader else { return }
         let previous = player?.position ?? store.position(in: edition)
         if restored { store.setPosition(target, in: edition) }
         guard restored, store.position(in: edition) == target else {
-            if let browsedLocation, follow.attachment == attachment {
+            if restored || changedChapter, let browsedLocation, follow.attachment == attachment {
                 _ = await reader.go(to: browsedLocation)
                 guard navigator === reader else { return }
             }
@@ -482,12 +483,12 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    private func showPassage(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController) async -> Bool {
+    private func showPassage(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController,
+                             changedChapter: inout Bool) async -> Bool {
         guard let chapter = Self.startingChapter(in: reader.publication, edition: edition, position: target)
         else { return false }
         let anchor = edition.passages[target].anchor
         guard let script = try? SavedPassage.script(for: anchor) else { return false }
-        var requestedChapter = false
         // Readium's location callback and the web view can settle at different times.
         for _ in 0..<100 {
             guard navigator === reader, !Task.isCancelled else { return false }
@@ -497,8 +498,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 if href == anchor.href {
                     let shown = try? await page.evaluateJavaScript(script)
                     if shown as? Bool == true, VisiblePassage.settledPage(in: reader.view) === page { return true }
-                } else if href != nil, !requestedChapter {
-                    requestedChapter = await reader.go(to: chapter)
+                } else if href != nil, !changedChapter {
+                    changedChapter = await reader.go(to: chapter)
                 }
             }
             try? await Task.sleep(for: .milliseconds(50))

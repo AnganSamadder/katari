@@ -716,6 +716,21 @@ extension EPUBImportTests {
         XCTAssertTrue(book.ready)
         store.toggleBookmark(0, in: edition)
         store.toggleBookmark(later, in: edition)
+        var stale = edition
+        stale.passages[later].anchor.selector = "#missing-bookmark"
+
+        // A stale bookmark in this chapter must leave the reader halfway down the same block.
+        let offset = try await reader.evaluateJavaScript("""
+            document.getElementById('playing').style.minHeight = '3000px';
+            window.scrollTo({top: 550, behavior: 'instant'}); window.scrollY
+            """).get() as? Double
+        XCTAssertGreaterThan(try XCTUnwrap(offset), 100)
+        await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        let unchangedOffset = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(unchangedOffset, offset)
+
+        book.notice = nil
         await book.openBookmark(0, action: .listen, in: edition, store: store, privateLockScreen: true)
         let player = try XCTUnwrap(book.player)
         XCTAssertTrue(player.isPlaying)
@@ -733,8 +748,6 @@ extension EPUBImportTests {
         // Browse chapter two, then retry the chapter-one bookmark with an outdated selector.
         await book.go(to: edition.chapters[1])
         XCTAssertFalse(book.follow.active)
-        var stale = edition
-        stale.passages[later].anchor.selector = "#missing-bookmark"
         book.notice = nil
         await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
         XCTAssertNotNil(book.notice)
