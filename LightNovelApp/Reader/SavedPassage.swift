@@ -11,6 +11,13 @@ enum SavedPassage {
           font-size: 100% !important;
           -webkit-text-size-adjust: var(--USER__fontSize, 100%) !important;
         }
+        /* Use the requested leading without enabling Readium's other advanced typography overrides. */
+        :root[style*="--USER__lineHeight"],
+        :root[style*="--USER__lineHeight"] :where(body, section, article, main, header, footer, aside, nav,
+            address, div, p, h1, h2, h3, h4, h5, h6, figcaption, blockquote, pre, li, dt, dd, caption, td, th,
+            span, em, strong, b, i, a, code, q, u, s, small, cite, abbr, bdi, bdo):not(ruby *):not(sup *):not(sub *) {
+          line-height: var(--USER__lineHeight) !important;
+        }
         /* Custom text ink also colors links. Keep local navigation visible against every palette. */
         :root[style*="--USER__textColor"] a[href] { text-decoration-line: underline !important; }
         ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }

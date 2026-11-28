@@ -465,7 +465,7 @@ extension EPUBImportTests {
         let prose = String(repeating: text, count: vertical ? 320 : 125) + (vertical ? "。" : ".")
         let small = vertical ? "小さな活字" : "Small print"
         let html = """
-            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>p {font-size: 24px}</style></head>
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>p {font-size: 24px; line-height: 80px}</style></head>
             <body><p id="prose"><span style="font-size: 12px">\(small)</span>\(prose)</p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: vertical ? "LanternFerryJA" : "LanternFerry")
@@ -518,7 +518,7 @@ extension EPUBImportTests {
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
-            await book.resizeText(to: scale, in: edition)
+            await book.applyTextSetting(.size, value: scale, in: edition)
             let surface = try await page.evaluateJavaScript("getComputedStyle(document.documentElement).backgroundColor")
             XCTAssertEqual(surface as? String, "rgb(241, 227, 203)", "Resizing must preserve the chosen theme")
             let measured = try await glyphExtents()
@@ -531,6 +531,36 @@ extension EPUBImportTests {
             let verify = try SavedPassage.script(for: visibleCharacter, visibleIn: visible.viewport, highlight: false)
             let stayedVisible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(stayedVisible as? Bool, true, "Character \(visibleCharacter.offset) at scale \(scale)")
+        }
+        func lineAdvance() async throws -> Double {
+            let result = try await page.evaluateJavaScript("""
+                (() => {
+                  const range = new Range();
+                  range.selectNodeContents(document.querySelector("#prose").lastChild);
+                  const rects = range.getClientRects();
+                  return Math.abs(rects[3].\(vertical ? "left" : "top") - rects[2].\(vertical ? "left" : "top"));
+                })()
+                """)
+            return try XCTUnwrap(result as? Double)
+        }
+        // Measure real baseline-to-baseline (or column-to-column) distance at a nondefault font size.
+        await book.applyTextSetting(.size, value: 1.3, in: edition)
+        let initialAdvance = try await lineAdvance()
+        for spacing in [1.2, 2.2, 1.5] {
+            let before = try await settledSample()
+            let character = try XCTUnwrap(before.characterAnchor(in: edition))
+            await book.applyTextSetting(.lineSpacing, value: spacing, in: edition)
+            let advance = try await lineAdvance()
+            XCTAssertEqual(advance, initialAdvance * spacing / 1.5, accuracy: 1.5)
+            let paletteAndScale = try await page.evaluateJavaScript("""
+                [getComputedStyle(document.documentElement).backgroundColor,
+                 String(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")))]
+                """)
+            XCTAssertEqual(paletteAndScale as? [String], ["rgb(241, 227, 203)", "130"])
+            let after = try await settledSample()
+            let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) at line spacing \(spacing)")
         }
     }
 

@@ -175,17 +175,25 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testTextSizeKeepsActiveFollowAndDetachedBrowsing() async throws {
+        try await checkTextReflow(option: "Text size")
+    }
+
+    @MainActor func testLineSpacingKeepsActiveFollowAndPersistsAfterBrowsing() async throws {
+        try await checkTextReflow(option: "Line spacing")
+    }
+
+    @MainActor private func checkTextReflow(option: String) async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let menu = app.buttons["reader.chapters"]
         let toggle = app.buttons["reader.toggle"]
         let follow = app.buttons["reader.follow"]
-        func resize(reset: Bool) {
+        let resetButton = app.buttons["Reset " + option.lowercased()]
+        func edit(reset: Bool) {
             menu.tap()
-            app.buttons["Text size"].tap()
-            let resetButton = app.buttons["Reset text size"]
+            app.buttons[option].tap()
             XCTAssertTrue(resetButton.waitForExistence(timeout: 10))
             resetButton.tap()
-            if !reset { app.buttons["Increase text size"].tap() }
+            if !reset { app.buttons["Increase " + option.lowercased()].tap() }
             app.buttons["Apply"].tap()
             XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
         }
@@ -205,7 +213,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue((toggle.value as? String)?.hasPrefix("Marker 1 stands") == true)
         if follow.label == "Follow audio" { follow.tap() }
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
-        resize(reset: false)
+        edit(reset: false)
         XCTAssertEqual(toggle.label, "Pause")
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         toggle.tap()
@@ -218,11 +226,32 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertFalse(browsed.isEmpty)
         XCTAssertFalse(browsed.contains(saved))
         let marker = browsed[browsed.count / 2]
-        resize(reset: true)
+        edit(reset: true)
         XCTAssertEqual(toggle.label, "Resume")
         XCTAssertEqual(toggle.value as? String, saved)
         XCTAssertTrue(follow.isEnabled)
         XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
+        if option == "Line spacing" {
+            edit(reset: false)
+            app.terminate()
+            app.launch()
+            app.buttons["shelf.read"].tap()
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons[option].tap()
+            let spacing = app.staticTexts["reader.line-spacing"]
+            XCTAssertTrue(spacing.waitForExistence(timeout: 10))
+            XCTAssertEqual(spacing.label, "1.6×")
+            resetButton.tap()
+            XCTAssertEqual(spacing.label, "1.5×")
+            app.buttons["Cancel"].tap()
+            menu.tap()
+            app.buttons[option].tap()
+            XCTAssertEqual(spacing.label, "1.6×")
+            resetButton.tap()
+            app.buttons["Apply"].tap()
+            XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
+        }
     }
 
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
