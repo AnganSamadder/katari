@@ -395,9 +395,24 @@ extension EPUBImportTests {
 extension EPUBImportTests {
     @MainActor
     func testReaderScalesPublisherSizedTextAndKeepsVisibleCharacter() async throws {
-        let prose = String(repeating: "The ferry passed the willow trees along the shore ", count: 125) + "."
-        let html = "<html><head><style>p {font-size: 24px}</style></head><body><p id='prose'><span style='font-size: 12px'>Small print</span>\(prose)</p></body></html>"
-        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        try await checkTextSize(vertical: false)
+    }
+
+    @MainActor
+    func testReaderScalesVerticalJapaneseTextAndKeepsVisibleCharacter() async throws {
+        try await checkTextSize(vertical: true)
+    }
+
+    @MainActor
+    private func checkTextSize(vertical: Bool) async throws {
+        let text = vertical ? "柳の木が並ぶ岸辺を船が通り過ぎていく" : "The ferry passed the willow trees along the shore "
+        let prose = String(repeating: text, count: vertical ? 320 : 125) + (vertical ? "。" : ".")
+        let small = vertical ? "小さな活字" : "Small print"
+        let html = """
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>p {font-size: 24px}</style></head>
+            <body><p id="prose"><span style="font-size: 12px">\(small)</span>\(prose)</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: vertical ? "LanternFerryJA" : "LanternFerry")
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let book = ReaderBook()
@@ -412,14 +427,14 @@ extension EPUBImportTests {
         let deadline = ContinuousClock.now + .seconds(12)
         while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
         let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
-        func glyphWidths() async throws -> [Double] {
-            let widths = try await page.evaluateJavaScript("""
+        func glyphExtents() async throws -> [Double] {
+            let extents = try await page.evaluateJavaScript("""
                 [document.querySelector("#prose").lastChild, document.querySelector("#prose span").firstChild].map(node => {
                     const range = new Range(); range.setStart(node, 0); range.setEnd(node, node.parentElement.matches("span") ? 5 : 3);
-                    return range.getBoundingClientRect().width;
+                    return range.getBoundingClientRect().\(vertical ? "height" : "width");
                 })
                 """)
-            return try XCTUnwrap(widths as? [Double])
+            return try XCTUnwrap(extents as? [Double])
         }
         func settledSample() async throws -> VisiblePassage {
             let deadline = ContinuousClock.now + .seconds(3)
@@ -429,12 +444,16 @@ extension EPUBImportTests {
             XCTAssertTrue(VisiblePassage.settledPage(in: reader.view) === page)
             return try await VisiblePassage.sample(in: page)
         }
-        let baseline = try await glyphWidths()
-        _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
+        let writingMode = try await page.evaluateJavaScript("getComputedStyle(document.documentElement).writingMode") as? String
+        XCTAssertEqual(writingMode, vertical ? "vertical-rl" : "horizontal-tb")
+        let midpoint = vertical ? "window.scrollTo(-document.documentElement.scrollWidth / 2, 0)"
+                                : "window.scrollTo(0, document.documentElement.scrollHeight / 2)"
+        let baseline = try await glyphExtents()
+        _ = try await page.evaluateJavaScript(midpoint)
         let midpointDeadline = ContinuousClock.now + .seconds(4)
         var start = try await settledSample()
         while (start.characterAnchor(in: edition)?.offset ?? 0) < 2000 && ContinuousClock.now < midpointDeadline {
-            _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
+            _ = try await page.evaluateJavaScript(midpoint)
             try await Task.sleep(for: .milliseconds(60))
             start = try await settledSample()
         }
@@ -443,9 +462,9 @@ extension EPUBImportTests {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
             await book.resizeText(to: scale, in: edition)
-            let measured = try await glyphWidths()
+            let measured = try await glyphExtents()
             for (actual, original) in zip(measured, baseline) {
-                XCTAssertEqual(actual, original * scale, accuracy: max(2, original * scale * 0.04), "Rendered width at \(scale)")
+                XCTAssertEqual(actual, original * scale, accuracy: max(2, original * scale * 0.04), "Rendered extent at \(scale)")
                 if scale > 1 { XCTAssertGreaterThan(actual, original) }
                 if scale < 1 { XCTAssertLessThan(actual, original) }
             }

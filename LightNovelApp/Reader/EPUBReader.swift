@@ -160,7 +160,7 @@ struct EPUBReader: View {
                 }
             }
             .sheet(isPresented: $editingTextSize, onDismiss: {
-                if followingBeforeTextSize { book.followAudio() }
+                if followingBeforeTextSize && !book.follow.active { book.followAudio() }
                 followingBeforeTextSize = false
             }) {
                 ReaderTextSizeSheet(percent: Self.textSizePercent(fontScale)) { scale in
