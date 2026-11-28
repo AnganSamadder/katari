@@ -47,7 +47,32 @@ struct VisiblePassage: Decodable {
         return search(root)
     }
 
+    @MainActor
+    static func sample(in page: WKWebView) async throws -> Self {
+        let result = try await page.evaluateJavaScript(sample)
+        guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
     func index(in edition: Edition) -> Int? {
+        match(in: edition)?.index
+    }
+
+    func characterAnchor(in edition: Edition) -> BookAnchor? {
+        guard let hit = match(in: edition) else { return nil }
+        var anchor = edition.passages[hit.index].anchor
+        let quote = anchor.quote as NSString
+        let offset = hit.offset - anchor.offset
+        guard offset < quote.length else { return nil }
+        let range = quote.rangeOfComposedCharacterSequence(at: offset)
+        anchor.offset += range.location
+        anchor.length = range.length
+        anchor.quote = quote.substring(with: range)
+        return anchor
+    }
+
+    private func match(in edition: Edition) -> (index: Int, offset: Int)? {
         let selectors = Set(hits.map(\.selector))
         let eligible = edition.passages.indices.filter {
             let anchor = edition.passages[$0].anchor
@@ -59,7 +84,7 @@ struct VisiblePassage: Decodable {
             if let match = byBlock[hit.selector]?.first(where: {
                 let anchor = edition.passages[$0].anchor
                 return anchor.offset <= hit.offset && hit.offset - anchor.offset < anchor.length
-            }) { return match }
+            }) { return (match, hit.offset) }
         }
         return nil
     }

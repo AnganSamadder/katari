@@ -89,6 +89,107 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 70 ") })
     }
 
+    @MainActor func testTextSizeChangesRenderedProseAndPersistsUntilReset() async throws {
+        let app = try await openMarkerReader(fixedParagraphSize: true)
+        let menu = app.buttons["reader.chapters"]
+        let size = app.staticTexts["reader.text-size"]
+        func openSize() {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons["Text size"].tap()
+            XCTAssertTrue(size.waitForExistence(timeout: 10))
+        }
+
+        openSize()
+        app.buttons["Reset text size"].tap()
+        app.buttons["Apply"].tap()
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 70\n")
+        let result = app.buttons["find.passage.69"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        let paragraph = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 70 ")).firstMatch
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let originalHeight = paragraph.frame.height
+        openSize()
+        for _ in 0..<3 { app.buttons["Increase text size"].tap() }
+        XCTAssertEqual(size.label, "130%")
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
+
+        openSize()
+        XCTAssertEqual(size.label, "130%")
+        app.buttons["Reset text size"].tap()
+        app.buttons["Cancel"].tap()
+        openSize()
+        XCTAssertEqual(size.label, "130%")
+        app.buttons["Reset text size"].tap()
+        XCTAssertEqual(size.label, "100%")
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(paragraph.frame.height, originalHeight, accuracy: 2)
+    }
+
+    @MainActor func testTextSizeKeepsActiveFollowAndDetachedBrowsing() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let menu = app.buttons["reader.chapters"]
+        let toggle = app.buttons["reader.toggle"]
+        let follow = app.buttons["reader.follow"]
+        func resize(reset: Bool) {
+            menu.tap()
+            app.buttons["Text size"].tap()
+            let resetButton = app.buttons["Reset text size"]
+            XCTAssertTrue(resetButton.waitForExistence(timeout: 10))
+            resetButton.tap()
+            if !reset { app.buttons["Increase text size"].tap() }
+            app.buttons["Apply"].tap()
+            XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
+        }
+
+        // Choose the long first sentence explicitly. Listen Here can select a later, short sentence on a tall screen.
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 1 stands\n")
+        let result = app.buttons["find.passage.0"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue((toggle.value as? String)?.hasPrefix("Marker 1 stands") == true)
+        if follow.label == "Follow audio" { follow.tap() }
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        resize(reset: false)
+        XCTAssertEqual(toggle.label, "Pause")
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let saved = try XCTUnwrap(toggle.value as? String)
+        let page = app.webViews.firstMatch
+        page.swipeUp()
+        page.swipeUp()
+        let browsed = try visibleMarkers(in: app)
+        XCTAssertFalse(browsed.isEmpty)
+        XCTAssertFalse(browsed.contains(saved))
+        let marker = browsed[browsed.count / 2]
+        resize(reset: true)
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertEqual(toggle.value as? String, saved)
+        XCTAssertTrue(follow.isEnabled)
+        XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
+    }
+
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
         let app = try await openMarkerReader()
         let action = app.buttons["reader.readHere"]
@@ -553,7 +654,7 @@ final class EPUBReaderTests: XCTestCase {
 
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
-                                            vertical: Bool = false) async throws -> XCUIApplication {
+                                            vertical: Bool = false, fixedParagraphSize: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -569,8 +670,9 @@ final class EPUBReaderTests: XCTestCase {
         func replaceChapter(_ path: String, paragraphs: String) async throws {
             let entries = try await archive.entries()
             try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
-            let head = vertical ? "<head><link rel=\"stylesheet\" href=\"../Styles/book.css\"/></head>" : ""
-            let html = Data(("<html>" + head + "<body>" + paragraphs + "</body></html>").utf8)
+            let link = vertical ? "<link rel=\"stylesheet\" href=\"../Styles/book.css\"/>" : ""
+            let style = fixedParagraphSize ? "<style>p {font-size: 15px}</style>" : ""
+            let html = Data(("<html><head>" + link + style + "</head><body>" + paragraphs + "</body></html>").utf8)
             try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
                 html.subdata(in: Int(start)..<(Int(start) + length))
             }
