@@ -1283,3 +1283,88 @@ extension EPUBImportTests {
         XCTAssertTrue(plate.narrative)
     }
 }
+
+extension EPUBImportTests {
+    func testRubyCrossingSentenceBoundariesInReadingOrder() async throws {
+        let chapter = """
+            <html><body>
+            <p id="focus"><ruby>夜だ。朝だ。<rt>よるだ。あさだ。</rt></ruby></p>
+            <p id="many">🚢<ruby>海だ。空<rt>マリン。スカイ</rt>色<rt>いろ</rt></ruby>だ。</p>
+            <p id="merged">前。<ruby>海だ。空だ<rt>うみとそら</rt></ruby>よ。後。</p>
+            <p id="different"><ruby>夜だ。朝だ。<rt>よる？あさ！</rt></ruby></p>
+            </body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)], demo: "LanternFerryJA")
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        let passages = edition.passages.filter { $0.anchor.spineIndex == 0 }
+        let quotes = ["夜だ。", "朝だ。", "🚢海だ。", "空色だ。", "前。", "海だ。空だよ。", "後。", "夜だ。朝だ。"]
+        XCTAssertEqual(passages.map(\.anchor.quote), quotes)
+        XCTAssertEqual(passages.map(\.anchor.offset), [0, 3, 0, 5, 0, 2, 9, 0])
+        XCTAssertEqual(passages.map(\.anchor.length), quotes.map { $0.utf16.count })
+        XCTAssertEqual(passages.map(\.spokenText),
+                       ["よるだ。", "あさだ。", "🚢マリン。", "スカイいろだ。", "前。", "うみとそらよ。", "後。", "よる？あさ！"])
+    }
+
+    @MainActor
+    func testOlderRubyIndexRefreshKeepsLocationInsideMergedPassage() async throws {
+        let chapter = """
+            <html><body><p id="ticket">前。<ruby>夜だ。朝だ。<rt>よあけ。</rt></ruby>後。</p>
+            <p id="focus"><ruby>海だ。空だ。<rt>マリン。スカイ。</rt></ruby></p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)], demo: "LanternFerryJA")
+        let root = try staging()
+        let library = try LibraryStore(root: root) { source, directory in
+            var edition = try await EPUBImporter().prepare(source: source, in: directory)
+            let template = edition.passages[0].anchor
+            var offset = 0
+            let previous = ["前。", "夜だ。", "朝だ。", "後。"].map { quote in
+                var anchor = template
+                anchor.offset = offset
+                anchor.length = quote.utf16.count
+                anchor.quote = quote
+                offset += anchor.length
+                return Passage(anchor: anchor, spokenText: quote)
+            }
+            let remaining = edition.passages.filter { $0.anchor.selector != "#ticket" }.map { passage in
+                passage.anchor.selector == "#focus" ? Passage(anchor: passage.anchor, spokenText: passage.anchor.quote) : passage
+            }
+            edition.passages = previous + remaining
+            for index in edition.chapters.indices.dropFirst() {
+                let href = edition.chapters[index].href
+                if let first = edition.passages.firstIndex(where: { $0.anchor.href == href }) {
+                    edition.chapters[index].firstPassage = first
+                }
+            }
+            edition.renditionVersion = 3
+            return edition
+        }
+        let legacy = try await library.importBook(source).edition
+        XCTAssertTrue(library.setPosition(2, in: legacy))
+        library.setVoice("ja-fixture", in: legacy)
+        library.toggleBookmark(2, in: legacy)
+        library.toggleBookmark(5, in: legacy)
+        let reopened = try LibraryStore(root: root, importer: EPUBImporter())
+        let refresh = await reopened.editionForOpening(legacy)
+        let edition = try XCTUnwrap(refresh)
+        XCTAssertEqual(edition.passages.prefix(5).map(\.spokenText), ["前。", "よあけ。", "後。", "マリン。", "スカイ。"])
+        XCTAssertEqual(edition.passages[4].anchor, legacy.passages[5].anchor)
+        let relaunched = try LibraryStore(root: root, importer: EPUBImporter())
+        XCTAssertEqual(relaunched.positionRecovery(in: edition)?.resolution.index, 1)
+        XCTAssertEqual(relaunched.bookmarks(in: edition), [1, 4])
+        XCTAssertEqual(relaunched.voice(in: edition), "ja-fixture")
+        XCTAssertEqual(try Data(contentsOf: relaunched.files(for: edition).original), try Data(contentsOf: source))
+        XCTAssertEqual(relaunched.bookmarkRecoveries(in: edition).last?.resolution, .exact(4))
+
+        let output = PlaybackTests.Output()
+        let player = PlaybackCoordinator(edition: edition, position: relaunched.position(in: edition), output: output,
+                                         selectVoice: { relaunched.voice(in: edition) },
+                                         savePosition: { _ = relaunched.setPosition($0, in: edition) })
+        player.play()
+        XCTAssertEqual(output.spoken, ["よあけ。"])
+        XCTAssertEqual(output.voices, ["ja-fixture"])
+        output.finished?(.completed)
+        XCTAssertEqual(output.spoken, ["よあけ。", "後。"])
+        XCTAssertEqual(relaunched.position(in: edition), 2)
+        player.close()
+    }
+}

@@ -21,6 +21,59 @@ final class EPUBTimeline {
         var range: NSRange
         var pronunciation: String
     }
+    /// Keep sentence boundaries where the publisher's reading can be divided at the same punctuation.
+    /// An indivisible reading joins only the sentences that overlap its base.
+    private static func align(_ readings: [Reading], with sentences: [NSRange], source: NSString,
+                              tokenizer: NLTokenizer) -> (sentences: [NSRange], readings: [Reading]) {
+        guard !readings.isEmpty, !sentences.isEmpty else { return (sentences, []) }
+        func punctuation(_ text: String) -> String {
+            String(text.reversed().prefix(while: \.isPunctuation).reversed())
+        }
+        var aligned: [Reading] = []
+        var joined = IndexSet()
+        var first = 0
+        for reading in readings {
+            while first < sentences.count, NSMaxRange(sentences[first]) <= reading.range.location { first += 1 }
+            guard first < sentences.count else { break }
+            guard sentences[first].location < NSMaxRange(reading.range) else { continue }
+            var last = first
+            while last + 1 < sentences.count, sentences[last + 1].location < NSMaxRange(reading.range) { last += 1 }
+            let base = NSIntersectionRange(NSUnionRange(sentences[first], sentences[last]), reading.range)
+            guard first < last else {
+                aligned.append(Reading(range: base, pronunciation: reading.pronunciation))
+                continue
+            }
+
+            let bases = sentences[first...last].map { NSIntersectionRange($0, base) }
+            let pronunciation = reading.pronunciation
+            tokenizer.string = pronunciation
+            let parts = tokenizer.tokens(for: pronunciation.startIndex..<pronunciation.endIndex).map {
+                pronunciation[$0].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let matches = parts.count == bases.count && bases.indices.allSatisfy { index in
+                let ending = punctuation(source.substring(with: bases[index]))
+                return (index == bases.count - 1 || !ending.isEmpty) && ending == punctuation(parts[index])
+            }
+            if matches {
+                aligned += zip(bases, parts).map { Reading(range: $0, pronunciation: $1) }
+            } else {
+                joined.insert(integersIn: (first + 1)...last)
+                aligned.append(Reading(range: base, pronunciation: pronunciation))
+            }
+        }
+
+        guard !joined.isEmpty else { return (sentences, aligned) }
+        var groups: [NSRange] = []
+        for (index, sentence) in sentences.enumerated() {
+            if joined.contains(index) {
+                groups[groups.count - 1] = NSUnionRange(groups[groups.count - 1], sentence)
+            } else {
+                groups.append(sentence)
+            }
+        }
+        return (groups, aligned)
+    }
+
     /// Consecutive rb elements are separate bases. Adjacent unwrapped text forms one base.
     private struct RubySegment {
         private var bases: [NSRange] = []
@@ -76,17 +129,21 @@ final class EPUBTimeline {
             tokenizer.string = run
             var ranges = tokenizer.tokens(for: run.startIndex..<run.endIndex).map { NSRange($0, in: run) }
             if ranges.isEmpty { ranges = [NSRange(location: 0, length: source.length)] }
-            var readingIndex = 0
-            for range in ranges {
-                let raw = source.substring(with: range)
+            let sentences = ranges.compactMap { range -> NSRange? in
+                let raw = source.substring(with: range) as NSString
                 let quote = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !quote.isEmpty else { continue }
-                let trimmed = (raw as NSString).range(of: quote, options: .literal)
-                let display = NSRange(location: range.location + trimmed.location, length: trimmed.length)
+                guard !quote.isEmpty else { return nil }
+                let trimmed = raw.range(of: quote, options: .literal)
+                return NSRange(location: range.location + trimmed.location, length: trimmed.length)
+            }
+            let aligned = Self.align(readings, with: sentences, source: source, tokenizer: tokenizer)
+            var readingIndex = 0
+            for display in aligned.sentences {
+                let quote = source.substring(with: display)
                 var cursor = display.location
                 var spoken = ""
-                while readingIndex < readings.count, readings[readingIndex].range.location < NSMaxRange(display) {
-                    let reading = readings[readingIndex]
+                while readingIndex < aligned.readings.count, aligned.readings[readingIndex].range.location < NSMaxRange(display) {
+                    let reading = aligned.readings[readingIndex]
                     readingIndex += 1
                     guard reading.range.location >= cursor, NSMaxRange(reading.range) <= NSMaxRange(display) else { continue }
                     spoken += source.substring(with: NSRange(location: cursor, length: reading.range.location - cursor))
