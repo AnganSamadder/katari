@@ -1,4 +1,5 @@
 import Foundation
+import libxml2
 
 enum EPUBContent {
     case text(String)
@@ -67,7 +68,14 @@ func parseEPUBXML(_ data: Data) throws -> EPUBElement {
     text = text.replacingOccurrences(of: #"^\uFEFF?\s*<\?xml\s+[^?]*\?>"#, with: "", options: .regularExpression)
     text = text.replacingOccurrences(of: #"<!DOCTYPE\s+[^<>\[\]]*>"#, with: "", options: [.regularExpression, .caseInsensitive])
     guard text.range(of: "<!DOCTYPE", options: .caseInsensitive) == nil else { throw EPUBImportError.malformed }
-    text = text.replacingOccurrences(of: "&nbsp;", with: "&#160;")
+    if text.contains("&") {
+        // XHTML 1.x names come from libxml's built-in table. Keep literal XML sections untouched.
+        let entities = #/(?s:<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>)|&([A-Za-z][A-Za-z0-9]{0,31});/#
+        text = text.replacing(entities) { match in
+            guard let name = match.1, let entity = htmlEntityLookup(String(name)) else { return String(match.0) }
+            return "&#\(entity.pointee.value);"
+        }
+    }
     let parser = XMLParser(data: Data(text.utf8))
     let delegate = MarkupParser()
     parser.delegate = delegate

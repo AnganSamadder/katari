@@ -212,15 +212,25 @@ extension EPUBImportTests {
             <ncx><navMap><navPoint><navLabel><text>Return</text></navLabel><content src="ch2.xhtml"/></navPoint>
             <navPoint><navLabel><text>Departure</text></navLabel><content src="At%20the%20dock.xhtml"/></navPoint></navMap></ncx>
             """
-        let base = try await EPUBArchive(url: fixture("LanternFerry"))
-        let chapter = try await base.read("OEBPS/Text/ch1.xhtml")
+        let chapter = Data("""
+            <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+            <html xmlns="http://www.w3.org/1999/xhtml"><body>
+            <p id="ticket" title="Ticket &amp; fare &mdash; paid">A ticket&mdash;and a bell&hellip;</p>
+            <p id="literal"><![CDATA[Keep &mdash; literal.]]></p></body></html>
+            """.utf8)
         let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/toc.ncx": Data(ncx.utf8),
                                           "OEBPS/Text/At the dock.xhtml": chapter])
-        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let rendered = try await parseEPUBXML(archive.read(edition.chapters[1].href))
+        XCTAssertEqual(rendered.descendants("p").first?.attributes["title"], "Ticket & fare — paid")
         XCTAssertEqual(edition.chapters.map(\.title), ["Return", "Departure"])
         let ticket = try XCTUnwrap(edition.passages.first { $0.anchor.selector == "#ticket" })
         XCTAssertEqual(ticket.anchor.href, edition.chapters[1].href)
         XCTAssertEqual(ticket.anchor.spineIndex, 1)
+        XCTAssertEqual(ticket.anchor.quote, "A ticket—and a bell…")
+        XCTAssertTrue(edition.passages.contains { $0.anchor.quote == "Keep &mdash; literal." })
     }
 
     func testMarkupDepthLimitAndUnplacedFinalFigure() async throws {
