@@ -25,6 +25,9 @@ enum EPUBStyles {
         }.joined(separator: "; ")
     }
 
+    private static let cssNewlines: Set<Character> = ["\n", "\r", "\r\n", "\u{C}"]
+    private static let cssWhitespace = cssNewlines.union([" ", "\t"])
+
     private static func isNameCharacter(_ char: Character) -> Bool {
         !char.isASCII || char.isLetter || char.isNumber || char == "_" || char == "-"
     }
@@ -54,7 +57,7 @@ enum EPUBStyles {
                     source.formIndex(after: &index)
                 } else {
                     if name.count < 4 { name.unicodeScalars.append(UnicodeScalar(value) ?? "�") }
-                    if index < source.endIndex, " \t\r\n\u{C}".contains(source[index]) || source[index] == "\r\n" {
+                    if index < source.endIndex, cssWhitespace.contains(source[index]) {
                         source.formIndex(after: &index)
                     }
                 }
@@ -68,7 +71,7 @@ enum EPUBStyles {
     /// Unquoted URL tokens can contain literal brackets and comment markers.
     private static func unquotedURLEnd(in source: String, after opening: String.Index) -> String.Index? {
         var index = opening
-        while index < source.endIndex && source[index].isWhitespace {
+        while index < source.endIndex && cssWhitespace.contains(source[index]) {
             source.formIndex(after: &index)
         }
         guard index < source.endIndex, source[index] != "\"", source[index] != "'" else { return nil }
@@ -103,7 +106,7 @@ enum EPUBStyles {
                 }
             } else if let closing = quote {
                 token.append(char)
-                if char == closing || char.isNewline { quote = nil }
+                if char == closing || cssNewlines.contains(char) { quote = nil }
             } else if char == "\"" || char == "'" {
                 token.append(char)
                 quote = char
