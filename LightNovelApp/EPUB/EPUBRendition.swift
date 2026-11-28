@@ -131,12 +131,12 @@ final class EPUBRendition {
             guard let ref, let local = resolveEPUBPath(ref, from: path), let image = try await image(at: local) else {
                 if node.name == "svg" {
                     let roles = (node.attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
-                    let imageRole = roles.first { ["img", "presentation", "none"].contains($0) }
-                    guard !ariaHidden, imageRole != "presentation", imageRole != "none" else { return nil }
+                    // A later fallback role must not erase a publisher's named group or fragment.
+                    guard !ariaHidden, roles.first != "presentation", roles.first != "none" else { return nil }
                     if alt.isEmpty {
                         let described = node.attributes["aria-describedby"]?.contains { !$0.isWhitespace } == true
                             || node.descendants("desc").contains { !$0.trimmedText.isEmpty }
-                        guard described || imageRole == "img" else { return nil }
+                        guard described || roles.contains("img") else { return nil }
                         // CSS displays the label without adding a text node to the passage offsets.
                         attrs["role"] = "img"
                         attrs["title"] = nil

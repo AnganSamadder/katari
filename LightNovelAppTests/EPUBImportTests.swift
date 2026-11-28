@@ -1260,16 +1260,23 @@ extension EPUBImportTests {
     func testNestedSVGTitlesSurviveInTextFallbackAndRenderedArtwork() async throws {
         let chapter = """
             <html><body><p>At the harbor.</p>
-            <figure><svg><g><title>Ferry routes</title><path/></g></svg></figure>
+            <figure><svg id="harbor-map" role="group presentation"><g><title>Ferry routes</title><path/></g></svg></figure>
             <figure><svg><image href="../Images/landing.jpg"><title>The dock</title></image></svg></figure>
             <p>We boarded.</p></body></html>
             """
-        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let contents = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+            <li><a href="ch1.xhtml#harbor-map">Harbor map</a></li></ol></nav></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+                                          "OEBPS/Text/nav.xhtml": Data(contents.utf8)])
         let directory = try staging()
         let edition = try await EPUBImporter().prepare(source: source, in: directory)
         let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
         let document = try await parseEPUBXML(archive.read(edition.chapters[0].href))
         XCTAssertEqual(document.descendants("figure").first?.trimmedText, "Ferry routes")
+        let localBook = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        XCTAssertEqual(localBook.manifest.tableOfContents.first?.href, edition.chapters[0].href + "#harbor-map")
         XCTAssertEqual(document.descendants("img").first?.attributes["alt"], "The dock")
         let plate = try XCTUnwrap(edition.artwork.first)
         XCTAssertEqual(plate.alt, "The dock")
