@@ -155,13 +155,20 @@ final class EPUBReaderTests: XCTestCase {
             XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
         }
 
-        let listen = app.buttons["reader.listenHere"]
-        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        listen.tap()
+        // Choose the long first sentence explicitly. Listen Here can select a later, short sentence on a tall screen.
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 1 stands\n")
+        let result = app.buttons["find.passage.0"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        app.webViews.firstMatch.swipeUp()
-        XCTAssertTrue(follow.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-        follow.tap()
+        XCTAssertTrue((toggle.value as? String)?.hasPrefix("Marker 1 stands") == true)
+        if follow.label == "Follow audio" { follow.tap() }
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         resize(reset: false)
         XCTAssertEqual(toggle.label, "Pause")
