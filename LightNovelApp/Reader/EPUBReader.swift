@@ -364,7 +364,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     static func preferences(fontScale: Double) -> EPUBPreferences {
-        EPUBPreferences(columnCount: .one, fontSize: fontScale, publisherStyles: fontScale == 1, scroll: true, spread: .never)
+        EPUBPreferences(columnCount: .one, fontSize: fontScale, scroll: true, spread: .never)
     }
 
     func resizeText(to scale: Double, in edition: Edition) async {
@@ -374,9 +374,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard navigator === reader else { return }
         let page = VisiblePassage.settledPage(in: reader.view)
         var anchor: BookAnchor?
-        if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page),
-           let index = place.index(in: edition) {
-            anchor = edition.passages[index].anchor
+        if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page) {
+            anchor = place.characterAnchor(in: edition)
         }
         guard navigator === reader else { return }
         reader.submitPreferences(Self.preferences(fontScale: scale))

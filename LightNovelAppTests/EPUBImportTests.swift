@@ -394,6 +394,52 @@ extension EPUBImportTests {
 
 extension EPUBImportTests {
     @MainActor
+    func testReaderScalesPublisherSizedTextAndKeepsVisibleCharacter() async throws {
+        let prose = String(repeating: "The ferry passed the willow trees along the shore ", count: 125) + "."
+        let html = "<html><head><style>p {font-size: 24px}</style></head><body><p id='prose'><span style='font-size: 12px'>Small print</span>\(prose)</p></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = ReaderPageController(navigator: reader, book: book)
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
+        let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        func glyphWidths() async throws -> [Double] {
+            let widths = try await page.evaluateJavaScript("""
+                [document.querySelector("#prose").lastChild, document.querySelector("#prose span").firstChild].map(node => {
+                    const range = new Range(); range.setStart(node, 0); range.setEnd(node, 4);
+                    return range.getBoundingClientRect().width;
+                })
+                """)
+            return try XCTUnwrap(widths as? [Double])
+        }
+        let baseline = try await glyphWidths()
+        _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
+        let sample = try await VisiblePassage.sample(in: page)
+        let character = try XCTUnwrap(sample.characterAnchor(in: edition))
+        XCTAssertGreaterThan(character.offset, 500)
+        for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
+            await book.resizeText(to: scale, in: edition)
+            let measured = try await glyphWidths()
+            for (actual, original) in zip(measured, baseline) {
+                XCTAssertEqual(actual / original, scale, accuracy: 0.065)
+            }
+            let visible = try await VisiblePassage.sample(in: page)
+            let verify = try SavedPassage.script(for: character, visibleIn: visible.viewport, highlight: false)
+            let stayedVisible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(stayedVisible as? Bool, true)
+        }
+    }
+
+    @MainActor
     func testReaderRestoresTheSecondOccurrenceAfterLongChapterText() async throws {
         try await checkRestoredOccurrence(demo: "LanternFerry", lead: "The ferry waits at the landing.",
                                           prefix: "Moon 🌙. ", sentence: "The bell rang.", vertical: false)
