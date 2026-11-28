@@ -152,6 +152,31 @@ enum SavedPassage {
             const ruby = r.startContainer.parentElement.closest("ruby");
             return ruby && !whole.has(ruby);
           });
+          // The importer's UTF-16 slices use the same sentence boundaries as playback.
+          // Keep separate ranges for inline text nodes so their parent boxes are never painted.
+          for (const ruby of touched) {
+            if (whole.has(ruby)) continue;
+            for (const rt of ruby.querySelectorAll(":scope > rt[data-katari-reading-parts]")) {
+              if (rt.dataset.katariReadingBlock !== anchor.selector) continue;
+              for (const part of rt.dataset.katariReadingParts.split(" ")) {
+                const [offset, length, start, count] = part.split(":").map(Number);
+                if (offset !== anchor.offset || length !== anchor.length) continue;
+                const text = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+                let node, position = 0;
+                while (position < start + count && (node = text.nextNode())) {
+                  const from = Math.max(0, start - position);
+                  const to = Math.min(node.length, start + count - position);
+                  if (from < to) {
+                    const range = new Range();
+                    range.setStart(node, from);
+                    range.setEnd(node, to);
+                    partial.push(range);
+                  }
+                  position += node.length;
+                }
+              }
+            }
+          }
           const block = matches[0];
           let observer, preferences;
           function paintBands() {

@@ -1370,6 +1370,19 @@ extension EPUBImportTests {
 }
 
 extension EPUBImportTests {
+    @MainActor private func glyphImages(in web: WKWebView, boxes script: String) async throws -> [Data] {
+        let boxes = try await web.evaluateJavaScript(script)
+        var images: [Data] = []
+        for box in try XCTUnwrap(boxes as? [[CGFloat]]) {
+            let config = WKSnapshotConfiguration()
+            // Stay inside the glyph box; adjacent base and reading boxes can share a fractional edge.
+            config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1).integral
+            let image = try await web.takeSnapshot(configuration: config)
+            images.append(try XCTUnwrap(image.pngData()))
+        }
+        return images
+    }
+
     @MainActor func testRubyHighlightPaintsTheSelectedGlyphsAndPreservesSelection() async throws {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 420))
         let navigation = EPUBTestNavigation()
@@ -1402,39 +1415,27 @@ extension EPUBImportTests {
             let success = try await web.evaluateJavaScript(SavedPassage.script(for: anchor))
             XCTAssertEqual(success as? Bool, true)
         }
-        func pixels() async throws -> [Data] {
-            let boxes = try await web.evaluateJavaScript("glyphBoxes()")
-            var images: [Data] = []
-            for box in try XCTUnwrap(boxes as? [[CGFloat]]) {
-                let config = WKSnapshotConfiguration()
-                // Stay inside the glyph box; adjacent base and reading boxes can share a fractional edge.
-                config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1).integral
-                let image = try await web.takeSnapshot(configuration: config)
-                images.append(try XCTUnwrap(image.pngData()))
-            }
-            return images
-        }
         for mode in ["horizontal-tb", "vertical-rl"] {
             _ = try await web.evaluateJavaScript("line.style.writingMode = '\(mode)'")
             try await mark("後", at: 3)
             let bounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
-            let plain = try await pixels()
+            let plain = try await glyphImages(in: web, boxes: "glyphBoxes()")
             try await mark("夜朝", at: 1)
-            let whole = try await pixels()
+            let whole = try await glyphImages(in: web, boxes: "glyphBoxes()")
             XCTAssertNotEqual(whole[0], plain[0], mode)
             XCTAssertNotEqual(whole[1], plain[1], mode)
             XCTAssertNotEqual(whole[2], plain[2], mode)
             try await mark("朝", at: 2)
             let partialBounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
             XCTAssertEqual(partialBounds, bounds, mode)
-            let partial = try await pixels()
+            let partial = try await glyphImages(in: web, boxes: "glyphBoxes()")
             XCTAssertEqual(partial[0], plain[0], mode)
             XCTAssertNotEqual(partial[1], plain[1], mode)
             XCTAssertEqual(partial[2], plain[2], mode)
             _ = try await web.evaluateJavaScript("document.documentElement.classList.add('large')")
-            let enlarged = try await pixels()
+            let enlarged = try await glyphImages(in: web, boxes: "glyphBoxes()")
             try await mark("後", at: 3)
-            let enlargedPlain = try await pixels()
+            let enlargedPlain = try await glyphImages(in: web, boxes: "glyphBoxes()")
             XCTAssertEqual(enlarged[0], enlargedPlain[0], mode)
             XCTAssertNotEqual(enlarged[1], enlargedPlain[1], mode)
             XCTAssertEqual(enlarged[2], enlargedPlain[2], mode)
@@ -1452,6 +1453,76 @@ extension EPUBImportTests {
                 """)
             XCTAssertEqual(preserved as? Bool, true, mode)
             _ = try await web.evaluateJavaScript("getSelection().removeAllRanges()")
+        }
+    }
+}
+
+extension EPUBImportTests {
+    @MainActor func testSharedRubyHighlightFollowsTheIndexedPronunciation() async throws {
+        let chapter = """
+            <html><body><p id="line">🚢<ruby>海だ。空<rt>  <span>マリ</span>ン。 <em>スカ</em>イ  </rt>色<rt>いろ</rt></ruby>だ。後。</p>
+            <p><ruby>夜だ。朝だ。<rt data-katari-reading-parts="0:3:0:2">よあけ。</rt></ruby></p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)], demo: "LanternFerryJA")
+        let dir = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: dir)
+        let book = try await EPUBArchive(url: EditionFiles(directory: dir).rendition)
+        let document = try await book.read(edition.chapters[0].href)
+        let indexed = edition.passages.filter { $0.anchor.selector == "#line" }
+        XCTAssertEqual(indexed.map(\.spokenText), ["🚢マリン。", "スカイいろだ。", "後。"])
+        guard indexed.count == 3 else { return }
+        let root = try parseEPUBXML(document)
+        let annotations = root.descendants("rt")
+        XCTAssertEqual(annotations.compactMap { $0.attributes["data-katari-reading-parts"] }, ["0:5:2:4 5:4:7:3"])
+
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString(String(decoding: document, as: UTF8.self), baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.callAsyncJavaScript("""
+            document.head.insertAdjacentHTML('beforeend','<meta name="viewport" content="width=device-width,initial-scale=1">');
+            const style = document.createElement('style');
+            style.textContent = css + '#line { margin: 30px; width: 300px; height: 360px; font: 30px serif; } rt {font-size: 18px;}';
+            document.head.appendChild(style);
+            window.readium = {link:{href}};
+            window.line = document.querySelector('#line');
+            const reading = line.querySelector('rt');
+            window.labels = [...reading.querySelectorAll('span,em')];
+            window.markup = line.innerHTML;
+            getSelection().setBaseAndExtent(labels[1].firstChild, 1, labels[0].firstChild, 0);
+            return true;
+            """, arguments: ["href": edition.chapters[0].href, "css": SavedPassage.stylesheet], in: nil, contentWorld: .page)
+        func mark(_ index: Int) async throws {
+            let visible = try await web.evaluateJavaScript(SavedPassage.script(for: indexed[index].anchor))
+            XCTAssertEqual(visible as? Bool, true)
+        }
+        let boxes = """
+            labels.map(e => {
+              const range = new Range(); range.selectNodeContents(e);
+              const r = range.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
+            })
+            """
+        for mode in ["vertical-rl", "horizontal-tb"] {
+            _ = try await web.evaluateJavaScript("line.style.writingMode = '\(mode)'")
+            try await mark(2)
+            let inactive = try await glyphImages(in: web, boxes: boxes)
+            guard inactive.count == 2 else { return XCTFail("Expected both parts of the publisher reading") }
+            try await mark(0)
+            let first = try await glyphImages(in: web, boxes: boxes)
+            XCTAssertNotEqual(first[0], inactive[0], mode)
+            XCTAssertEqual(first[1], inactive[1], mode)
+            try await mark(1)
+            let second = try await glyphImages(in: web, boxes: boxes)
+            XCTAssertEqual(second[0], inactive[0], mode)
+            XCTAssertNotEqual(second[1], inactive[1], mode)
+            try await mark(2)
+            let preserved = try await web.evaluateJavaScript("""
+                line.innerHTML === markup && getSelection().anchorNode === labels[1].firstChild &&
+                getSelection().anchorOffset === 1 && getSelection().focusNode === labels[0].firstChild &&
+                getSelection().focusOffset === 0
+                """)
+            XCTAssertEqual(preserved as? Bool, true, mode)
         }
     }
 }

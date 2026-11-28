@@ -8,7 +8,7 @@ enum EPUBContent {
 
 final class EPUBElement {
     let name: String
-    let attributes: [String: String]
+    var attributes: [String: String]
     let declaredEPUBType: String?
     var children: [EPUBContent] = []
     init(_ name: String, _ attributes: [String: String] = [:], declaredEPUBType: String? = nil) {
