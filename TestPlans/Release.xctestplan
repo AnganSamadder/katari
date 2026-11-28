@@ -1,0 +1,36 @@
+{
+  "configurations": [
+    {
+      "id": "39EE48BD-FA09-4B5D-90B0-B3DB02589A59",
+      "name": "Release",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "targetForVariableExpansion": {
+      "containerPath": "container:LightNovelApp.xcodeproj",
+      "identifier": "DF898F996A15BA818C705FE4",
+      "name": "LightNovelApp"
+    },
+    "testTimeoutsEnabled": true
+  },
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:LightNovelApp.xcodeproj",
+        "identifier": "A653243E27178D39080DA017",
+        "name": "LightNovelAppTests"
+      },
+      "parallelizable": false
+    },
+    {
+      "target": {
+        "containerPath": "container:LightNovelApp.xcodeproj",
+        "identifier": "572AE9FAAB890158C65BCF87",
+        "name": "LightNovelAppUITests"
+      },
+      "parallelizable": false
+    }
+  ],
+  "version": 1
+}

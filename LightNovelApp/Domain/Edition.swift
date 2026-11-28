@@ -1,0 +1,57 @@
+import Foundation
+
+struct BookAnchor: Codable, Hashable, Sendable, Identifiable {
+    var editionID: String
+    var href: String
+    var spineIndex: Int
+    /// CSS selector within the publisher document for the containing block.
+    var selector: String
+    /// UTF-16 offsets in the block's base text (ruby annotations excluded).
+    var offset: Int
+    var length: Int
+    var quote: String
+    var version: Int = 1
+    var id: String { "\(version):\(editionID):\(spineIndex):\(selector):\(offset):\(length)" }
+}
+
+struct Passage: Codable, Hashable, Sendable, Identifiable {
+    var anchor: BookAnchor
+    var spokenText: String
+    var id: String { anchor.id }
+}
+
+struct BookChapter: Codable, Hashable, Sendable, Identifiable {
+    var href: String
+    var title: String
+    var firstPassage: Int
+    var id: String { href }
+}
+
+struct ArtOccurrence: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var editionID: String
+    /// Index of the first passage at which this occurrence is safe to reveal.
+    var reachedAt: Int?
+    /// Safe relative resource path in the edition's Resources directory.
+    var resourcePath: String
+    var alt: String
+    var narrative: Bool
+}
+
+struct Edition: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var title: String
+    var author: String
+    var language: String
+    var chapters: [BookChapter]
+    var passages: [Passage]
+    var artwork: [ArtOccurrence]
+}
+
+struct EditionFiles: Sendable {
+    let directory: URL
+    var original: URL { directory.appendingPathComponent("original.epub") }
+    /// Local, script-free, network-independent EPUB consumed by Readium.
+    var rendition: URL { directory.appendingPathComponent("reader.epub") }
+    var resources: URL { directory.appendingPathComponent("Resources", isDirectory: true) }
+}

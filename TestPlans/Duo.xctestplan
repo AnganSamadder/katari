@@ -1,0 +1,28 @@
+{
+  "configurations": [
+    {
+      "id": "E4D33C1E-D91C-41AD-B9E1-AC1B602B371E",
+      "name": "Duo",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "targetForVariableExpansion": {
+      "containerPath": "container:LightNovelApp.xcodeproj",
+      "identifier": "DF898F996A15BA818C705FE4",
+      "name": "LightNovelApp"
+    },
+    "testTimeoutsEnabled": true
+  },
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:LightNovelApp.xcodeproj",
+        "identifier": "572AE9FAAB890158C65BCF87",
+        "name": "LightNovelAppUITests"
+      },
+      "parallelizable": false
+    }
+  ],
+  "version": 1
+}

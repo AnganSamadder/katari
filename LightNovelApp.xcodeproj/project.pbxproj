@@ -1,0 +1,728 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		104762EA66288646F656F618 /* BrandTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */; };
+		1A6B660A094814DF01ACC1EB /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; productRef = 51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */; };
+		27B849BC638D3B65CDA61924 /* LightNovelApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92665DECC4EA957658E0C900 /* LightNovelApp.swift */; };
+		2D0F1907BFD6BFCD5ACFB978 /* ShellSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */; };
+		5E6BBBB9573A5F0B8606757D /* Edition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C95E571F536B5F94E890F5 /* Edition.swift */; };
+		6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = 6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */; };
+		9C778C1C72B56D395482B220 /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; productRef = 819E39CC0813E94C51E53DE1 /* ReadiumShared */; };
+		C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */; };
+		D5B88224615CAD24A0DA795D /* EditionAnchorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02DA6920C448037EFC8AF3CA /* EditionAnchorTests.swift */; };
+		EEA16640152491B5EF9A8007 /* ReadiumZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 856089FBE2BE9FC649D795D8 /* ReadiumZIPFoundation */; };
+		F1860AE862866F9F326A3981 /* BrandConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CFA1665610ACEBB3919D4A3 /* BrandConfig.swift */; };
+		FFCBCA1FF7185FC04F324279 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2963CCD5265B09CECC20CF0D /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		72C1E52640362C084ADD850E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 32D4797B24EB35C4A3FC0960 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DF898F996A15BA818C705FE4;
+			remoteInfo = LightNovelApp;
+		};
+		7D9D4282BBDD1E7570EE1794 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 32D4797B24EB35C4A3FC0960 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DF898F996A15BA818C705FE4;
+			remoteInfo = LightNovelApp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		02DA6920C448037EFC8AF3CA /* EditionAnchorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditionAnchorTests.swift; sourceTree = "<group>"; };
+		1CFA1665610ACEBB3919D4A3 /* BrandConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandConfig.swift; sourceTree = "<group>"; };
+		2963CCD5265B09CECC20CF0D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSmokeTests.swift; sourceTree = "<group>"; };
+		79C95E571F536B5F94E890F5 /* Edition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edition.swift; sourceTree = "<group>"; };
+		92665DECC4EA957658E0C900 /* LightNovelApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightNovelApp.swift; sourceTree = "<group>"; };
+		9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandTheme.swift; sourceTree = "<group>"; };
+		BF91B1A6F5DBAC23EDC356DD /* LightNovelAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LightNovelAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D9CF525E9E153688A7C2BA36 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		DCE00583536393E8F1688265 /* LightNovelApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LightNovelApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		E063A2943494B19C22AC181C /* LightNovelAppUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LightNovelAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A53380DD8FA7E324DF2C67E1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9C778C1C72B56D395482B220 /* ReadiumShared in Frameworks */,
+				6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */,
+				1A6B660A094814DF01ACC1EB /* ReadiumStreamer in Frameworks */,
+				C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */,
+				EEA16640152491B5EF9A8007 /* ReadiumZIPFoundation in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0A243E81ABF21631D5961D9E /* LightNovelAppTests */ = {
+			isa = PBXGroup;
+			children = (
+				02DA6920C448037EFC8AF3CA /* EditionAnchorTests.swift */,
+			);
+			path = LightNovelAppTests;
+			sourceTree = "<group>";
+		};
+		26C3F29A965AC2E64EDE3345 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DCE00583536393E8F1688265 /* LightNovelApp.app */,
+				BF91B1A6F5DBAC23EDC356DD /* LightNovelAppTests.xctest */,
+				E063A2943494B19C22AC181C /* LightNovelAppUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		28607ABCB851AC3537B31E06 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				92665DECC4EA957658E0C900 /* LightNovelApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		28F2F3F1B7D27ACD66BEFE7A /* LightNovelAppUITests */ = {
+			isa = PBXGroup;
+			children = (
+				486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */,
+			);
+			path = LightNovelAppUITests;
+			sourceTree = "<group>";
+		};
+		35D229D1131E5ADADB75C81C /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */,
+				D9CF525E9E153688A7C2BA36 /* Release.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		AE5FF030C986D6058756BC0F /* LightNovelApp */ = {
+			isa = PBXGroup;
+			children = (
+				28607ABCB851AC3537B31E06 /* App */,
+				F0D288DCC4C5BFB3F4C009D8 /* Brand */,
+				FFD5D480835C86CFACB02B5A /* Domain */,
+			);
+			path = LightNovelApp;
+			sourceTree = "<group>";
+		};
+		C6DEA2749C3698AB1D60B32A = {
+			isa = PBXGroup;
+			children = (
+				35D229D1131E5ADADB75C81C /* Config */,
+				AE5FF030C986D6058756BC0F /* LightNovelApp */,
+				0A243E81ABF21631D5961D9E /* LightNovelAppTests */,
+				28F2F3F1B7D27ACD66BEFE7A /* LightNovelAppUITests */,
+				26C3F29A965AC2E64EDE3345 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F0D288DCC4C5BFB3F4C009D8 /* Brand */ = {
+			isa = PBXGroup;
+			children = (
+				2963CCD5265B09CECC20CF0D /* Assets.xcassets */,
+				1CFA1665610ACEBB3919D4A3 /* BrandConfig.swift */,
+				9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */,
+			);
+			path = Brand;
+			sourceTree = "<group>";
+		};
+		FFD5D480835C86CFACB02B5A /* Domain */ = {
+			isa = PBXGroup;
+			children = (
+				79C95E571F536B5F94E890F5 /* Edition.swift */,
+			);
+			path = Domain;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		572AE9FAAB890158C65BCF87 /* LightNovelAppUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3F1F0E99CB09AAE2D0C94F9E /* Build configuration list for PBXNativeTarget "LightNovelAppUITests" */;
+			buildPhases = (
+				5D45E675F5742E15F5BE646A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				15E4D40A343458524FFC9849 /* PBXTargetDependency */,
+			);
+			name = LightNovelAppUITests;
+			packageProductDependencies = (
+			);
+			productName = LightNovelAppUITests;
+			productReference = E063A2943494B19C22AC181C /* LightNovelAppUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A653243E27178D39080DA017 /* LightNovelAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1CB28D2C37E4E7072414BCC6 /* Build configuration list for PBXNativeTarget "LightNovelAppTests" */;
+			buildPhases = (
+				6D00A93B4566E35D78FE52A0 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				79715607F73D571B1AC00908 /* PBXTargetDependency */,
+			);
+			name = LightNovelAppTests;
+			packageProductDependencies = (
+			);
+			productName = LightNovelAppTests;
+			productReference = BF91B1A6F5DBAC23EDC356DD /* LightNovelAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		DF898F996A15BA818C705FE4 /* LightNovelApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 92FB865DCFBC5D6C5EC49070 /* Build configuration list for PBXNativeTarget "LightNovelApp" */;
+			buildPhases = (
+				5448D7421EE9E9AAEF10631B /* Sources */,
+				71241E3C56D3B0E5FCF92B46 /* Resources */,
+				A53380DD8FA7E324DF2C67E1 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LightNovelApp;
+			packageProductDependencies = (
+				819E39CC0813E94C51E53DE1 /* ReadiumShared */,
+				6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */,
+				51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */,
+				9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */,
+				856089FBE2BE9FC649D795D8 /* ReadiumZIPFoundation */,
+			);
+			productName = LightNovelApp;
+			productReference = DCE00583536393E8F1688265 /* LightNovelApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		32D4797B24EB35C4A3FC0960 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					572AE9FAAB890158C65BCF87 = {
+						TestTargetID = DF898F996A15BA818C705FE4;
+					};
+				};
+			};
+			buildConfigurationList = 75C205F5B1033B78F2B13C18 /* Build configuration list for PBXProject "LightNovelApp" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = C6DEA2749C3698AB1D60B32A;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */,
+				D637FC20BEED8F3593B3E4ED /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 26C3F29A965AC2E64EDE3345 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				DF898F996A15BA818C705FE4 /* LightNovelApp */,
+				A653243E27178D39080DA017 /* LightNovelAppTests */,
+				572AE9FAAB890158C65BCF87 /* LightNovelAppUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		71241E3C56D3B0E5FCF92B46 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FFCBCA1FF7185FC04F324279 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5448D7421EE9E9AAEF10631B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1860AE862866F9F326A3981 /* BrandConfig.swift in Sources */,
+				104762EA66288646F656F618 /* BrandTheme.swift in Sources */,
+				5E6BBBB9573A5F0B8606757D /* Edition.swift in Sources */,
+				27B849BC638D3B65CDA61924 /* LightNovelApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5D45E675F5742E15F5BE646A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2D0F1907BFD6BFCD5ACFB978 /* ShellSmokeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6D00A93B4566E35D78FE52A0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5B88224615CAD24A0DA795D /* EditionAnchorTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		15E4D40A343458524FFC9849 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DF898F996A15BA818C705FE4 /* LightNovelApp */;
+			targetProxy = 7D9D4282BBDD1E7570EE1794 /* PBXContainerItemProxy */;
+		};
+		79715607F73D571B1AC00908 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DF898F996A15BA818C705FE4 /* LightNovelApp */;
+			targetProxy = 72C1E52640362C084ADD850E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		182DF2E4E2CCC94BA3108899 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LightNovelApp;
+			};
+			name = Debug;
+		};
+		308D90F7AE5E38276E5A8E4C /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D9CF525E9E153688A7C2BA36 /* Release.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+		30D25101DBA3739740BB2DDF /* ReleaseQA */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = ReleaseQA;
+		};
+		4FBFA54F5BD8D7FBFE878634 /* ReleaseQA */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_QA";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = ReleaseQA;
+		};
+		529E3F61560696A72AECE78F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG READER_QA";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		632DC8EE34541BE90C0C24B9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LightNovelApp;
+			};
+			name = Release;
+		};
+		B08B2A066762BC269BE550D4 /* ReleaseQA */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D9CF525E9E153688A7C2BA36 /* Release.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+			};
+			name = ReleaseQA;
+		};
+		C155C6190E205EBCA8D28FC6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		CB94AF724CE34B3A0C343293 /* ReleaseQA */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LightNovelApp;
+			};
+			name = ReleaseQA;
+		};
+		CF86A9F8741AA42516B0F954 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = Release;
+		};
+		D91EBF605BEF1411AF68FE6F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		DF5DCE9CC07134D2F4ECD705 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1CB28D2C37E4E7072414BCC6 /* Build configuration list for PBXNativeTarget "LightNovelAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DF5DCE9CC07134D2F4ECD705 /* Debug */,
+				CF86A9F8741AA42516B0F954 /* Release */,
+				30D25101DBA3739740BB2DDF /* ReleaseQA */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3F1F0E99CB09AAE2D0C94F9E /* Build configuration list for PBXNativeTarget "LightNovelAppUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				182DF2E4E2CCC94BA3108899 /* Debug */,
+				632DC8EE34541BE90C0C24B9 /* Release */,
+				CB94AF724CE34B3A0C343293 /* ReleaseQA */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		75C205F5B1033B78F2B13C18 /* Build configuration list for PBXProject "LightNovelApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				529E3F61560696A72AECE78F /* Debug */,
+				D91EBF605BEF1411AF68FE6F /* Release */,
+				4FBFA54F5BD8D7FBFE878634 /* ReleaseQA */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		92FB865DCFBC5D6C5EC49070 /* Build configuration list for PBXNativeTarget "LightNovelApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C155C6190E205EBCA8D28FC6 /* Debug */,
+				308D90F7AE5E38276E5A8E4C /* Release */,
+				B08B2A066762BC269BE550D4 /* ReleaseQA */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/readium/swift-toolkit.git";
+			requirement = {
+				kind = exactVersion;
+				version = 3.11.1;
+			};
+		};
+		D637FC20BEED8F3593B3E4ED /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/readium/ZIPFoundation.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.0.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
+			productName = ReadiumStreamer;
+		};
+		6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
+			productName = ReadiumNavigator;
+		};
+		819E39CC0813E94C51E53DE1 /* ReadiumShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
+			productName = ReadiumShared;
+		};
+		856089FBE2BE9FC649D795D8 /* ReadiumZIPFoundation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D637FC20BEED8F3593B3E4ED /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
+			productName = ReadiumZIPFoundation;
+		};
+		9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
+			productName = ReadiumAdapterGCDWebServer;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 32D4797B24EB35C4A3FC0960 /* Project object */;
+}

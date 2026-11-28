@@ -1,0 +1,89 @@
+name: LightNovelApp
+options:
+  deploymentTarget:
+    iOS: '27.1'
+  xcodeVersion: '27.2'
+configs:
+  Debug: debug
+  Release: release
+  ReleaseQA: release
+packages:
+  Readium:
+    url: https://github.com/readium/swift-toolkit.git
+    exactVersion: 3.11.1
+  ReadiumZIP:
+    url: https://github.com/readium/ZIPFoundation.git
+    from: 3.0.1
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1'
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) DEBUG READER_QA'
+    ReleaseQA:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) READER_QA'
+      ENABLE_TESTABILITY: YES
+targets:
+  LightNovelApp:
+    type: application
+    platform: iOS
+    sources: [LightNovelApp]
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+      ReleaseQA: Config/Release.xcconfig
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    dependencies:
+      - package: Readium
+        product: ReadiumShared
+      - package: Readium
+        product: ReadiumNavigator
+      - package: Readium
+        product: ReadiumStreamer
+      - package: Readium
+        product: ReadiumAdapterGCDWebServer
+      - package: ReadiumZIP
+        product: ReadiumZIPFoundation
+  LightNovelAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [LightNovelAppTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LightNovelApp
+  LightNovelAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LightNovelAppUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.uitests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LightNovelApp
+schemes:
+  LightNovelApp:
+    build:
+      targets:
+        LightNovelApp: all
+    test:
+      targets: [LightNovelAppTests, LightNovelAppUITests]
+      testPlans:
+        - path: TestPlans/Core.xctestplan
+          defaultPlan: true
+        - path: TestPlans/Duo.xctestplan
+        - path: TestPlans/Release.xctestplan
