@@ -25,14 +25,65 @@ enum EPUBStyles {
         }.joined(separator: "; ")
     }
 
+    /// Return complete, flat CSS blocks. Statement at-rules and nested blocks
+    /// are discarded as units so their contents cannot become top-level rules.
+    private static func flatRules(in source: String) -> [(String, String)] {
+        var rules: [(String, String)] = []
+        var token = ""
+        var selector = ""
+        var braces = 0
+        var nested = false
+        var groups = 0
+        var quote: Character?
+        var index = source.startIndex
+        while index < source.endIndex {
+            let char = source[index]
+            source.formIndex(after: &index)
+            if char == "\\" {
+                token.append(char)
+                if index < source.endIndex {
+                    token.append(source[index])
+                    source.formIndex(after: &index)
+                }
+            } else if let closing = quote {
+                token.append(char)
+                if char == closing { quote = nil }
+            } else if char == "\"" || char == "'" {
+                token.append(char)
+                quote = char
+            } else if char == "/", index < source.endIndex, source[index] == "*" {
+                source.formIndex(after: &index)
+                guard let end = source[index...].range(of: "*/") else { break }
+                index = end.upperBound
+            } else if char == "(" || char == "[" {
+                groups += 1
+                token.append(char)
+            } else if char == ")" || char == "]" {
+                groups = max(0, groups - 1)
+                token.append(char)
+            } else if groups == 0 && char == "{" {
+                if braces == 0 { selector = token.trimmingCharacters(in: .whitespacesAndNewlines) }
+                else { nested = true }
+                braces += 1
+                token = ""
+            } else if groups == 0 && char == "}" {
+                if braces == 1 {
+                    if !nested { rules.append((selector, token)) }
+                    nested = false
+                }
+                braces = max(0, braces - 1)
+                token = ""
+            } else if groups == 0 && braces == 0 && char == ";" {
+                token = ""
+            } else {
+                token.append(char)
+            }
+        }
+        return rules
+    }
+
     static func sheet(_ input: String, at document: String, fonts: [String: String]) -> String {
-        let source = input.replacingOccurrences(of: #"/\*[\s\S]*?\*/"#, with: "", options: .regularExpression)
-        let rules = source.split(separator: "}")
-        return rules.compactMap { rule -> String? in
-            let pieces = rule.split(separator: "{", omittingEmptySubsequences: false)
-            guard pieces.count == 2 else { return nil }
-            let selector = pieces[0].trimmingCharacters(in: .whitespacesAndNewlines)
-            let body = String(pieces[1])
+        flatRules(in: input).compactMap { selector, body -> String? in
             var style = declarations(body)
             if selector.lowercased() == "@font-face" {
                 guard let range = body.range(of: #"(?i)url\(\s*['"]?[^()'"]+?['"]?\s*\)"#, options: .regularExpression),

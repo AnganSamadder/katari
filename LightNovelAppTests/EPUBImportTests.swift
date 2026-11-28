@@ -77,6 +77,27 @@ extension EPUBImportTests {
         XCTAssertEqual(opf.descendants("spine").first?.attributes["page-progression-direction"], "rtl")
     }
 
+    func testStylesheetStatementsPreserveFollowingTopLevelRules() async throws {
+        let css = """
+            @charset "UTF-8"; html { writing-mode: vertical-rl; }
+            @import url("publisher;styles.css"); p { text-indent: 1em; }
+            @media print { .first { margin: 2em; } .second { margin: 3em; } }
+            /* a comment containing } and ; */ h1 { text-align: center; }
+            """
+        let source = try await variation(["OEBPS/Styles/book.css": Data(css.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let xml = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        let style = try XCTUnwrap(xml.descendants("style").first).text
+        XCTAssertTrue(style.contains("html { writing-mode: vertical-rl }"))
+        XCTAssertTrue(style.contains("p { text-indent: 1em }"))
+        XCTAssertTrue(style.contains("h1 { text-align: center }"))
+        for discarded in ["@charset", "publisher", "@media", ".first", ".second"] {
+            XCTAssertFalse(style.contains(discarded), discarded)
+        }
+    }
+
     func testGroupedRubyPairsEachBaseWithItsReading() async throws {
         let chapter = """
             <html lang="ja"><body>
