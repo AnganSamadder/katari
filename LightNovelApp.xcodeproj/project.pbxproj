@@ -20,6 +20,7 @@
 		3CC3AB1C7431D98EDAD50223 /* ShelfDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE3425BD417DACF6F9678258 /* ShelfDetails.swift */; };
 		4A32F84CB0F0C1172D84D6BE /* ReadingSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFDDE24EC8CB46A1DD087E14 /* ReadingSearchTests.swift */; };
 		53104F79784E43D61EC8E296 /* EPUBPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483A470A1994DF016882A6E1 /* EPUBPackage.swift */; };
+		5C73BEE74B9A72CCD564579E /* KatariTestWide.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C383DBFBE834F0827ACC29EC /* KatariTestWide.ttf */; };
 		5E6BBBB9573A5F0B8606757D /* Edition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C95E571F536B5F94E890F5 /* Edition.swift */; };
 		6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = 6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */; };
 		6F0BFF25C48062EE53852A3C /* EPUBImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */; };
@@ -100,6 +101,7 @@
 		B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBImportTests.swift; sourceTree = "<group>"; };
 		BE3425BD417DACF6F9678258 /* ShelfDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfDetails.swift; sourceTree = "<group>"; };
 		BF91B1A6F5DBAC23EDC356DD /* LightNovelAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LightNovelAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C383DBFBE834F0827ACC29EC /* KatariTestWide.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = KatariTestWide.ttf; sourceTree = "<group>"; };
 		D03ADC3E8FBC6F502C6D6A06 /* ReaderAudioFollow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderAudioFollow.swift; sourceTree = "<group>"; };
 		D9CF525E9E153688A7C2BA36 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		DCE00583536393E8F1688265 /* LightNovelApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LightNovelApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -156,6 +158,7 @@
 				19FD3F9D1DEF64FC9C3CB556 /* PlaybackTests.swift */,
 				03003227DEC54CAF7D011F1B /* ReaderBookTests.swift */,
 				AFDDE24EC8CB46A1DD087E14 /* ReadingSearchTests.swift */,
+				3A8AF94CAAA1CCD8E553C52C /* Resources */,
 			);
 			path = LightNovelAppTests;
 			sourceTree = "<group>";
@@ -209,6 +212,14 @@
 				D9CF525E9E153688A7C2BA36 /* Release.xcconfig */,
 			);
 			path = Config;
+			sourceTree = "<group>";
+		};
+		3A8AF94CAAA1CCD8E553C52C /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				C383DBFBE834F0827ACC29EC /* KatariTestWide.ttf */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		67366DE18D22C3D2B9831988 /* EPUB */ = {
@@ -316,6 +327,7 @@
 			buildConfigurationList = 1CB28D2C37E4E7072414BCC6 /* Build configuration list for PBXNativeTarget "LightNovelAppTests" */;
 			buildPhases = (
 				6D00A93B4566E35D78FE52A0 /* Sources */,
+				AB1C2C573F83DE9A643F6B5B /* Resources */,
 			);
 			buildRules = (
 			);
@@ -400,6 +412,14 @@
 			files = (
 				FFCBCA1FF7185FC04F324279 /* Assets.xcassets in Resources */,
 				D6B50BF130F790F1BA43FD54 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB1C2C573F83DE9A643F6B5B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5C73BEE74B9A72CCD564579E /* KatariTestWide.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

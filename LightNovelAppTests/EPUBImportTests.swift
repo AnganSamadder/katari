@@ -473,16 +473,29 @@ extension EPUBImportTests {
         let prose = String(repeating: text, count: vertical ? 320 : 125) + (vertical ? "。" : ".")
         let small = vertical ? "小さな活字" : "Small print"
         let block = vertical ? "figure" : "p"
+        let publisherFamily = vertical ? "monospace" : "KatariTestWide"
+        let face = vertical ? "" : "@font-face {font-family: KatariTestWide; src: url('../Fonts/wide.ttf')}"
         let html = """
-            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>#prose {font-size: 24px; line-height: 80px; font-family: monospace}</style></head>
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>\(face)
+            #prose {font-size: 24px; line-height: 80px; font-family: \(publisherFamily)}</style></head>
             <body><\(block) id="prose"><span lang="\(vertical ? "ja" : "en")" style="font-size: 12px; font-family: sans-serif; font-style: italic">\(small)</span>\(prose)</\(block)></body></html>
             """
-        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: vertical ? "LanternFerryJA" : "LanternFerry")
+        var replacements = ["OEBPS/Text/ch1.xhtml": Data(html.utf8)]
+        if !vertical {
+            // This test-only font maps printable ASCII to a wide rectangle with a 1.1 em advance.
+            let font = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "KatariTestWide", withExtension: "ttf"))
+            let archive = try await EPUBArchive(url: fixture("LanternFerry"))
+            let opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)
+                .replacingOccurrences(of: "</manifest>", with: "<item id=\"wide\" href=\"Fonts/wide.ttf\" media-type=\"font/ttf\"/></manifest>")
+            replacements["OEBPS/content.opf"] = Data(opf.utf8)
+            replacements["OEBPS/Fonts/wide.ttf"] = try Data(contentsOf: font)
+        }
+        let source = try await variation(replacements, demo: vertical ? "LanternFerryJA" : "LanternFerry")
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let book = ReaderBook()
         book.applyTheme(.sepia, darkSystem: false)
-        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0, publisherFont: vertical)
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -517,7 +530,6 @@ extension EPUBImportTests {
         XCTAssertEqual(writingMode, vertical ? "vertical-rl" : "horizontal-tb")
         let midpoint = vertical ? "window.scrollTo(-document.documentElement.scrollWidth / 2, 0)"
                                 : "window.scrollTo(0, document.documentElement.scrollHeight / 2)"
-        let baseline = try await glyphExtents()
         // UIKit can reconcile an opening scroll after WebKit first reports the midpoint.
         // Begin the reflow only once the same deep character stays in the reading band.
         let midpointDeadline = ContinuousClock.now + .seconds(5)
@@ -536,6 +548,23 @@ extension EPUBImportTests {
             try await Task.sleep(for: .milliseconds(80))
         } while stableSamples < 4 && ContinuousClock.now < midpointDeadline
         XCTAssertGreaterThanOrEqual(stableSamples, 4, "Expected a settled position deep in the test chapter")
+        if !vertical {
+            let before = try await settledSample()
+            let character = try XCTUnwrap(before.characterAnchor(in: edition))
+            let cold = try await page.evaluateJavaScript("Array.from(document.fonts).find(f => f.family === 'KatariTestWide')?.status")
+            XCTAssertEqual(cold as? String, "unloaded")
+            let serifExtents = try await glyphExtents()
+            await book.applyPublisherFont(true, in: edition)
+            let loaded = try await page.evaluateJavaScript("document.fonts.check('24px KatariTestWide', 'The')")
+            XCTAssertEqual(loaded as? Bool, true)
+            let publisherExtents = try await glyphExtents()
+            XCTAssertGreaterThan(publisherExtents[0], serifExtents[0] * 1.3)
+            let after = try await settledSample()
+            let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(visible as? Bool, true, "Cold font load moved the browsed character")
+        }
+        let baseline = try await glyphExtents()
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
@@ -634,7 +663,7 @@ extension EPUBImportTests {
                           getComputedStyle(document.body).paddingInlineStart];
                 })()
                 """)
-            XCTAssertEqual(rendered as? [String], [publisherFont ? "monospace" : "serif", publisherFont ? "sans-serif" : "serif",
+            XCTAssertEqual(rendered as? [String], [publisherFont ? publisherFamily : "serif", publisherFont ? "sans-serif" : "serif",
                                                    "italic", "rgb(241, 227, 203)", "130", "1.5", "20px"])
             let extents = try await glyphExtents()
             if publisherFont {

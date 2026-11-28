@@ -346,6 +346,7 @@ private struct ReaderTextSheet: View {
     let setting: ReaderTextSetting
     @State var step: Int
     let apply: (Double) async -> Void
+
     var body: some View {
         ReaderSettingForm(title: setting.title, apply: { await apply(setting.value(at: step)) }) {
             HStack {
@@ -534,14 +535,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func applyPublisherFont(_ enabled: Bool, in edition: Edition) async {
-        await reflow(in: edition) { preferences in
+        await reflow(in: edition, waitForPublisherFonts: enabled) { preferences in
             preferences.fontFamily = enabled ? nil : .serif
             let flag = enabled ? "" : "readium-font-on"
             return "getComputedStyle(document.documentElement).getPropertyValue('--USER__fontOverride').trim() === '\(flag)'"
         }
     }
 
-    private func reflow(in edition: Edition, update: (inout EPUBPreferences) -> String) async {
+    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false,
+                        update: (inout EPUBPreferences) -> String) async {
         guard let reader = navigator else { return }
         let wasFollowing = follow.active
         if wasFollowing { await follow.detach()?.value }
@@ -566,6 +568,19 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 guard navigator === reader, !Task.isCancelled else { return }
                 if (try? await page.evaluateJavaScript(applied)) as? Bool == true { break }
                 try? await Task.sleep(for: .milliseconds(25))
+            }
+            if waitForPublisherFonts {
+                // Restoring a book's CSS can request an embedded font for the first time.
+                // Flush layout before consulting the font set so the request is visible to WebKit.
+                _ = try? await page.callAsyncJavaScript("""
+                    void document.body.offsetHeight;
+                    if (document.fonts.status === "loading") {
+                        await Promise.race([document.fonts.ready,
+                                            new Promise(resolve => setTimeout(resolve, 3000))]);
+                    }
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page)
+                guard navigator === reader, !Task.isCancelled else { return }
             }
             if let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true) {
                 let viewport = "[scrollX, scrollY, innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
