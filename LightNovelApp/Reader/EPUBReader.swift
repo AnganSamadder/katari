@@ -102,6 +102,8 @@ struct EPUBReader: View {
                         }
                         .labelStyle(.iconOnly)
                         .accessibilityIdentifier("reader.toggle")
+                        .accessibilityValue(edition.passages[player.position].anchor.quote)
+                        .accessibilityHint("Controls narration at the saved passage.")
                         .disabled(book.savingPlace)
                         Spacer()
                     }

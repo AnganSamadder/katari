@@ -450,17 +450,27 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
-        let app = try await openMarkerReader(markerCount: 2)
+        let quote = "As the fog lifted, Mira waited on the quay for the last ferry to cross the bay and return with her brother."
+        let markup = quote.replacingOccurrences(of: "quay", with: "<ruby>quay<rt>key</rt></ruby>")
+        let app = try await openMarkerReader(markerCount: 2, secondChapterOpening: markup)
         let listen = app.buttons["reader.listenHere"]
         XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        let target = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
-                                                                  "In the morning, Mira unfolded the ticket.")).firstMatch
+        let target = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "As the fog lifted")).firstMatch
         XCTAssertFalse(target.isHittable)
         listen.tap()
-        XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 10))
+        let toggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 45))
         XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertFalse(app.buttons["reader.follow"].isEnabled)
+        XCTAssertEqual(toggle.value as? String, quote)
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        app.buttons["reader.chapters"].tap()
+        app.buttons["The last crossing"].tap()
+        let firstChapter = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 ")).firstMatch
+        XCTAssertTrue(firstChapter.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(toggle.value as? String, quote)
         app.buttons["Done"].tap()
     }
 
