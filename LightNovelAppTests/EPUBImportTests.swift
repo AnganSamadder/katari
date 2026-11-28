@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import WebKit
 import ReadiumZIPFoundation
 import XCTest
@@ -394,6 +395,61 @@ extension EPUBImportTests {
 
 extension EPUBImportTests {
     @MainActor
+    func testReaderThemeChangesRenderedColorsWithSystemAndKeepsTextSize() async throws {
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let html = """
+            <html><body><p>The ferry is ready. <a style="text-decoration: none" href="ch2.xhtml">Continue</a>.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await store.importBook(source).edition
+        let defaults = UserDefaults.standard
+        let savedTheme = defaults.object(forKey: "reading.theme")
+        let savedSize = defaults.object(forKey: "reading.scale")
+        defaults.set("system", forKey: "reading.theme")
+        defaults.set(1.3, forKey: "reading.scale")
+        defer {
+            defaults.set(savedTheme, forKey: "reading.theme")
+            defaults.set(savedSize, forKey: "reading.scale")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+            let expected = [surface, ink, "underline", "130%"]
+            var rendered: [String]?
+            let deadline = ContinuousClock.now + .seconds(12)
+            repeat {
+                if let page = VisiblePassage.settledPage(in: host.view) {
+                    rendered = try? await page.evaluateJavaScript("""
+                        [getComputedStyle(document.documentElement).backgroundColor,
+                         getComputedStyle(document.querySelector("p")).color,
+                         getComputedStyle(document.querySelector("a[href]")).textDecorationLine,
+                         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")) + "%"]
+                        """) as? [String]
+                    if rendered == expected { return }
+                }
+                try await Task.sleep(for: .milliseconds(60))
+            } while ContinuousClock.now < deadline
+            XCTAssertEqual(rendered, expected, file: file, line: line)
+        }
+        try await expectPage("rgb(246, 241, 232)", "rgb(37, 36, 43)")
+        window.overrideUserInterfaceStyle = .dark
+        try await expectPage("rgb(23, 27, 37)", "rgb(242, 236, 226)")
+        defaults.set("paper", forKey: "reading.theme")
+        try await expectPage("rgb(246, 241, 232)", "rgb(37, 36, 43)")
+        defaults.set("sepia", forKey: "reading.theme")
+        try await expectPage("rgb(241, 227, 203)", "rgb(53, 41, 35)")
+        window.overrideUserInterfaceStyle = .light
+        defaults.set("ink", forKey: "reading.theme")
+        try await expectPage("rgb(23, 27, 37)", "rgb(242, 236, 226)")
+    }
+
+    @MainActor
     func testReaderScalesPublisherSizedTextAndKeepsVisibleCharacter() async throws {
         try await checkTextSize(vertical: false)
     }
@@ -416,6 +472,7 @@ extension EPUBImportTests {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let book = ReaderBook()
+        book.applyTheme(.sepia, darkSystem: false)
         let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
@@ -462,6 +519,8 @@ extension EPUBImportTests {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
             await book.resizeText(to: scale, in: edition)
+            let surface = try await page.evaluateJavaScript("getComputedStyle(document.documentElement).backgroundColor")
+            XCTAssertEqual(surface as? String, "rgb(241, 227, 203)", "Resizing must preserve the chosen theme")
             let measured = try await glyphExtents()
             for (actual, original) in zip(measured, baseline) {
                 XCTAssertEqual(actual, original * scale, accuracy: max(2, original * scale * 0.04), "Rendered extent at \(scale)")

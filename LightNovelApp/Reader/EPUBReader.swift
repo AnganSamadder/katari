@@ -22,6 +22,8 @@ struct EPUBReader: View {
     @State private var dismissAfterSave = false
     @State private var controlsHidden = false
     @AppStorage("reading.scale") private var fontScale = 1.0
+    @AppStorage("reading.theme") private var theme = ReaderTheme.system
+    @Environment(\.colorScheme) private var colorScheme
     @State private var editingTextSize = false
     @State private var followingBeforeTextSize = false
     @Environment(\.dismiss) private var dismiss
@@ -122,6 +124,14 @@ struct EPUBReader: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
+                        Menu {
+                            Picker("Theme", selection: $theme) {
+                                ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            Label("Theme · \(theme.label)", systemImage: "circle.lefthalf.filled")
+                        }
                         Button("Text size", systemImage: "textformat.size") {
                             followingBeforeTextSize = book.follow.active
                             editingTextSize = true
@@ -186,6 +196,12 @@ struct EPUBReader: View {
             let opened = await book.open(edition: edition, files: store.files(for: edition),
                                          position: openingPosition, fontScale: Double(Self.textSizePercent(fontScale)) / 100)
             if opened { store.markOpened(edition) }
+        }
+        .onChange(of: theme, initial: true) { _, value in
+            book.applyTheme(value, darkSystem: colorScheme == .dark)
+        }
+        .onChange(of: colorScheme) { _, scheme in
+            book.applyTheme(theme, darkSystem: scheme == .dark)
         }
         .onPlaybackInterruption { book.player?.interrupt() }
         .onChange(of: book.player?.position) { _, _ in
@@ -368,8 +384,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
         notice = nil
     }
 
-    static func preferences(fontScale: Double) -> EPUBPreferences {
-        EPUBPreferences(columnCount: .one, fontSize: fontScale, scroll: true, spread: .never)
+    private var preferences = EPUBPreferences(columnCount: .one, fontSize: 1, scroll: true, spread: .never)
+
+    func applyTheme(_ theme: ReaderTheme, darkSystem: Bool) {
+        let colors = theme.colors(darkSystem: darkSystem)
+        let background = ReadiumNavigator.Color(hex: colors.surface)
+        let text = ReadiumNavigator.Color(hex: colors.ink)
+        guard preferences.backgroundColor != background || preferences.textColor != text else { return }
+        preferences.backgroundColor = background
+        preferences.textColor = text
+        navigator?.submitPreferences(preferences)
     }
 
     func resizeText(to scale: Double, in edition: Edition) async {
@@ -389,7 +413,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
             anchor = place.characterAnchor(in: edition)
         }
         guard navigator === reader else { return }
-        reader.submitPreferences(Self.preferences(fontScale: scale))
+        preferences.fontSize = scale
+        reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
         if let page {
             let percent = Int((scale * 100).rounded())
@@ -438,8 +463,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
             var templates = HTMLDecorationTemplate.defaultTemplates()
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
+            preferences.fontSize = fontScale
             let configuration = EPUBNavigatorViewController.Configuration(
-                preferences: Self.preferences(fontScale: fontScale),
+                preferences: preferences,
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
