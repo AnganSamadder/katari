@@ -253,13 +253,14 @@ extension EPUBImportTests {
             <li><a href="ch1.xhtml">Beginning</a><ol><li><span>Part two</span><ol>
             <li><a href="ch1.xhtml#%E6%B8%AF">At the port</a></li><li><a href="ch2.xhtml#plate"><img src="../Images/landing.jpg" alt="Map"/></a></li>
             <li><a href="ch1.xhtml#missing">Missing</a></li><li><a href="ch1.xhtml#duplicate">Ambiguous</a></li>
-            <li><a href="ch1.xhtml#%E6%A1">Bad fragment</a></li>
+            <li><a href="ch1.xhtml#%E6%A1">Bad fragment</a></li><li><a href="ch1.xhtml#%C3%A9">Wrong spelling</a></li>
+            <li><a href="ch1.xhtml#e%CC%81">Exact spelling</a></li>
             <li><a href="ch1.xhtml#removed">Hidden</a></li><li><a href="https://example.org/">External</a></li>
             </ol></li></ol></li></ol></nav></body></html>
             """
         let text = """
             <html><body><p>First sentence.</p><p id="港">Last sentence.</p><p id="duplicate">One.</p>
-            <p id="duplicate">Two.</p><p id="removed" hidden="hidden">Hidden.</p></body></html>
+            <p id="duplicate">Two.</p><p id="e\u{301}">Accent.</p><p id="removed" hidden="hidden">Hidden.</p></body></html>
             """
         let figure = #"<html><body><figure id="plate"><img src="../Images/landing.jpg" alt="Landing"/></figure></body></html>"#
         let source = try await variation(["OEBPS/Text/nav.xhtml": Data(nav.utf8), "OEBPS/Text/ch1.xhtml": Data(text.utf8),
@@ -272,9 +273,9 @@ extension EPUBImportTests {
         let group = try XCTUnwrap(root.first?.children.first)
         XCTAssertEqual(group.title, "Part two")
         XCTAssertEqual(group.href, "#")
-        XCTAssertEqual(group.children.map(\.title), ["At the port", "Map"])
+        XCTAssertEqual(group.children.map(\.title), ["At the port", "Map", "Exact spelling"])
         XCTAssertEqual(group.children.first.flatMap { URLComponents(string: $0.href)?.fragment }, "港")
-        XCTAssertEqual(group.children.last?.href, edition.chapters[1].href + "#plate")
+        XCTAssertEqual(group.children.first { $0.title == "Map" }?.href, edition.chapters[1].href + "#plate")
         XCTAssertNil(edition.spokenStart(for: edition.chapters[1]))
     }
 

@@ -55,13 +55,13 @@ struct EPUBContents {
         }
     }
 
-    func fragmentTargets() -> [String: Set<String>] {
-        var targets: [String: Set<String>] = [:]
+    func fragmentTargets() -> [String: Set<Data>] {
+        var targets: [String: Set<Data>] = [:]
         func visit(_ entries: [EPUBContentsEntry]) {
             for entry in entries {
                 if let ref = entry.reference, let path = resolveEPUBPath(ref, from: document),
                    let id = URLComponents(string: ref)?.fragment, !id.isEmpty {
-                    targets[path, default: []].insert(id)
+                    targets[path, default: []].insert(Data(id.utf8))
                 }
                 visit(entry.children)
             }
@@ -70,7 +70,7 @@ struct EPUBContents {
         return targets
     }
 
-    func renderedList(chapters: [String: String], fragments: [String: Set<String>]) -> String {
+    func renderedList(chapters: [String: String], fragments: [String: Set<Data>]) -> String {
         func render(_ entries: [EPUBContentsEntry]) -> String {
             entries.map { entry in
                 let children = render(entry.children)
@@ -82,7 +82,7 @@ struct EPUBContents {
                           let url = URLComponents(string: ref) else { return children }
                     var href = chapter
                     if let encoded = url.percentEncodedFragment, !encoded.isEmpty {
-                        guard let id = url.fragment, fragments[path]?.contains(id) == true else { return children }
+                        guard let id = url.fragment, fragments[path]?.contains(Data(id.utf8)) == true else { return children }
                         href += "#" + encoded
                     }
                     label = "<a href=\"\(xmlEscape(href))\">\(title)</a>"

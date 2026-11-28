@@ -25,7 +25,7 @@ actor EPUBImporter {
         let timeline = EPUBTimeline(editionID: id)
         var chapters: [BookChapter] = []
         let targets = package.contents?.fragmentTargets() ?? [:]
-        var fragments: [String: Set<String>] = [:]
+        var fragments: [String: Set<Data>] = [:]
         var markupBytes = 0
         for (index, item) in package.documents.enumerated() {
             try Task.checkCancellation()
@@ -77,18 +77,20 @@ actor EPUBImporter {
         return edition
     }
 
-    private static func visibleFragmentIDs(in body: EPUBElement, rootID: String?, requested: Set<String>) -> Set<String> {
-        var seen = Set<String>()
-        var visible = Set<String>()
-        if let rootID, requested.contains(rootID) {
-            seen.insert(rootID)
-            visible.insert(rootID)
+    // DOM IDs match exact characters. Swift String equality also matches canonically equivalent spellings.
+    private static func visibleFragmentIDs(in body: EPUBElement, rootID: String?, requested: Set<Data>) -> Set<Data> {
+        var seen = Set<Data>()
+        var visible = Set<Data>()
+        func record(_ id: String?, hidden: Bool) {
+            guard let id else { return }
+            let bytes = Data(id.utf8)
+            guard requested.contains(bytes) else { return }
+            if seen.insert(bytes).inserted && !hidden { visible.insert(bytes) } else { visible.remove(bytes) }
         }
+        record(rootID, hidden: false)
         func visit(_ element: EPUBElement, hidden: Bool) {
             let hidden = hidden || element.attributes["aria-hidden"] == "true"
-            if let id = element.attributes["id"], requested.contains(id) {
-                if seen.insert(id).inserted && !hidden { visible.insert(id) } else { visible.remove(id) }
-            }
+            record(element.attributes["id"], hidden: hidden)
             for child in element.elements { visit(child, hidden: hidden) }
         }
         visit(body, hidden: false)

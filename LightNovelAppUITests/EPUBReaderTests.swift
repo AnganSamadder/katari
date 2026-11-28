@@ -849,8 +849,8 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
         contents()
         app.buttons["Morning"].tap()
-        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded the ticket")).firstMatch
-        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let chart = app.webViews.images.matching(NSPredicate(format: "label CONTAINS %@", "Harbor chart")).firstMatch
+        XCTAssertTrue(chart.wait(for: \.isHittable, toEqual: true, timeout: 15))
         selectPier()
         XCTAssertTrue(pier.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(read.wait(for: \.isEnabled, toEqual: true, timeout: 10))
@@ -894,9 +894,11 @@ final class EPUBReaderTests: XCTestCase {
         }
         try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: lines.joined())
         if nestedContents {
+            try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs:
+                #"<figure id="plate"><img src="../Images/landing.jpg" alt="Harbor chart"/></figure>"#)
             try await replaceChapter("OEBPS/Text/nav.xhtml", paragraphs: """
                 <nav xmlns:ops="http://www.idpf.org/2007/ops" ops:type="toc"><ol>
-                <li><a href="ch2.xhtml">Morning</a><ol><li><span>Harbor</span><ol>
+                <li><a href="ch2.xhtml#plate">Morning</a><ol><li><span>Harbor</span><ol>
                 <li><a href="ch1.xhtml#%E6%A1%9F%E6%A9%8B">Pier</a></li></ol></li></ol></li></ol></nav>
                 """)
         }
