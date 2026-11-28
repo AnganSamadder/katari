@@ -34,8 +34,10 @@ final class PlaybackPanelTests: XCTestCase {
         try await replace(in: "OEBPS/content.opf", "<dc:language>en</dc:language>",
                           with: "<dc:language>qaa</dc:language>")
         let target = "In the morning, Mira unfolded the ticket."
+        let firstLine = "The ferry left at dawn."
         let opening = String(repeating: "The ferry followed the bank past another landing, ", count: 60) + "then stopped."
-        try await replace(in: "OEBPS/Text/ch2.xhtml", "<p>" + target, with: "<p>" + opening + "</p><p>" + target)
+        try await replace(in: "OEBPS/Text/ch2.xhtml", "<p>" + target,
+                          with: "<p>" + firstLine + "</p><p>" + opening + "</p><p>" + target)
         app.launchArguments = ["--qa-library"]
         app.open(source)
         let ok = app.alerts["Import EPUB"].buttons["OK"]
@@ -48,9 +50,8 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         chapters.tap()
         app.buttons["The morning ticket"].tap()
-        let chapterHeading = app.webViews.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "The morning ticket")).firstMatch
-        XCTAssertTrue(chapterHeading.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let chapterOpening = app.webViews.staticTexts[firstLine]
+        XCTAssertTrue(chapterOpening.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(paragraph.isHittable, "The target should be below the fold at the chapter opening")
         app.buttons["Done"].tap()
         let listen = app.buttons["shelf.listen"]

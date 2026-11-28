@@ -20,7 +20,7 @@ struct PlaybackPanel: View {
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
                         if let message = player.message { Text(message) }
                         if player.needsDeviceVoice {
-                            Text("To install a voice, open Settings → Accessibility → Read & Speak → Voices.")
+                            Text("To install a voice for \(edition.language), open Settings → Accessibility → Read & Speak → Voices.")
                             Button("Continue reading") {
                                 continueReading(player.position)
                             }

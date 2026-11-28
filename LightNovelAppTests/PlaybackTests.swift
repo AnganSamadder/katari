@@ -112,14 +112,19 @@ final class PlaybackTests: XCTestCase {
 
     func testUnavailableVoiceOrOutputKeepsSelectedPassageForRetry() {
         var voice: String?
+        var saved: [Int] = []
         let output = Output()
         let player = PlaybackCoordinator(edition: edition, position: 99, output: output,
-                                         selectVoice: { voice }, savePosition: { _ in XCTFail("Unexpected move") })
+                                         selectVoice: { voice }, savePosition: { saved.append($0) })
         player.play()
         XCTAssertEqual(player.position, 2)
         XCTAssertTrue(player.message?.contains("ja") == true)
         XCTAssertTrue(player.needsDeviceVoice)
         XCTAssertFalse(output.active)
+        player.seek(to: 1)
+        XCTAssertNil(player.message)
+        XCTAssertTrue(player.needsDeviceVoice)
+        player.seek(to: 2)
         voice = "test-voice"
         output.failActivation = true
         player.play()
@@ -133,5 +138,6 @@ final class PlaybackTests: XCTestCase {
         player.play()
         XCTAssertEqual(output.spoken, ["おわり。", "おわり。"])
         XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(saved, [1, 2])
     }
 }

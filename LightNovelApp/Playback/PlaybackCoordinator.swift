@@ -105,7 +105,7 @@ final class PlaybackCoordinator {
         pause()
         position = index
         savePosition(index)
-        if !needsDeviceVoice { message = nil }
+        message = nil
         if resume { play() }
     }
 
