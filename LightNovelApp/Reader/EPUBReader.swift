@@ -96,11 +96,15 @@ struct EPUBReader: View {
                         .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                     Spacer()
                     if let player = book.player {
-                        Button(player.isPlaying ? "Pause" : "Resume",
-                               systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                        Button {
                             if player.isPlaying { player.pause() } else { player.play() }
+                        } label: {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(player.isPlaying ? "Pause" : "Resume")
                         .accessibilityIdentifier("reader.toggle")
                         .accessibilityValue(edition.passages[player.position].anchor.quote)
                         .accessibilityHint("Controls narration at the saved passage.")
