@@ -111,9 +111,10 @@ struct EPUBReader: View {
                         .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Chapters, bookmarks and search", systemImage: "list.bullet") {
+                    Menu("Reader options", systemImage: "list.bullet") {
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
+                        if let player = book.player { NarrationSpeedMenu(player: player) }
                         Divider()
                         ForEach(edition.chapters) { chapter in
                             Button(chapter.title) { Task { await book.go(to: chapter) } }

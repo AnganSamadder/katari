@@ -18,6 +18,7 @@ struct PlaybackPanel: View {
                         Text("Passage \(player.position + 1) of \(edition.passages.count)")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
+                        NarrationSpeedMenu(player: player)
                         if let message = player.message { Text(message) }
                         if player.needsDeviceVoice {
                             Text("To install a voice for \(edition.language), open Settings → Accessibility → Read & Speak → Voices.")
@@ -85,6 +86,22 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
+    }
+}
+
+struct NarrationSpeedMenu: View {
+    let player: PlaybackCoordinator
+
+    var body: some View {
+        Menu("Speed · \(player.rate.formatted())×") {
+            Picker("Narration speed", selection: Binding(get: { player.rate }, set: player.setRate)) {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+                    Text("\(rate.formatted())×").tag(rate)
+                }
+            }
+            .pickerStyle(.inline)
+        }
+        .accessibilityIdentifier("player.speed")
     }
 }
 

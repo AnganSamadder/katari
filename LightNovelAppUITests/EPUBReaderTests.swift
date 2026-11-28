@@ -224,6 +224,45 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
     }
 
+    @MainActor func testNarrationSpeedInListenPanelAndReader() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.listen"].tap()
+        let toggle = app.buttons["player.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        let speed = app.buttons["player.speed"]
+        speed.tap()
+        app.buttons["1.5×"].tap()
+        XCTAssertTrue(speed.label.contains("1.5×"))
+        XCTAssertEqual(toggle.label, "Pause")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Passage 1 of ")).firstMatch.exists)
+        toggle.tap()
+        speed.tap()
+        app.buttons["0.75×"].tap()
+        XCTAssertTrue(speed.label.contains("0.75×"))
+        XCTAssertEqual(toggle.label, "Play")
+        app.buttons["Done"].tap()
+
+        app.buttons["shelf.read"].tap()
+        let listen = app.buttons["reader.listenHere"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        let readerToggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(readerToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        readerToggle.tap()
+        let caption = app.staticTexts["reader.narrationPassage"]
+        let paused = try XCTUnwrap(caption.value as? String)
+        let options = app.buttons["reader.chapters"]
+        options.tap()
+        speed.tap()
+        app.buttons["2×"].tap()
+        XCTAssertEqual(readerToggle.label, "Resume")
+        XCTAssertEqual(caption.value as? String, paused)
+        options.tap()
+        XCTAssertTrue(speed.label.contains("2×"))
+    }
+
     @MainActor func testFindReadsAndListensToTheSelectedOccurrence() async throws {
         let app = try await openMarkerReader(twoSentences: true, markerCount: 20)
         let menu = app.buttons["reader.chapters"]

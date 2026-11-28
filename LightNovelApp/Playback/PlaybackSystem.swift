@@ -69,8 +69,8 @@ final class PlaybackSystem {
         remote.nextTrackCommand.isEnabled = player.position + 1 < player.edition.passages.count
         MPNowPlayingInfoCenter.default().nowPlayingInfo = hasBook ? [
             MPMediaItemPropertyTitle: privateLockScreen ? BrandConfig.displayName : title,
-            MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? player.rate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: player.rate,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ] : nil
     }
