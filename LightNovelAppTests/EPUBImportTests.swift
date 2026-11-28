@@ -483,7 +483,10 @@ extension EPUBImportTests {
         window.isHidden = false
         defer { book.close(); window.isHidden = true; window.rootViewController = nil }
         let deadline = ContinuousClock.now + .seconds(12)
-        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
+        while (!book.ready || VisiblePassage.settledPage(in: reader.view) == nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertTrue(book.ready)
         let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
         func glyphExtents() async throws -> [Double] {
             let extents = try await page.evaluateJavaScript("""
