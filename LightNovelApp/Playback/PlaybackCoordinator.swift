@@ -16,6 +16,14 @@ final class PlaybackCoordinator {
         case chapterEnd(Int)
     }
 
+    private struct VoicePreview {
+        let id: String
+        let resumeBook: Bool
+    }
+
+    private var preview: VoicePreview? { didSet { system?.publish() } }
+    var previewVoiceID: String? { preview?.id }
+
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
     private(set) var rate = 1.0
@@ -65,6 +73,12 @@ final class PlaybackCoordinator {
     }
 
     func didApplyVoice(preferenceChanged: Bool) {
+        if preview != nil {
+            needsDeviceVoice = false
+            message = nil
+            stopVoicePreview()
+            return
+        }
         guard preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
         needsDeviceVoice = false
         message = nil
@@ -88,21 +102,52 @@ final class PlaybackCoordinator {
 
     func play() {
         guard !isPlaying, edition.passages.indices.contains(position), !expireSleep() else { return }
+        if preview != nil { pause() }
         guard let voiceID = selectVoice() else {
             needsDeviceVoice = true
             message = "No compatible device voice is installed for \(edition.language)."
             return
         }
         needsDeviceVoice = false
-        do { try output.activate() }
-        catch {
-            message = "Audio output is unavailable. Play to try again."
-            return
-        }
+        guard activateOutput() else { return }
         activeVoiceID = voiceID
         isPlaying = true
         message = nil
         speak(voiceID: voiceID)
+    }
+
+    private func activateOutput() -> Bool {
+        do {
+            try output.activate()
+            return true
+        } catch {
+            message = "Audio output is unavailable. Play to try again."
+            return false
+        }
+    }
+
+    func previewVoice(_ id: String) {
+        guard !expireSleep() else { return }
+        let resumeBook = isPlaying || preview?.resumeBook == true
+        pause()
+        guard activateOutput() else { return }
+        message = nil
+        preview = VoicePreview(id: id, resumeBook: resumeBook)
+        let token = generation
+        let sample = edition.language.lowercased().hasPrefix("ja")
+            ? "静かな朝、窓から柔らかな光が差し込みました。"
+            : "On a quiet morning, soft light came through the window."
+        output.speak(sample, voiceID: id, rate: rate) { [weak self] success in
+            guard let self, self.generation == token, !self.expireSleep() else { return }
+            self.stopVoicePreview()
+            if !success, self.message == nil { self.message = "This voice could not be previewed." }
+        }
+    }
+
+    func stopVoicePreview() {
+        guard let preview else { return }
+        pause()
+        if preview.resumeBook { play() }
     }
 
     private func speak(voiceID: String) {
@@ -130,6 +175,7 @@ final class PlaybackCoordinator {
 
     func pause() {
         generation += 1
+        if preview != nil { preview = nil }
         activeVoiceID = nil
         isPlaying = false
         output.stop()
@@ -139,7 +185,10 @@ final class PlaybackCoordinator {
     func seek(to index: Int) {
         guard edition.passages.indices.contains(index) else { return }
         if case .chapterEnd = sleepTimer { clearSleep() }
-        guard index != position else { return }
+        guard index != position else {
+            if preview != nil { pause() }
+            return
+        }
         let resume = isPlaying
         pause()
         position = index
@@ -200,7 +249,7 @@ final class PlaybackCoordinator {
     }
 
     func interrupt() {
-        guard isPlaying else { return }
+        guard isPlaying || preview != nil else { return }
         pause()
         message = "Playback interrupted. Play to resume."
     }

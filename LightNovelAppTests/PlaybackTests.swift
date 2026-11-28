@@ -69,6 +69,84 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(saved, [0, 1, 2])
     }
 
+    func testReplacingStoppingAndApplyingVoicePreviewsPreserveBookPosition() throws {
+        let output = Output()
+        var preferred = "book"
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { preferred }, savePosition: { saved.append($0) })
+        player.play()
+        player.sleepAtChapterEnd()
+        let story = try XCTUnwrap(output.finished)
+        player.previewVoice("first")
+        let first = try XCTUnwrap(output.finished)
+        player.previewVoice("second")
+        let second = try XCTUnwrap(output.finished)
+        story(true)
+        first(false)
+        XCTAssertEqual(player.previewVoiceID, "second")
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(output.voices, ["book", "first", "second"])
+        XCTAssertEqual(output.spoken.last, "静かな朝、窓から柔らかな光が差し込みました。")
+        second(true)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(output.voices.last, "book")
+        XCTAssertEqual(output.spoken.last, "きょう。")
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(3))
+        player.previewVoice("third")
+        let third = try XCTUnwrap(output.finished)
+        preferred = "chosen"
+        player.didApplyVoice(preferenceChanged: true)
+        third(true)
+        XCTAssertEqual(output.voices.last, "chosen")
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(saved.isEmpty)
+        player.pause()
+        player.previewVoice("first")
+        player.stopVoicePreview()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(output.active)
+        player.close()
+    }
+
+    func testPreviewStopsOnDeadlineInterruptionRemotePauseAndClose() throws {
+        let output = Output()
+        var now = ContinuousClock.now
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output, now: { now },
+                                         selectVoice: { "book" }, savePosition: { _ in })
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        let system = try XCTUnwrap(player.system)
+        player.play()
+        player.setSleep(minutes: 5)
+        player.previewVoice("sample")
+        now = now.advanced(by: .seconds(301))
+        output.finished?(true)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertFalse(output.active)
+        player.play()
+        player.previewVoice("sample")
+        let interrupted = try XCTUnwrap(output.finished)
+        player.interrupt()
+        interrupted(true)
+        XCTAssertFalse(output.active)
+        XCTAssertFalse(player.isPlaying)
+        player.play()
+        player.previewVoice("sample")
+        XCTAssertEqual(system.perform(.toggle), .success)
+        XCTAssertFalse(output.active)
+        player.play()
+        player.previewVoice("sample")
+        let closed = try XCTUnwrap(output.finished)
+        player.close()
+        closed(true)
+        XCTAssertFalse(output.active)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertEqual(player.position, 1)
+    }
+
     func testChangingVoiceKeepsPassageTimerAndPlaybackIntent() throws {
         let output = Output()
         var preferred = "first"
