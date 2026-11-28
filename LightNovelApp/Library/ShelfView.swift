@@ -9,6 +9,7 @@ struct ShelfView: View {
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
     @State private var listening: Edition?
+    @State private var listenPlayer: PlaybackCoordinator?
     @State private var details: Edition?
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
@@ -62,12 +63,14 @@ struct ShelfView: View {
             EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position)
         }
         .sheet(item: $listening, onDismiss: {
+            listenPlayer?.close()
+            listenPlayer = nil
             if let destination = readingAfterPlayback {
                 readingAfterPlayback = nil
                 reading = destination
             }
         }) { edition in
-            PlaybackPanel(edition: edition, store: store) { position in
+            PlaybackPanel(edition: edition, store: store, player: $listenPlayer) { position in
                 readingAfterPlayback = ReaderDestination(edition: edition, position: position)
                 listening = nil
             }

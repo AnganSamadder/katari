@@ -266,6 +266,69 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.label, "Pause")
     }
 
+    @MainActor func testNightstandSharesPlaybackAndTimerInAShortWindow() async throws {
+        let app = try await openMarkerReader(markerCount: 3, longFirstMarker: true)
+        XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.listen"].tap()
+        let toggle = app.buttons["player.toggle"]
+        let timer = app.buttons["player.sleep"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        timer.tap()
+        app.buttons["15 minutes"].tap()
+        app.buttons["Nightstand"].tap()
+        let exit = app.buttons["Exit nightstand"]
+        XCTAssertTrue(exit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["player.chapters"].isHittable)
+        app.swipeDown()
+        XCTAssertTrue(exit.isHittable)
+        XCTAssertEqual(toggle.label, "Pause")
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
+
+        func rotate(to orientation: UIDeviceOrientation) async {
+            XCUIDevice.shared.orientation = orientation
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                XCUIDevice.shared.orientation == orientation
+            }, object: nil)
+            await fulfillment(of: [expected], timeout: 8)
+        }
+        func revealBelow(_ element: XCUIElement) {
+            for _ in 0..<4 where !element.isHittable { app.scrollViews["nightstand.scroll"].swipeUp() }
+            XCTAssertTrue(element.isHittable)
+        }
+
+        addTeardownBlock {
+            await MainActor.run { XCUIDevice.shared.orientation = .portrait }
+        }
+        await rotate(to: .landscapeLeft)
+        revealBelow(timer)
+        timer.tap()
+        let fiveMinutes = app.buttons["5 minutes"]
+        revealBelow(fiveMinutes)
+        fiveMinutes.tap()
+        XCTAssertNotNil(try XCTUnwrap(timer.value as? String).range(of: #"\b[45] minutes?\b"#, options: .regularExpression))
+        XCTAssertFalse(fiveMinutes.exists)
+        timer.tap()
+        let off = app.buttons["Turn off timer"]
+        revealBelow(off)
+        off.tap()
+        XCTAssertEqual(timer.label, "Sleep timer")
+        XCTAssertTrue((timer.value as? String ?? "").isEmpty)
+        timer.tap()
+        let chapterEnd = app.buttons["End of chapter"]
+        revealBelow(chapterEnd)
+        chapterEnd.tap()
+        revealBelow(exit)
+        exit.tap()
+        await rotate(to: .portrait)
+        XCTAssertTrue(app.buttons["player.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(timer.label, "Sleep at chapter end")
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 stands")).firstMatch.exists)
+    }
+
     @MainActor func testSleepTimerInListenPanelAndReader() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let listen = app.buttons["reader.listenHere"]
