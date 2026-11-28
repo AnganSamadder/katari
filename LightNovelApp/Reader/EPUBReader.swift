@@ -17,6 +17,7 @@ struct EPUBReader: View {
             Group {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
+                        .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
                                 VStack {
@@ -61,6 +62,7 @@ struct EPUBReader: View {
                                          position: store.position(in: edition))
             if opened { store.markOpened(edition) }
         }
+        .onDisappear { book.close() }
     }
 
     private func retry() {
@@ -83,8 +85,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     var notice: String?
     private var rules: WKContentRuleList?
+    private var openingAnchor: BookAnchor?
+    private var restoration: Task<Void, Never>?
 
     func close() {
+        restoration?.cancel()
+        restoration = nil
+        openingAnchor = nil
         navigator?.delegate = nil
         navigator = nil
         ready = false
@@ -120,6 +127,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             )
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions
+            if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
             navigator = reader
             return true
@@ -150,7 +158,20 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
-        ready = true
+        guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
+        guard let anchor = openingAnchor else { ready = true; return }
+        restoration = Task { [weak self] in
+            let script = try? SavedPassage.script(for: anchor)
+            var restored = false
+            if let script {
+                restored = (try? await reader.evaluateJavaScript(script).get() as? Bool) == true
+            }
+            guard !Task.isCancelled, let self, self.navigator === reader else { return }
+            self.ready = true
+            self.openingAnchor = nil
+            self.restoration = nil
+            if !restored { self.notice = "The saved sentence could not be located in this chapter." }
+        }
     }
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts controller: WKUserContentController) {

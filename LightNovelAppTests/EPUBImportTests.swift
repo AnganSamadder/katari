@@ -48,8 +48,8 @@ final class EPUBImportTests: XCTestCase {
 
 extension EPUBImportTests {
     /// Make a book from the bundled edition and small publisher-level changes.
-    private func variation(_ replacements: [String: Data]) async throws -> URL {
-        let source = try await EPUBArchive(url: fixture("LanternFerry"))
+    private func variation(_ replacements: [String: Data], demo: String = "LanternFerry") async throws -> URL {
+        let source = try await EPUBArchive(url: fixture(demo))
         let url = try staging().appendingPathComponent("variant.epub")
         let output = try await Archive(url: url, accessMode: .create)
         let paths = Set(source.entries.keys).union(replacements.keys).subtracting(["mimetype"])
@@ -212,34 +212,29 @@ extension EPUBImportTests {
             web.navigationDelegate = navigation
             web.loadHTMLString(String(decoding: chapter, as: UTF8.self), baseURL: nil)
             await fulfillment(of: [navigation.ready], timeout: 10)
+            _ = try await web.callAsyncJavaScript("window.readium = {link: {href}}; return true",
+                                                  arguments: ["href": edition.chapters[0].href],
+                                                  in: nil, contentWorld: .page)
             for width in [320, 610] {
                 web.frame.size.width = CGFloat(width)
                 for passage in edition.passages where passage.anchor.spineIndex == 0 {
                     let anchor = passage.anchor
-                    let selected = try await web.callAsyncJavaScript("""
-                        const block = document.querySelector(selector);
-                        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-                        let offset = 0, selected = "";
-                        while (walker.nextNode()) {
-                          const node = walker.currentNode;
-                          if (node.parentElement.closest('rt,rp,rtc')) continue;
-                          const a = Math.max(0, start - offset);
-                          const b = Math.min(node.length, start + length - offset);
-                          if (b > a) {
-                            const range = new Range();
-                            range.setStart(node, a);
-                            range.setEnd(node, b);
-                            if (!range.getClientRects().length) return null;
-                            selected += range.toString();
-                          }
-                          offset += node.length;
-                        }
-                        return selected;
-                        """, arguments: ["selector": anchor.selector, "start": anchor.offset, "length": anchor.length],
-                        in: nil, contentWorld: .page)
+                    let restored = try await web.evaluateJavaScript(SavedPassage.script(for: anchor))
+                    XCTAssertEqual(restored as? Bool, true)
+                    let selected = try await web.evaluateJavaScript("""
+                        Array.from(CSS.highlights.get("katari-current"), r => r.toString()).join("")
+                        """)
                     XCTAssertEqual(selected as? String, anchor.quote)
                 }
             }
+            var stale = try XCTUnwrap(edition.passages.first?.anchor)
+            stale.offset += 1
+            let misplaced = try await web.evaluateJavaScript(SavedPassage.script(for: stale))
+            XCTAssertEqual(misplaced as? Bool, false)
+            stale = edition.passages[0].anchor
+            stale.href = "another-chapter.xhtml"
+            let wrongDocument = try await web.evaluateJavaScript(SavedPassage.script(for: stale))
+            XCTAssertEqual(wrongDocument as? Bool, false)
         }
     }
 
@@ -386,5 +381,76 @@ extension EPUBImportTests {
             XCTAssertEqual(start?.href.string, spoken.href)
             #endif
         }
+    }
+}
+
+extension EPUBImportTests {
+    @MainActor
+    func testReaderRestoresTheSecondOccurrenceAfterLongChapterText() async throws {
+        try await checkRestoredOccurrence(demo: "LanternFerry", lead: "The ferry waits at the landing.",
+                                          prefix: "Moon 🌙. ", sentence: "The bell rang.", vertical: false)
+    }
+
+    @MainActor
+    func testReaderRestoresTheSecondOccurrenceInVerticalJapaneseText() async throws {
+        try await checkRestoredOccurrence(demo: "LanternFerryJA", lead: "波の音が聞こえた。",
+                                          prefix: "月🌙。", sentence: "鐘が鳴った。", vertical: true)
+    }
+
+    @MainActor
+    private func checkRestoredOccurrence(demo: String, lead: String, prefix: String,
+                                         sentence: String, vertical: Bool) async throws {
+        let paragraphs = String(repeating: "<p>\(lead)</p>", count: 75)
+        let html = """
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/></head>
+            <body>\(paragraphs)<p id="saved">\(prefix)\(sentence) \(sentence)</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: demo)
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let saved = try XCTUnwrap(edition.passages.lastIndex { $0.anchor.selector == "#saved" })
+        let anchor = edition.passages[saved].anchor
+        XCTAssertEqual(edition.passages.filter { $0.anchor.quote == sentence }.count, 2)
+        XCTAssertEqual(anchor.quote, sentence)
+        XCTAssertGreaterThan(anchor.offset, 0)
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: EditionFiles(directory: directory), position: saved)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer {
+            book.close()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        var lastGeometry: [String: Any]?
+        while ContinuousClock.now < deadline {
+            let info = try? await reader.evaluateJavaScript("""
+                (() => {
+                    const ranges = Array.from(CSS.highlights.get("katari-current") || []);
+                    if (!ranges.length) return null;
+                    const first = ranges[0], box = first.getClientRects()[0];
+                    const mode = getComputedStyle(first.startContainer.parentElement).writingMode;
+                    return { offset: first.startOffset, quote: ranges.map(String).join(""), mode,
+                             x: scrollX, y: scrollY, visible: box.bottom > 0 && box.top < innerHeight &&
+                                 box.right > 0 && box.left < innerWidth };
+                })()
+                """).get() as? [String: Any]
+            lastGeometry = info
+            if let info, info["visible"] as? Bool == true {
+                XCTAssertEqual(info["mode"] as? String, vertical ? "vertical-rl" : "horizontal-tb")
+                let scroll = info[vertical ? "x" : "y"] as? Double ?? 0
+                XCTAssertGreaterThan(abs(scroll), 0)
+                XCTAssertEqual(info["offset"] as? Int, anchor.offset)
+                XCTAssertEqual(info["quote"] as? String, anchor.quote)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("The saved occurrence did not enter the viewport: \(String(describing: lastGeometry))")
     }
 }
