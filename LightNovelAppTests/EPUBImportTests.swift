@@ -1,0 +1,382 @@
+import Foundation
+import WebKit
+import ReadiumZIPFoundation
+import XCTest
+@testable import LightNovelApp
+
+final class EPUBImportTests: XCTestCase {
+    private func fixture(_ name: String) throws -> URL {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle.main
+        #endif
+        return try XCTUnwrap(bundle.url(forResource: name, withExtension: "epub"))
+    }
+
+    private func staging() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    func testEnglishOrderRangesAndRepeatedPlate() async throws {
+        let directory = try staging()
+        let source = try fixture("LanternFerry")
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        XCTAssertEqual(edition.title, "The Lantern Ferry")
+        XCTAssertEqual(edition.author, "Aki Mori")
+        XCTAssertEqual(edition.chapters.map(\.title), ["The last crossing", "The morning ticket"])
+        XCTAssertEqual(edition.passages.prefix(3).map(\.spokenText), [
+            "A folded ticket lay beneath the lantern.", "From the far bank came the sound of a bell.",
+            "Mira waited until its echo had crossed the water."
+        ])
+        let bell = edition.passages[1].anchor
+        XCTAssertEqual(bell.selector, "#bell")
+        XCTAssertEqual(edition.passages[2].anchor.offset, bell.length + 1)
+        XCTAssertEqual(edition.artwork.map(\.reachedAt), [1, 5])
+        XCTAssertEqual(Set(edition.artwork.map(\.resourcePath)).count, 1)
+        XCTAssertEqual(Set(edition.artwork.map(\.id)).count, 2)
+        XCTAssertEqual(Set(edition.passages.map(\.id)).count, edition.passages.count)
+        let files = EditionFiles(directory: directory)
+        XCTAssertEqual(try Data(contentsOf: files.original), try Data(contentsOf: source))
+        let again = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(again, edition)
+    }
+}
+
+extension EPUBImportTests {
+    /// Make a book from the bundled edition and small publisher-level changes.
+    private func variation(_ replacements: [String: Data]) async throws -> URL {
+        let source = try await EPUBArchive(url: fixture("LanternFerry"))
+        let url = try staging().appendingPathComponent("variant.epub")
+        let output = try await Archive(url: url, accessMode: .create)
+        let paths = Set(source.entries.keys).union(replacements.keys).subtracting(["mimetype"])
+        for path in ["mimetype"] + paths.sorted() {
+            let data: Data
+            if let replacement = replacements[path] { data = replacement }
+            else { data = try await source.read(path) }
+            try await output.writeEPUBMember(path, data, compress: path != "mimetype")
+        }
+        return url
+    }
+
+    func testJapaneseReadingAndVerticalRendition() async throws {
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: fixture("LanternFerryJA"), in: directory)
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(edition.passages.first?.spokenText, "ちょうちんの下に、折り畳んだ切符があった。")
+        XCTAssertEqual(edition.passages.first?.anchor.quote, "提灯の下に、折り畳んだ切符があった。")
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let chapter = try await archive.read(edition.chapters[0].href)
+        let xml = try parseEPUBXML(chapter)
+        XCTAssertEqual(xml.descendants("ruby").count, 1)
+        XCTAssertTrue(xml.descendants("style").first?.text.contains("writing-mode: vertical-rl") == true)
+        let opf = try await parseEPUBXML(archive.read("publication.opf"))
+        XCTAssertEqual(opf.descendants("spine").first?.attributes["page-progression-direction"], "rtl")
+    }
+
+    func testStylesheetStatementsPreserveFollowingTopLevelRules() async throws {
+        let css = """
+            @charset "UTF-8";
+            @import url("publisher;styles.css");
+            @import url(publisher.css?q=[);
+            html { writing-mode: vertical-rl; }
+            p { background-image: u\\72\nl(static/*/publisher.png?q=[); text-indent: 1em; }
+            div { background-image: url(static/*/publisher.png); margin: 1em; }
+            @media print { .first { margin: 2em; } .second { margin: 3em; } }
+            /* a comment containing } and ; */ h1 { text-align: center; }
+            """
+        let source = try await variation(["OEBPS/Styles/book.css": Data(css.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let xml = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        let style = try XCTUnwrap(xml.descendants("style").first).text
+        XCTAssertTrue(style.contains("html { writing-mode: vertical-rl }"))
+        XCTAssertTrue(style.contains("p { text-indent: 1em }"))
+        XCTAssertTrue(style.contains("div { margin: 1em }"))
+        XCTAssertTrue(style.contains("h1 { text-align: center }"))
+        for discarded in ["@charset", "publisher", "@media", ".first", ".second"] {
+            XCTAssertFalse(style.contains(discarded), discarded)
+        }
+    }
+
+    func testGroupedRubyPairsEachBaseWithItsReading() async throws {
+        let chapter = """
+            <html lang="ja"><body>
+            <p id="city">🚉<ruby><rb>東</rb><rb>京</rb><rt>とう</rt><rt>きょう</rt></ruby>へ行く。</p>
+            <p id="missing"><ruby><rb>東</rb><rb>京</rb><rt>とう</rt></ruby>へ。</p>
+            <p id="segments"><ruby><rb>東</rb><rt>ひがし</rt><rb>山</rb><rt>やま</rt></ruby>へ。</p>
+            <p id="empty"><ruby><rb>東</rb><rb>京</rb><rt></rt><rt>きょう</rt><rt>extra</rt></ruby>へ。</p>
+            </body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        let passages = edition.passages.filter { $0.anchor.spineIndex == 0 }
+        XCTAssertEqual(passages.map(\.spokenText), ["🚉とうきょうへ行く。", "とう京へ。", "ひがしやまへ。", "東きょうへ。"])
+        let quotes = ["🚉東京へ行く。", "東京へ。", "東山へ。", "東京へ。"]
+        XCTAssertEqual(passages.map(\.anchor.quote), quotes)
+        XCTAssertEqual(passages.map(\.anchor.length), quotes.map { $0.utf16.count })
+    }
+
+    func testSanitizedLinksStylesImagesAndNestedSourceText() async throws {
+        let body = """
+            <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title>
+            <style>p { font-style: italic; background-image: url('https://example.org/sky.png') }</style></head>
+            <body><section><figure><img alt="Opening plate" src="../Images/landing.jpg"/></figure>
+            <p id="words">  🚣🏽‍♀️ A <em>quiet</em> bell.   🚣🏽‍♀️ A <em>quiet</em> bell.</p>
+            <p><a href="ch2.xhtml#dock">Return</a> <a href="https://example.org/">elsewhere</a>.</p>
+            <figure><img alt="Local plate" src="../Images/landing.jpg"/></figure>
+            <img alt="The sky" src="https://example.org/sky.png"/>
+            <script type="text/plain">unused publisher annotation</script>
+            <p><ruby>港<rp>(</rp><rt>みなと</rt><rp>)</rp></ruby>へ。</p></section></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(body.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let xhtml = try await archive.read(edition.chapters[0].href)
+        let root = try parseEPUBXML(xhtml)
+        XCTAssertTrue(root.descendants("script").isEmpty)
+        XCTAssertFalse(String(decoding: xhtml, as: UTF8.self).contains("example.org"))
+        XCTAssertTrue(root.descendants("style")[0].text.contains("font-style: italic"))
+        XCTAssertEqual(root.descendants("a").compactMap { $0.attributes["href"] }, ["ch-2.xhtml#dock"])
+        XCTAssertEqual(root.descendants("img").count, 2)
+        XCTAssertNil(edition.artwork[0].reachedAt)
+        XCTAssertFalse(edition.artwork[0].narrative)
+        let block = try XCTUnwrap(root.descendants("p").first { $0.attributes["id"] == "words" })
+        let anchors = edition.passages.filter { $0.anchor.selector == "#words" }.map(\.anchor)
+        XCTAssertEqual(anchors.count, 2)
+        XCTAssertNotEqual(anchors.first?.offset, anchors.last?.offset)
+        for anchor in anchors {
+            XCTAssertEqual((block.text as NSString).substring(with: NSRange(location: anchor.offset, length: anchor.length)), anchor.quote)
+            XCTAssertEqual(anchor.quote, "🚣🏽‍♀️ A quiet bell.")
+        }
+        XCTAssertTrue(edition.passages.contains { $0.spokenText == "みなとへ。" && $0.anchor.quote == "港へ。" })
+    }
+
+    func testRejectsMalformedFixedLayoutAndEncryptedContent() async throws {
+        let book = try await EPUBArchive(url: fixture("LanternFerry"))
+        let package = try await book.read("OEBPS/content.opf")
+        let fixed = String(decoding: package, as: UTF8.self).replacingOccurrences(of: "</metadata>",
+                        with: "<meta property=\"rendition:layout\">pre-paginated</meta></metadata>")
+        let encryption = """
+            <encryption><EncryptedData><EncryptionMethod Algorithm="urn:encrypted"/>
+            <CipherData><CipherReference URI="OEBPS/Text/ch1.xhtml"/></CipherData></EncryptedData></encryption>
+            """
+        for (path, contents, expected) in [
+            ("OEBPS/content.opf", fixed, EPUBImportError.unsupported),
+            ("META-INF/encryption.xml", encryption, .encrypted),
+            ("OEBPS/Text/ch1.xhtml", "<html><p>Incomplete", .malformed)
+        ] {
+            let source = try await variation([path: Data(contents.utf8)])
+            let directory = try staging()
+            do {
+                _ = try await EPUBImporter().prepare(source: source, in: directory)
+                XCTFail("Accepted \(path)")
+            } catch let error as EPUBImportError { XCTAssertEqual(error, expected) }
+            XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: EditionFiles(directory: directory).original))
+        }
+    }
+
+    func testFontObfuscationLeavesProseReadable() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let opf = try await String(decoding: base.read("OEBPS/content.opf"), as: UTF8.self)
+            .replacingOccurrences(of: "</manifest>", with: "<item id=\"font\" href=\"Fonts/book.otf\" media-type=\"font/otf\"/></manifest>")
+        let encryption = """
+            <encryption><EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+            <CipherData><CipherReference URI="OEBPS/Fonts/book.otf"/></CipherData></EncryptedData></encryption>
+            """
+        let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "META-INF/encryption.xml": Data(encryption.utf8),
+                                          "OEBPS/Fonts/book.otf": Data("unavailable obfuscated typeface".utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        XCTAssertEqual(edition.passages.first?.anchor.quote, "A folded ticket lay beneath the lantern.")
+        let output = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        XCTAssertFalse(output.entries.keys.contains { $0.hasSuffix(".otf") || $0.hasSuffix("encryption.xml") })
+    }
+}
+
+extension EPUBImportTests {
+    @MainActor
+    func testWebKitResolvesSelectedSourceAfterReflow() async throws {
+        for name in ["LanternFerry", "LanternFerryJA"] {
+            let dir = try staging()
+            let edition = try await EPUBImporter().prepare(source: fixture(name), in: dir)
+            let book = try await EPUBArchive(url: EditionFiles(directory: dir).rendition)
+            let chapter = try await book.read(edition.chapters[0].href)
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+            let navigation = EPUBTestNavigation()
+            web.navigationDelegate = navigation
+            web.loadHTMLString(String(decoding: chapter, as: UTF8.self), baseURL: nil)
+            await fulfillment(of: [navigation.ready], timeout: 10)
+            for width in [320, 610] {
+                web.frame.size.width = CGFloat(width)
+                for passage in edition.passages where passage.anchor.spineIndex == 0 {
+                    let anchor = passage.anchor
+                    let selected = try await web.callAsyncJavaScript("""
+                        const block = document.querySelector(selector);
+                        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+                        let offset = 0, selected = "";
+                        while (walker.nextNode()) {
+                          const node = walker.currentNode;
+                          if (node.parentElement.closest('rt,rp,rtc')) continue;
+                          const a = Math.max(0, start - offset);
+                          const b = Math.min(node.length, start + length - offset);
+                          if (b > a) {
+                            const range = new Range();
+                            range.setStart(node, a);
+                            range.setEnd(node, b);
+                            if (!range.getClientRects().length) return null;
+                            selected += range.toString();
+                          }
+                          offset += node.length;
+                        }
+                        return selected;
+                        """, arguments: ["selector": anchor.selector, "start": anchor.offset, "length": anchor.length],
+                        in: nil, contentWorld: .page)
+                    XCTAssertEqual(selected as? String, anchor.quote)
+                }
+            }
+        }
+    }
+
+    func testEPUB2NCXOrderAndRelativePaths() async throws {
+        let opf = """
+            <package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>River Notes</dc:title><dc:language>en</dc:language></metadata><manifest>
+            <item id="one" media-type="application/xhtml+xml" href="Text/At%20the%20dock.xhtml"/>
+            <item id="two" media-type="application/xhtml+xml" href="Text/ch2.xhtml"/>
+            <item id="nav" media-type="application/x-dtbncx+xml" href="Text/toc.ncx"/>
+            </manifest><spine toc="nav"><itemref idref="two"/><itemref idref="one"/></spine></package>
+            """
+        let ncx = """
+            <ncx><navMap><navPoint><navLabel><text>Return</text></navLabel><content src="ch2.xhtml"/></navPoint>
+            <navPoint><navLabel><text>Departure</text></navLabel><content src="At%20the%20dock.xhtml"/></navPoint></navMap></ncx>
+            """
+        let chapter = Data("""
+            <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+            <html xmlns="http://www.w3.org/1999/xhtml"><body>
+            <p id="ticket" title="Ticket &amp; fare &mdash; paid">A ticket&mdash;and a bell&hellip;</p>
+            <p id="literal"><![CDATA[Keep &mdash; literal.]]></p></body></html>
+            """.utf8)
+        let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/toc.ncx": Data(ncx.utf8),
+                                          "OEBPS/Text/At the dock.xhtml": chapter])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let rendered = try await parseEPUBXML(archive.read(edition.chapters[1].href))
+        XCTAssertEqual(rendered.descendants("p").first?.attributes["title"], "Ticket & fare — paid")
+        XCTAssertEqual(edition.chapters.map(\.title), ["Return", "Departure"])
+        let ticket = try XCTUnwrap(edition.passages.first { $0.anchor.selector == "#ticket" })
+        XCTAssertEqual(ticket.anchor.href, edition.chapters[1].href)
+        XCTAssertEqual(ticket.anchor.spineIndex, 1)
+        XCTAssertEqual(ticket.anchor.quote, "A ticket—and a bell…")
+        XCTAssertTrue(edition.passages.contains { $0.anchor.quote == "Keep &mdash; literal." })
+    }
+
+    func testMarkupDepthLimitAndUnplacedFinalFigure() async throws {
+        let markup = "<html><body>" + String(repeating: "<div>", count: 80) + "text" + String(repeating: "</div>", count: 80) + "</body></html>"
+        let oversized = try await variation(["OEBPS/Text/ch1.xhtml": Data(markup.utf8)])
+        do {
+            _ = try await EPUBImporter().prepare(source: oversized, in: staging())
+            XCTFail("Accepted nesting beyond the parser limit")
+        } catch let error as EPUBImportError { XCTAssertEqual(error, .oversized) }
+
+        let end = "<html><body><p>Last sentence.</p><figure><img alt=\"Final plate\" src=\"../Images/landing.jpg\"/></figure></body></html>"
+        let source = try await variation(["OEBPS/Text/ch2.xhtml": Data(end.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.artwork.last?.alt, "Final plate")
+        XCTAssertNil(edition.artwork.last?.reachedAt)
+    }
+}
+
+@MainActor private final class EPUBTestNavigation: NSObject, WKNavigationDelegate {
+    let ready = XCTestExpectation(description: "Rendered EPUB chapter")
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { ready.fulfill() }
+}
+
+extension EPUBImportTests {
+    func testInlineIllustrationDoesNotSplitSentenceOrRevealEarly() async throws {
+        let chapter = """
+            <html><body><p>Mira waited.</p><p id="crossing">The <img class="illustration"
+            src="../Images/landing.jpg" alt="Ferry"/>ferry crossed. The bell rang.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.passages.prefix(3).map(\.spokenText), ["Mira waited.", "The ferry crossed.", "The bell rang."])
+        XCTAssertEqual(edition.artwork.first?.reachedAt, 2)
+    }
+}
+
+extension EPUBImportTests {
+    func testAuxiliaryEndnotesKeepLinksWithoutEnteringNarration() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+            .replacingOccurrences(of: "</manifest>", with: """
+                <item id="notes" href="Text/notes.xhtml" media-type="application/xhtml+xml"/></manifest>
+                """)
+            .replacingOccurrences(of: "</spine>", with: "<itemref idref=\"notes\" linear=\"no\"/></spine>")
+        let chapter = "<html><body><p id=\"source\">Some prose. <a href=\"notes.xhtml#n\">Note</a></p></body></html>"
+        let notes = "<html><body><aside id=\"n\">Only in the endnotes. <a href=\"ch1.xhtml#source\">Back</a></aside></body></html>"
+        let source = try await variation([
+            "OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+            "OEBPS/Text/notes.xhtml": Data(notes.utf8)
+        ])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        XCTAssertEqual(edition.chapters.count, 2)
+        XCTAssertFalse(edition.passages.contains { $0.spokenText.contains("Only in the endnotes") })
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let first = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        let link = try XCTUnwrap(first.descendants("a").first?.attributes["href"])
+        XCTAssertTrue(link.hasSuffix("#n"))
+        let path = try XCTUnwrap(resolveEPUBPath(link, from: edition.chapters[0].href))
+        let endnotes = try await parseEPUBXML(archive.read(path))
+        XCTAssertEqual(endnotes.descendants("aside").first?.attributes["id"], "n")
+        XCTAssertEqual(endnotes.descendants("a").first?.attributes["href"], "ch-1.xhtml#source")
+    }
+
+    func testFirstParagraphArtBecomesEligibleAtTheFollowingSentence() async throws {
+        let html = """
+            <html><body><p>Mira waited. <img class="illustration" src="../Images/landing.jpg"
+            alt="Ferry"/>The bell rang.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.passages.prefix(2).map(\.spokenText), ["Mira waited.", "The bell rang."])
+        XCTAssertEqual(edition.artwork.first?.reachedAt, 1)
+    }
+}
+
+extension EPUBImportTests {
+    func testEnglishBodyInJapanesePublicationUsesEnglishSentenceBoundaries() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+            .replacingOccurrences(of: "<dc:language>en</dc:language>", with: "<dc:language>ja</dc:language>")
+        let chapter = "<html lang=\"ja\"><body lang=\"en\"><p>Dr. Mori arrived. Then he left.</p></body></html>"
+        let source = try await variation([
+            "OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/ch1.xhtml": Data(chapter.utf8)
+        ])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(edition.passages.filter { $0.anchor.spineIndex == 0 }.map(\.spokenText),
+                       ["Dr. Mori arrived.", "Then he left."])
+    }
+
+    func testPlateOnlyChapterHasVisualCursorAndNoSpokenStart() async throws {
+        let plate = "<html><body><figure><img alt=\"Ferry\" src=\"../Images/landing.jpg\"/></figure></body></html>"
+        for index in 0...1 {
+            let source = try await variation(["OEBPS/Text/ch\(index + 1).xhtml": Data(plate.utf8)])
+            let edition = try await EPUBImporter().prepare(source: source, in: staging())
+            let visual = edition.chapters[index]
+            XCTAssertTrue(edition.passages.indices.contains(visual.firstPassage))
+            XCTAssertNil(edition.spokenStart(for: visual))
+            XCTAssertEqual(edition.spokenStart(for: edition.chapters[1 - index]), 0)
+        }
+    }
+}
