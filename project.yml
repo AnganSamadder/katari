@@ -92,6 +92,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: LightNovelApp
+      - package: ReadiumZIP
+        product: ReadiumZIPFoundation
 schemes:
   LightNovelApp:
     build:

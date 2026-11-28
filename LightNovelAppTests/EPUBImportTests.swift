@@ -470,3 +470,91 @@ extension EPUBImportTests {
         XCTFail("The saved occurrence did not enter the viewport: \(String(describing: lastGeometry))")
     }
 }
+
+extension EPUBImportTests {
+    @MainActor
+    func testReadHereUsesVisibleJapaneseTextAndPreservesPositionOnAnIllustratedPage() async throws {
+        let paragraphs = (1...80).map {
+            "<p id='mark-\($0)'>\($0)番の<ruby>灯<rt>あかり</rt></ruby>が岸に見えた。</p>"
+        }.joined()
+        let text = "<html><head><link rel='stylesheet' href='../Styles/book.css'/></head><body>\(paragraphs)</body></html>"
+        let image = "<html><body><figure><img src='../Images/landing.jpg' alt='Ferry'/></figure></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(text.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(image.utf8)], demo: "LanternFerryJA")
+        let root = try staging()
+        let store = try LibraryStore(root: root, importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer {
+            book.close()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
+        XCTAssertTrue(book.ready)
+        _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
+        var visible: [String] = []
+        let scrollDeadline = ContinuousClock.now + .seconds(8)
+        repeat {
+            visible = try await reader.evaluateJavaScript("""
+                Array.from(document.querySelectorAll('p[id]')).filter(p => {
+                  const box = p.getBoundingClientRect();
+                  return box.left >= 0 && box.right <= innerWidth && box.bottom > 0 && box.top < innerHeight;
+                }).map(p => "#" + p.id)
+                """).get() as? [String] ?? []
+            if visible.contains("#mark-52") && !visible.contains("#mark-1") { break }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < scrollDeadline
+        XCTAssertTrue(visible.contains("#mark-52"), "Expected the browsed marker, saw \(visible)")
+        XCTAssertFalse(visible.contains("#mark-1"))
+        XCTAssertEqual(store.position(in: edition), 0)
+        await book.readHere(in: edition, store: store)
+        let saved = store.position(in: edition)
+        XCTAssertNil(book.notice)
+        XCTAssertTrue(visible.contains(edition.passages[saved].anchor.selector))
+        let highlighted = try await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current'), String).join('')").get()
+        XCTAssertEqual(highlighted as? String, edition.passages[saved].anchor.quote)
+        let copied = try LibraryStore(root: root, importer: EPUBImporter())
+        XCTAssertEqual(copied.position(in: edition), saved)
+
+        let sample = try await reader.evaluateJavaScript(VisiblePassage.sample).get()
+        let data = try JSONSerialization.data(withJSONObject: sample)
+        let previous = try JSONDecoder().decode(VisiblePassage.self, from: data)
+        _ = try await reader.evaluateJavaScript("document.getElementById('mark-3').scrollIntoView({block:'center',behavior:'instant'})").get()
+        let stale = try SavedPassage.script(for: edition.passages[saved].anchor, visibleIn: previous.viewport)
+        let accepted = try await reader.evaluateJavaScript(stale).get()
+        XCTAssertEqual(accepted as? Bool, false)
+
+        // Partial native chapter turns leave the outgoing DOM's scroll coordinates unchanged.
+        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        var ancestor = web.superview
+        while let view = ancestor, (view as? UIScrollView)?.isPagingEnabled != true { ancestor = view.superview }
+        let pager = try XCTUnwrap(ancestor as? UIScrollView)
+        let origin = pager.contentOffset
+        let direction: CGFloat = origin.x > 1 ? -1 : 1
+        let shifted = CGPoint(x: origin.x + direction * pager.bounds.width * 0.4, y: origin.y)
+        pager.setContentOffset(shifted, animated: false)
+        XCTAssertNil(VisiblePassage.settledPage(in: reader.view))
+        await book.readHere(in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        XCTAssertEqual(store.position(in: edition), saved)
+        pager.setContentOffset(origin, animated: false)
+        pager.isScrollEnabled = false
+        XCTAssertNil(VisiblePassage.settledPage(in: reader.view), "A chapter jump can cover an aligned web view")
+        pager.isScrollEnabled = true
+        book.notice = nil
+
+        await book.go(to: edition.chapters[1])
+        await book.readHere(in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        XCTAssertEqual(store.position(in: edition), saved)
+    }
+}
