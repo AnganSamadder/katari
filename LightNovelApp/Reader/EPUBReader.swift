@@ -23,6 +23,7 @@ struct EPUBReader: View {
     @State private var controlsHidden = false
     @AppStorage("reading.scale") private var fontScale = 1.0
     @State private var editingTextSize = false
+    @State private var followingBeforeTextSize = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -122,6 +123,7 @@ struct EPUBReader: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
                         Button("Text size", systemImage: "textformat.size") {
+                            followingBeforeTextSize = book.follow.active
                             editingTextSize = true
                         }
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
@@ -157,7 +159,10 @@ struct EPUBReader: View {
                     .padding(.trailing)
                 }
             }
-            .sheet(isPresented: $editingTextSize) {
+            .sheet(isPresented: $editingTextSize, onDismiss: {
+                if followingBeforeTextSize { book.followAudio() }
+                followingBeforeTextSize = false
+            }) {
                 ReaderTextSizeSheet(percent: Self.textSizePercent(fontScale)) { scale in
                     guard scale != fontScale else { return }
                     fontScale = scale

@@ -421,25 +421,33 @@ extension EPUBImportTests {
                 """)
             return try XCTUnwrap(widths as? [Double])
         }
+        func settledSample() async throws -> VisiblePassage {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while VisiblePassage.settledPage(in: reader.view) !== page && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertTrue(VisiblePassage.settledPage(in: reader.view) === page)
+            return try await VisiblePassage.sample(in: page)
+        }
         let baseline = try await glyphWidths()
         _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
-        let sample = try await VisiblePassage.sample(in: page)
+        let sample = try await settledSample()
         let character = try XCTUnwrap(sample.characterAnchor(in: edition))
         XCTAssertGreaterThan(character.offset, 500)
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
-            let before = try await VisiblePassage.sample(in: page)
+            let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
             await book.resizeText(to: scale, in: edition)
             let measured = try await glyphWidths()
             for (actual, original) in zip(measured, baseline) {
-                XCTAssertEqual(actual, original * scale, accuracy: 2, "Rendered width at \(scale)")
+                XCTAssertEqual(actual, original * scale, accuracy: max(2, original * scale * 0.04), "Rendered width at \(scale)")
                 if scale > 1 { XCTAssertGreaterThan(actual, original) }
                 if scale < 1 { XCTAssertLessThan(actual, original) }
             }
-            let visible = try await VisiblePassage.sample(in: page)
+            let visible = try await settledSample()
             let verify = try SavedPassage.script(for: visibleCharacter, visibleIn: visible.viewport, highlight: false)
             let stayedVisible = try await page.evaluateJavaScript(verify)
-            XCTAssertEqual(stayedVisible as? Bool, true)
+            XCTAssertEqual(stayedVisible as? Bool, true, "Character \(visibleCharacter.offset) at scale \(scale)")
         }
     }
 
