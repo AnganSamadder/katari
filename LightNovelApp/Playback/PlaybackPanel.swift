@@ -33,8 +33,19 @@ struct PlaybackPanel: View {
             .safeAreaInset(edge: .bottom) {
                 if let player {
                     VStack(spacing: 0) {
-                        NarrationSpeedMenu(player: player)
-                            .frame(minHeight: 44)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 20) { playbackOptions(for: player) }
+                            VStack { playbackOptions(for: player) }
+                        }
+                        if case .minutes = player.sleepTimer {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
+                                Text(remaining.formatted(.time(pattern: .minuteSecond)))
+                                    .monospacedDigit()
+                                    .accessibilityLabel("Sleep timer remaining")
+                                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
+                            }
+                        }
                         transport(for: player)
                     }
                     .padding(.vertical, 8)
@@ -67,6 +78,11 @@ struct PlaybackPanel: View {
             player = nil
         }
         .onPlaybackInterruption { player?.interrupt() }
+    }
+
+    @ViewBuilder private func playbackOptions(for player: PlaybackCoordinator) -> some View {
+        NarrationSpeedMenu(player: player).frame(minHeight: 44)
+        SleepTimerMenu(player: player).frame(minHeight: 44)
     }
 
     private func transport(for player: PlaybackCoordinator) -> some View {
@@ -105,6 +121,29 @@ struct NarrationSpeedMenu: View {
             .pickerStyle(.inline)
         }
         .accessibilityIdentifier("player.speed")
+    }
+}
+
+struct SleepTimerMenu: View {
+    let player: PlaybackCoordinator
+
+    private var title: String {
+        switch player.sleepTimer {
+        case let .minutes(minutes, _): "Sleep timer · \(minutes) min"
+        case .chapterEnd: "Sleep at chapter end"
+        case nil: "Sleep timer"
+        }
+    }
+
+    var body: some View {
+        Menu(title) {
+            ForEach([5, 15, 30, 60], id: \.self) { minutes in
+                Button("\(minutes) minutes") { player.setSleep(minutes: minutes) }
+            }
+            Button("End of chapter") { player.sleepAtChapterEnd() }
+            Button("Turn off timer") { player.clearSleep() }
+        }
+        .accessibilityIdentifier("player.sleep")
     }
 }
 
