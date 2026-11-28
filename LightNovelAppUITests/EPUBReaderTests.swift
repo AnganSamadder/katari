@@ -159,7 +159,7 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testBookmarkUsesCommittedSentenceAndSurvivesRelaunch() async throws {
-        let app = try await openMarkerReader()
+        let app = try await openMarkerReader(longFirstMarker: true)
         let chapters = app.buttons["reader.chapters"]
         func openBookmarks() {
             XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
@@ -203,9 +203,15 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Listen from here"].tap()
         let toggle = app.buttons["reader.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        XCTAssertTrue(app.staticTexts["reader.narrationPassage"].label.hasPrefix("Marker "))
-        toggle.tap()
+        let caption = app.staticTexts["reader.narrationPassage"]
+        XCTAssertTrue(caption.label.hasPrefix("Marker 1 "))
+        XCTAssertTrue((caption.value as? String)?.hasPrefix("Passage 1 of ") == true)
+        // Browse away while that long bookmarked sentence is still playing.
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         openBookmarks()
+        XCTAssertFalse(add.isEnabled, "The audible sentence is already bookmarked")
         first.swipeLeft()
         app.buttons["Remove bookmark"].tap()
         XCTAssertTrue(app.staticTexts["No bookmarks"].waitForExistence(timeout: 5))
@@ -233,7 +239,7 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90) async throws -> XCUIApplication {
+    @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90, longFirstMarker: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -249,7 +255,10 @@ final class EPUBReaderTests: XCTestCase {
         let entries = try await archive.entries()
         try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
-        let lines = (1...markerCount).map { "<p>Marker \($0) stands on the bank where the passengers wait for the returning ferry.\(second)</p>" }
+        let lines = (1...markerCount).map { index in
+            let extra = longFirstMarker && index == 1 ? String(repeating: " and watch the tide", count: 35) : ""
+            return "<p>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
+        }
         let html = Data(("<html><body>" + lines.joined() + "</body></html>").utf8)
         try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
             html.subdata(in: Int(start)..<(Int(start) + length))

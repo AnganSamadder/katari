@@ -425,11 +425,21 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private func navigate(to target: Int, destination: Destination, in edition: Edition, store: LibraryStore,
                           privateLockScreen: Bool = true) async {
         guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
-        let previous = player?.position ?? store.position(in: edition)
+        var restoreFollowOnFailure = false
+        switch destination {
+        case .previous: player?.pause()
+        case .bookmark: restoreFollowOnFailure = follow.active
+        }
         savingPlace = true
-        defer { if navigator === reader { savingPlace = false } }
-        player?.pause()
-        await follow.detach()?.value
+        let pendingMove = follow.detach()
+        let attachment = follow.attachment
+        defer {
+            if navigator === reader {
+                savingPlace = false
+                if restoreFollowOnFailure && follow.attachment == attachment { followAudio() }
+            }
+        }
+        await pendingMove?.value
         guard navigator === reader else { return }
 
         let restored = await showPassage(target, in: edition, reader: reader)
@@ -441,11 +451,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
             }
             return
         }
+        let previous = player?.position ?? store.position(in: edition)
         store.setPosition(target, in: edition)
         guard store.position(in: edition) == target else {
             notice = "Your reading position could not be saved."
             return
         }
+        restoreFollowOnFailure = false
         player?.pause()
         player?.seek(to: target)
         switch destination {

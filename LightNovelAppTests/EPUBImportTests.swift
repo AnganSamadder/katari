@@ -688,3 +688,46 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, 0)
     }
 }
+
+extension EPUBImportTests {
+    @MainActor
+    func testUnavailableBookmarkKeepsNarrationAndFollowOnTheCurrentSentence() async throws {
+        let words = Array(repeating: "the tide turn", count: 36).joined(separator: " and ")
+        let chapter = "<html><body><p id='playing'>Mira watched \(words).</p><p id='later'>The sky cleared.</p></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let later = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.selector == "#later" })
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer {
+            book.close()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(book.ready)
+        store.toggleBookmark(0, in: edition)
+        store.toggleBookmark(later, in: edition)
+        await book.openBookmark(0, action: .listen, in: edition, store: store, privateLockScreen: true)
+        let player = try XCTUnwrap(book.player)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(book.follow.active)
+        _ = try await reader.evaluateJavaScript("document.getElementById('later').remove()").get()
+        await book.openBookmark(later, action: .listen, in: edition, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(book.follow.active)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(store.position(in: edition), 0)
+        XCTAssertEqual(store.bookmarks(in: edition), [0, later])
+        XCTAssertNil(book.returnPosition)
+    }
+}
