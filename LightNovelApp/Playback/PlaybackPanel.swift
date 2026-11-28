@@ -181,7 +181,12 @@ private struct VoiceSelection: View {
         }
         .navigationTitle("Device voice")
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    player.stopVoicePreview()
+                    dismiss()
+                }
+            }
             if !voices.isEmpty {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
@@ -196,7 +201,6 @@ private struct VoiceSelection: View {
         }
         .navigationBarBackButtonHidden(true)
         .onAppear(perform: refreshVoices)
-        .onDisappear { player.stopVoicePreview() }
         .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)
             .receive(on: RunLoop.main)) { _ in
             refreshVoices()

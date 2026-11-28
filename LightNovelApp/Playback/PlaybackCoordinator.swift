@@ -1,12 +1,14 @@
 import AVFoundation
 import Observation
 
+enum SpeechResult { case completed, cancelled, unavailable }
+
 @MainActor
 protocol PlaybackOutput: AnyObject {
     func activate() throws
     func deactivate()
     func stop()
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void)
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void)
 }
 
 @MainActor @Observable
@@ -102,14 +104,16 @@ final class PlaybackCoordinator {
 
     func play() {
         guard !isPlaying, edition.passages.indices.contains(position), !expireSleep() else { return }
-        if preview != nil { pause() }
+        let replacingPreview = preview != nil
+        if replacingPreview { stopOutput(deactivate: false) }
         guard let voiceID = selectVoice() else {
+            if replacingPreview { output.deactivate() }
             needsDeviceVoice = true
             message = "No compatible device voice is installed for \(edition.language)."
             return
         }
         needsDeviceVoice = false
-        guard activateOutput() else { return }
+        guard replacingPreview || activateOutput() else { return }
         activeVoiceID = voiceID
         isPlaying = true
         message = nil
@@ -129,32 +133,44 @@ final class PlaybackCoordinator {
     func previewVoice(_ id: String) {
         guard !expireSleep() else { return }
         let resumeBook = isPlaying || preview?.resumeBook == true
-        pause()
-        guard activateOutput() else { return }
+        let hasOutput = isPlaying || preview != nil
+        needsDeviceVoice = false
+        if hasOutput {
+            stopOutput(deactivate: false)
+        } else if !activateOutput() {
+            return
+        }
         message = nil
         preview = VoicePreview(id: id, resumeBook: resumeBook)
         let token = generation
         let sample = edition.language.lowercased().hasPrefix("ja")
             ? "静かな朝、窓から柔らかな光が差し込みました。"
             : "On a quiet morning, soft light came through the window."
-        output.speak(sample, voiceID: id, rate: rate) { [weak self] success in
+        output.speak(sample, voiceID: id, rate: rate) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
-            self.stopVoicePreview()
-            if !success, self.message == nil { self.message = "This voice could not be previewed." }
+            switch result {
+            case .completed:
+                self.stopVoicePreview()
+            case .cancelled:
+                self.interrupt()
+            case .unavailable:
+                self.stopVoicePreview()
+                if self.message == nil { self.message = "This voice could not be previewed." }
+            }
         }
     }
 
     func stopVoicePreview() {
         guard let preview else { return }
-        pause()
-        if preview.resumeBook { play() }
+        if preview.resumeBook { play() } else { pause() }
     }
 
     private func speak(voiceID: String) {
         generation += 1
         let token = generation
-        output.speak(edition.passages[position].spokenText, voiceID: voiceID, rate: rate) { [weak self] success in
+        output.speak(edition.passages[position].spokenText, voiceID: voiceID, rate: rate) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
+            let success = result == .completed
             let next = self.position + 1
             if success, self.sleepTimer == .chapterEnd(next) {
                 self.clearSleep()
@@ -174,12 +190,16 @@ final class PlaybackCoordinator {
     }
 
     func pause() {
+        stopOutput(deactivate: true)
+    }
+
+    private func stopOutput(deactivate: Bool) {
         generation += 1
         if preview != nil { preview = nil }
         activeVoiceID = nil
         isPlaying = false
         output.stop()
-        output.deactivate()
+        if deactivate { output.deactivate() }
     }
 
     func seek(to index: Int) {
