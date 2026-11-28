@@ -17,28 +17,17 @@ struct PlaybackPanel: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
                         if let message = player.message { Text(message) }
-                        HStack {
-                            Button("Previous passage", systemImage: "backward.end.fill") {
-                                player.seek(to: player.position - 1)
-                            }
-                            .labelStyle(.iconOnly)
-                            .disabled(player.position == 0)
-                            Button(player.isPlaying ? "Pause" : "Play",
-                                   systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
-                                if player.isPlaying { player.pause() } else { player.play() }
-                            }
-                            .accessibilityIdentifier("player.toggle")
-                            Button("Next passage", systemImage: "forward.end.fill") {
-                                player.seek(to: player.position + 1)
-                            }
-                            .labelStyle(.iconOnly)
-                            .disabled(player.position == edition.passages.count - 1)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
                     }
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let player {
+                    transport(for: player)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
                 }
             }
             .navigationTitle(store.title(for: edition))
@@ -68,5 +57,27 @@ struct PlaybackPanel: View {
             .receive(on: RunLoop.main)) { _ in
             player?.interrupt()
         }
+    }
+
+    private func transport(for player: PlaybackCoordinator) -> some View {
+        HStack {
+            Button("Previous passage", systemImage: "backward.end.fill") {
+                player.seek(to: player.position - 1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(player.position == 0)
+            Button(player.isPlaying ? "Pause" : "Play",
+                   systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                if player.isPlaying { player.pause() } else { player.play() }
+            }
+            .accessibilityIdentifier("player.toggle")
+            Button("Next passage", systemImage: "forward.end.fill") {
+                player.seek(to: player.position + 1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(player.position == edition.passages.count - 1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
     }
 }
