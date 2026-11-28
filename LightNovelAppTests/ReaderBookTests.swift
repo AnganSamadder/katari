@@ -1,4 +1,4 @@
-import ReadiumShared
+import ReadiumZIPFoundation
 import UIKit
 import XCTest
 @testable import LightNovelApp
@@ -21,19 +21,23 @@ final class ReaderBookTests: XCTestCase {
         XCTAssertTrue(reader.openFailed)
         XCTAssertNil(reader.navigator)
 
+        try FileManager.default.copyItem(at: misplaced, to: files.rendition)
+        let archive = try await Archive(url: files.rendition, accessMode: .update)
+        let entries = try await archive.entries()
+        let chapter = try XCTUnwrap(entries.first { $0.path == edition.passages[saved].anchor.href })
+        try await archive.remove(chapter)
+        let missingChapter = await reader.open(edition: edition, files: files, position: saved)
+        XCTAssertFalse(missingChapter)
+        XCTAssertTrue(reader.openFailed)
+        XCTAssertNil(reader.navigator)
+
+        try FileManager.default.removeItem(at: files.rendition)
         try FileManager.default.moveItem(at: misplaced, to: files.rendition)
         try FileManager.default.removeItem(at: files.original)
         let opened = await reader.open(edition: edition, files: files, position: saved)
         XCTAssertTrue(opened)
         XCTAssertFalse(reader.openFailed)
         XCTAssertFalse(reader.ready)
-        let initial = try XCTUnwrap(reader.navigator)
-        let href = try XCTUnwrap(RelativeURL(string: edition.passages[saved].anchor.href))
-        reader.navigator(initial, didFailToLoadResourceAt: href, withError: .decoding("Unreadable chapter"))
-        XCTAssertTrue(reader.openFailed)
-        XCTAssertNil(reader.navigator)
-        let retried = await reader.open(edition: edition, files: files, position: saved)
-        XCTAssertTrue(retried)
         let navigator = try XCTUnwrap(reader.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

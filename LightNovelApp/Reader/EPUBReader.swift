@@ -83,7 +83,6 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     var notice: String?
     private var rules: WKContentRuleList?
-    private var openingChapter: AnyURL?
 
     func close() {
         navigator?.delegate = nil
@@ -91,13 +90,18 @@ final class ReaderBook: EPUBNavigatorDelegate {
         ready = false
         openFailed = false
         notice = nil
-        openingChapter = nil
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
+            try Task.checkCancellation()
+            let start = Self.startingChapter(in: publication, edition: edition, position: position)
+            // Readium can open a package whose first displayed chapter is missing.
+            guard let href = start?.href ?? publication.readingOrder.first?.url(),
+                  let resource = publication.get(href),
+                  try await !resource.read(range: 0..<1).get().isEmpty else { throw EPUBImportError.malformed }
             try Task.checkCancellation()
             let source = #"""
             [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
@@ -114,8 +118,6 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
-            let start = Self.startingChapter(in: publication, edition: edition, position: position)
-            openingChapter = start?.href ?? publication.readingOrder.first?.url()
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions
             reader.delegate = self
@@ -164,11 +166,6 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, didFailToLoadResourceAt href: RelativeURL, withError error: ReadError) {
-        if !ready, openingChapter?.isEquivalentTo(href) == true {
-            close()
-            openFailed = true
-        } else {
-            notice = "A resource in this reading copy could not be loaded."
-        }
+        notice = "A resource in this reading copy could not be loaded."
     }
 }
