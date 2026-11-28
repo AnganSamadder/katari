@@ -42,7 +42,7 @@ struct EPUBReader: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if let message = book.player?.message {
+                if let message = book.follow.message ?? book.player?.message {
                     Text(message).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
                 }
             }
@@ -73,6 +73,12 @@ struct EPUBReader: View {
                         .disabled(!book.ready || book.changingChapter || book.savingPlace)
                     Spacer()
                     if let player = book.player {
+                        Button("Follow audio", systemImage: "scope") { book.followAudio() }
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier("reader.follow")
+                            .accessibilityValue(book.follow.active ? "Following" : "Browsing")
+                            .disabled(book.follow.active || book.changingChapter || book.savingPlace)
+                        Spacer()
                         Button(player.isPlaying ? "Pause" : "Resume",
                                systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
                             if player.isPlaying { player.pause() } else { player.play() }
@@ -108,6 +114,11 @@ struct EPUBReader: View {
             if opened { store.markOpened(edition) }
         }
         .onPlaybackInterruption { book.player?.interrupt() }
+        .onChange(of: book.player?.position) { _, _ in
+            if let reader = book.navigator, let player = book.player {
+                book.follow.update(in: reader, player: player)
+            }
+        }
         .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
         .interactiveDismissDisabled(book.savingPlace)
         .onChange(of: book.savingPlace) { _, saving in
@@ -145,12 +156,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
+    let follow = ReaderAudioFollow()
     var notice: String?
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
     func close() {
+        follow.detach()
         player?.close()
         player = nil
         savingPlace = false
@@ -198,6 +211,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
+            follow.observeBrowsing(in: reader)
             navigator = reader
             return true
         } catch {
@@ -218,6 +232,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func go(to chapter: BookChapter) async {
         guard let navigator, ready, !changingChapter, !savingPlace else { return }
+        follow.detach()
         changingChapter = true
         defer { changingChapter = false }
         if let href = AnyURL(string: chapter.href),
@@ -229,6 +244,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
                            privateLockScreen: Bool = true) async {
         guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
+        follow.detach()
         savingPlace = true
         defer { if navigator === reader { savingPlace = false } }
         do {
@@ -268,6 +284,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             }
             let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
             _ = try? await page.evaluateJavaScript(mark)
+            if action == .listen, navigator === reader, player?.isPlaying == true { followAudio() }
             if action == .read && navigator === reader {
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
@@ -279,6 +296,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private enum PlaceError: Error { case unavailable }
+
+    func followAudio() {
+        guard let navigator, let player else { return }
+        follow.update(in: navigator, player: player, reattach: true)
+    }
+
+    func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
+        follow.detach()
+        return true
+    }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
