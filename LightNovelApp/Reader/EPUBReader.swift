@@ -27,6 +27,7 @@ struct EPUBReader: View {
     @AppStorage("reading.margin") private var pageMargins = 20.0
     @AppStorage("reading.leading") private var lineSpacing = 1.5
     @AppStorage("reading.publisherFont") private var publisherFont = true
+    @AppStorage("reading.follow") private var automaticallyFollowsAudio = true
     private enum TextEditor: Hashable, Identifiable {
         case measure(ReaderTextSetting), typeface
         var id: Self { self }
@@ -70,7 +71,13 @@ struct EPUBReader: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
                             .accessibilityIdentifier("reader.narrationPassage")
-                        Button(book.follow.active ? "Following audio" : "Follow audio") { book.followAudio() }
+                        Button(book.follow.active ? "Following audio" : "Follow audio") {
+                            if automaticallyFollowsAudio {
+                                book.followAudio()
+                            } else {
+                                automaticallyFollowsAudio = true
+                            }
+                        }
                             .fixedSize(horizontal: true, vertical: false)
                             .accessibilityIdentifier("reader.follow")
                             .disabled(book.follow.active || book.changingChapter || book.savingPlace)
@@ -149,6 +156,7 @@ struct EPUBReader: View {
                             followingBeforeEditing = book.follow.active
                             editingText = .typeface
                         }
+                        Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
@@ -224,6 +232,9 @@ struct EPUBReader: View {
                                          position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing,
                                          pageMargins: pageMargins, publisherFont: publisherFont)
             if opened { store.markOpened(edition) }
+        }
+        .onChange(of: automaticallyFollowsAudio, initial: true) { _, enabled in
+            book.setAutomaticFollow(enabled)
         }
         .onChange(of: theme, initial: true) { _, value in
             book.applyTheme(value, darkSystem: colorScheme == .dark)
@@ -478,6 +489,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var player: PlaybackCoordinator?
     private(set) var returnPosition: Int?
     let follow = ReaderAudioFollow()
+    private var automaticFollowEnabled = true
     var notice: String?
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
@@ -934,8 +946,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private enum PlaceError: Error { case unavailable }
 
+    func setAutomaticFollow(_ enabled: Bool) {
+        guard enabled != automaticFollowEnabled else { return }
+        automaticFollowEnabled = enabled
+        if enabled { followAudio() } else { follow.detach() }
+    }
+
     func followAudio() {
-        guard let navigator, let player else { return }
+        guard automaticFollowEnabled, let navigator, let player else { return }
         follow.update(in: navigator, player: player, reattach: true)
     }
 
