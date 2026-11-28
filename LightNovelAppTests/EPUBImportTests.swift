@@ -594,6 +594,18 @@ extension EPUBImportTests {
         XCTAssertEqual(store.position(in: edition), 0)
         let returned = try await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current'), String).join('')").get()
         XCTAssertEqual(returned as? String, edition.passages[0].anchor.quote)
+
+        // Return immediately from a manual chapter change, before its location callback is guaranteed.
+        _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
+        await book.useVisiblePassage(.read, in: edition, store: store)
+        XCTAssertEqual(book.returnPosition, 0)
+        await book.go(to: edition.chapters[1])
+        await book.jumpBack(in: edition, store: store)
+        XCTAssertNil(book.notice)
+        XCTAssertNil(book.returnPosition)
+        XCTAssertEqual(store.position(in: edition), 0)
+        let activeChapter = try await reader.evaluateJavaScript("window.readium.link.href").get()
+        XCTAssertEqual(activeChapter as? String, edition.passages[0].anchor.href)
     }
 }
 
