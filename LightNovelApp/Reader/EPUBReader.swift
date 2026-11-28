@@ -399,8 +399,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 if (try? await page.evaluateJavaScript(applied)) as? Int == percent { break }
                 try? await Task.sleep(for: .milliseconds(25))
             }
-            if navigator === reader, let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false) {
-                _ = try? await page.evaluateJavaScript(script)
+            if let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true) {
+                let viewport = "[scrollX, scrollY, innerWidth, innerHeight]"
+                // UIKit can reconcile the old scroll offset after the CSS size change. Verify our move settled.
+                for _ in 0..<12 {
+                    guard navigator === reader, !Task.isCancelled else { return }
+                    let placed = try? await page.evaluateJavaScript("(\(script)) ? \(viewport) : null") as? [Double]
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if let placed, VisiblePassage.settledPage(in: reader.view) === page,
+                       (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed { break }
+                }
             }
         }
         if navigator === reader, wasFollowing { followAudio() }

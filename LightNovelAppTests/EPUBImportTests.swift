@@ -431,9 +431,14 @@ extension EPUBImportTests {
         }
         let baseline = try await glyphWidths()
         _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
-        let sample = try await settledSample()
-        let character = try XCTUnwrap(sample.characterAnchor(in: edition))
-        XCTAssertGreaterThan(character.offset, 500)
+        let midpointDeadline = ContinuousClock.now + .seconds(4)
+        var start = try await settledSample()
+        while (start.characterAnchor(in: edition)?.offset ?? 0) < 2000 && ContinuousClock.now < midpointDeadline {
+            _ = try await page.evaluateJavaScript("window.scrollTo(0, document.documentElement.scrollHeight / 2)")
+            try await Task.sleep(for: .milliseconds(60))
+            start = try await settledSample()
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(start.characterAnchor(in: edition)).offset, 2000)
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
