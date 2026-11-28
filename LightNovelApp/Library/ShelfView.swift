@@ -6,6 +6,8 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
+    @State private var preparation: Task<Void, Never>?
+    @State private var updateNotice: String?
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
     @State private var recovery: ResumeRecovery?
@@ -16,6 +18,7 @@ struct ShelfView: View {
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
     @State private var showingResults = false
+    @State private var resultsWaiting = false
     @State private var pendingDetails: Edition?
     @State private var importing: String?
     @State private var error: String?
@@ -49,6 +52,24 @@ struct ShelfView: View {
             .frame(maxWidth: .infinity)
             .scrollTargetLayout()
         }
+        .disabled(preparation != nil)
+        .overlay {
+            if preparation != nil {
+                VStack {
+                    ProgressView("Updating reading copy…")
+                    Button("Cancel", action: cancelPreparation)
+                }
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .onDisappear(perform: cancelPreparation)
+        .onChange(of: canPresentResults) { _, ready in
+            if ready {
+                resultsWaiting = false
+                showingResults = true
+            }
+        }
         .navigationTitle("Shelf")
         .scrollPosition(id: $store.shelfPosition)
         .background(colorScheme == .dark
@@ -67,7 +88,7 @@ struct ShelfView: View {
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
             confirmedRecovery = nil
-            open(request.edition, listen: request.listen)
+            present(request.edition, listen: request.listen)
         }) { request in
             NavigationStack {
                 RecoverySheet(store: store, edition: request.edition, recovery: request.location) { _ in
@@ -118,6 +139,7 @@ struct ShelfView: View {
                 .buttonStyle(.bordered)
                 .disabled(importing != nil)
                 .accessibilityIdentifier("shelf.import")
+            if let updateNotice { Text(updateNotice).font(.callout) }
             if let importing {
                 ProgressView { Text("Importing \(importing)") }
             }
@@ -215,13 +237,43 @@ struct ShelfView: View {
     }
 
     private func open(_ edition: Edition, listen: Bool) {
-        if let location = store.positionRecovery(in: edition), location.resolution == .unresolved {
+        cancelPreparation()
+        updateNotice = nil
+        guard edition.needsRenditionUpdate else {
+            present(edition, listen: listen)
+            return
+        }
+        preparation = Task {
+            let current = await store.editionForOpening(edition)
+            guard !Task.isCancelled else { return }
+            preparation = nil
+            guard let current else { return }
+            if current.needsRenditionUpdate {
+                updateNotice = "The reading copy of “\(store.title(for: current))” could not be updated. Katari will try again next time you open it."
+            }
+            present(current, listen: listen)
+        }
+    }
+
+    private func cancelPreparation() {
+        preparation?.cancel()
+        preparation = nil
+    }
+
+    private func present(_ edition: Edition, listen: Bool) {
+        guard let location = store.positionRecovery(in: edition) else { return }
+        if location.resolution == .unresolved {
             recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
         } else if listen {
             listening = edition
         } else {
             reading = ReaderDestination(edition: edition, position: store.position(in: edition))
         }
+    }
+
+    private var canPresentResults: Bool {
+        resultsWaiting && preparation == nil && reading == nil && listening == nil && recovery == nil &&
+            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && collectionEditor == nil && !picking
     }
 
     private var resultsSheet: some View {
@@ -284,7 +336,8 @@ struct ShelfView: View {
                 }
             }
             batch = results
-            showingResults = !results.isEmpty
+            if results.isEmpty { showingResults = false }
+            resultsWaiting = !results.isEmpty && !showingResults
         }
     }
 }
