@@ -19,7 +19,7 @@ struct EPUBReader: View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator)
+                    ReaderPage(navigator: navigator, book: book)
                         .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
@@ -142,8 +142,54 @@ struct EPUBReader: View {
 
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
-    func makeUIViewController(context: Context) -> EPUBNavigatorViewController { navigator }
-    func updateUIViewController(_ controller: EPUBNavigatorViewController, context: Context) {}
+    let book: ReaderBook
+    func makeUIViewController(context: Context) -> ReaderPageController {
+        ReaderPageController(navigator: navigator, book: book)
+    }
+    func updateUIViewController(_ controller: ReaderPageController, context: Context) {}
+}
+
+final class ReaderPageController: UIViewController {
+    private let navigator: EPUBNavigatorViewController
+    private let book: ReaderBook
+
+    init(navigator: EPUBNavigatorViewController, book: ReaderBook) {
+        self.navigator = navigator
+        self.book = book
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let page = PageView()
+        page.turn = { [weak self] in self?.accessibilityScroll($0) ?? false }
+        view = page
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(navigator)
+        navigator.view.frame = view.bounds
+        navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(navigator.view)
+        navigator.didMove(toParent: self)
+        // Keep WebKit's accessible content, but send page turns through Katari's navigation queue.
+        navigator.view.accessibilityTraits.remove(.causesPageTurn)
+        view.accessibilityTraits.insert(.causesPageTurn)
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        book.turnPage(direction, in: navigator)
+    }
+
+    private final class PageView: UIView {
+        var turn: ((UIAccessibilityScrollDirection) -> Bool)?
+        override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+            turn?(direction) ?? false
+        }
+    }
 }
 
 enum ReaderPlaceAction { case read, listen }
@@ -237,16 +283,35 @@ final class ReaderBook: EPUBNavigatorDelegate {
             notice = "This chapter could not be opened."
             return
         }
-        await browse(to: navigator.publication.readingOrder[index], in: navigator)
+        let link = navigator.publication.readingOrder[index]
+        await browse(in: navigator, failure: "This chapter could not be opened.") {
+            await navigator.go(to: link)
+        }?.value
     }
 
-    private func browse(to link: ReadiumShared.Link, in reader: EPUBNavigatorViewController) async {
-        guard navigator === reader, !changingChapter, !savingPlace else { return }
+    private func browse(in reader: EPUBNavigatorViewController, failure: String? = nil,
+                        move: @escaping @MainActor () async -> Bool) -> Task<Void, Never>? {
+        guard navigator === reader, ready, !changingChapter, !savingPlace else { return nil }
         changingChapter = true
-        defer { if navigator === reader { changingChapter = false } }
-        await follow.detach()?.value
-        guard navigator === reader else { return }
-        if !(await reader.go(to: link)), navigator === reader { notice = "This chapter could not be opened." }
+        let previous = follow.detach()
+        return Task {
+            defer { if navigator === reader { changingChapter = false } }
+            await previous?.value
+            guard navigator === reader else { return }
+            if !(await move()), let failure, navigator === reader { notice = failure }
+        }
+    }
+
+    func turnPage(_ direction: UIAccessibilityScrollDirection, in reader: EPUBNavigatorViewController) -> Bool {
+        browse(in: reader) {
+            switch direction {
+            case .left: return await reader.goRight(options: .none)
+            case .right: return await reader.goLeft(options: .none)
+            case .next, .down: return await reader.goForward(options: .none)
+            case .previous, .up: return await reader.goBackward(options: .none)
+            @unknown default: return false
+            }
+        } != nil
     }
 
     func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
@@ -312,7 +377,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
         guard let reader = self.navigator, reader === navigator else { return false }
-        Task { await browse(to: link, in: reader) }
+        _ = browse(in: reader, failure: "This link could not be opened.") { await reader.go(to: link) }
         return false
     }
 

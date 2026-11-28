@@ -568,14 +568,17 @@ extension EPUBImportTests {
     @MainActor
     func testFollowRestoresTheRepeatedSentenceAndYieldsToManualChapterNavigation() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
-        let edition = try await store.importBook(fixture("LanternFerry")).edition
+        let shortChapter = Data("<html><body><p>The ferry arrived.</p></body></html>".utf8)
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": shortChapter])
+        let edition = try await store.importBook(source).edition
         let book = ReaderBook()
         let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = reader
+        let host = ReaderPageController(navigator: reader, book: book)
+        window.rootViewController = host
         window.isHidden = false
         defer {
             book.close()
@@ -622,17 +625,21 @@ extension EPUBImportTests {
         XCTAssertEqual(href, anchor.href)
         XCTAssertEqual(player.position, 0)
 
-        player.seek(to: repeated)
-        await book.follow.update(in: reader, player: player, reattach: true)?.value
-        XCTAssertTrue(book.follow.active)
-        let viewport = "JSON.stringify([window.readium.link.href, scrollX, scrollY])"
-        let before = try await reader.evaluateJavaScript(viewport).get() as? String
-        XCTAssertTrue(reader.accessibilityScroll(.previous))
-        let turnDeadline = ContinuousClock.now + .seconds(8)
-        while book.follow.active && ContinuousClock.now < turnDeadline { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertFalse(book.follow.active, "An accessibility page turn must detach even while paused")
-        let after = try await reader.evaluateJavaScript(viewport).get() as? String
-        XCTAssertNotNil(after)
-        XCTAssertNotEqual(before, after)
+        // The playing cursor still targets chapter one. A simultaneous accessibility Next
+        // must wait for that jump, then turn from the short first chapter back to the second.
+        book.follow.update(in: reader, player: player, reattach: true)
+        let secondJump = ContinuousClock.now + .seconds(5)
+        while !book.follow.jumpingChapter && ContinuousClock.now < secondJump { await Task.yield() }
+        XCTAssertTrue(book.follow.jumpingChapter)
+        XCTAssertTrue(host.view.accessibilityTraits.contains(.causesPageTurn))
+        XCTAssertFalse(reader.view.accessibilityTraits.contains(.causesPageTurn))
+        XCTAssertTrue(host.view.accessibilityScroll(.next))
+        XCTAssertFalse(book.follow.active)
+        let turnDeadline = ContinuousClock.now + .seconds(12)
+        while book.changingChapter && ContinuousClock.now < turnDeadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(book.changingChapter)
+        let afterTurn = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
+        XCTAssertEqual(afterTurn, anchor.href)
+        XCTAssertEqual(player.position, 0)
     }
 }
