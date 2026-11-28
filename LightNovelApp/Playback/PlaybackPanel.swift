@@ -14,6 +14,29 @@ struct PlaybackPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        ZStack {
+            if showingNightstand { Color.black.ignoresSafeArea() }
+            else { listenPanel }
+        }
+        .fullScreenCover(isPresented: $showingNightstand, onDismiss: { nightstandButtonFocused = true }) {
+            if let player { nightstand(for: player) }
+        }
+        .onAppear {
+            guard player == nil else { return }
+            let session = PlaybackCoordinator(edition: edition, store: store)
+            session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
+            player = session
+            store.markOpened(edition)
+            session.play()
+        }
+        .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
+        .onPlaybackInterruption { player?.interrupt() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if player?.previewVoiceID != nil { player?.pause() }
+        }
+    }
+
+    private var listenPanel: some View {
         NavigationStack {
             ScrollView {
                 if let player, edition.passages.indices.contains(player.position) {
@@ -96,23 +119,6 @@ struct PlaybackPanel: View {
                 }
             }
         }
-        .accessibilityHidden(showingNightstand)
-        .fullScreenCover(isPresented: $showingNightstand, onDismiss: { nightstandButtonFocused = true }) {
-            if let player { nightstand(for: player) }
-        }
-        .onAppear {
-            guard player == nil else { return }
-            let session = PlaybackCoordinator(edition: edition, store: store)
-            session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
-            player = session
-            store.markOpened(edition)
-            session.play()
-        }
-        .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
-        .onPlaybackInterruption { player?.interrupt() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            if player?.previewVoiceID != nil { player?.pause() }
-        }
     }
 
     @ViewBuilder private func playbackOptions(for player: PlaybackCoordinator) -> some View {
@@ -134,6 +140,10 @@ struct PlaybackPanel: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.white)
                     .foregroundStyle(.black)
+                if let message = player.message {
+                    Text(message)
+                        .multilineTextAlignment(.center)
+                }
                 SleepTimerMenu(player: player, inline: true)
                 Button {
                     showingNightstand = false
@@ -146,6 +156,7 @@ struct PlaybackPanel: View {
             .padding(32)
             .frame(maxWidth: .infinity)
         }
+        .accessibilityIdentifier("nightstand.scroll")
         .background(Color.black.ignoresSafeArea())
         .tint(.white)
         .preferredColorScheme(.dark)

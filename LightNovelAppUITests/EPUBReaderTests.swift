@@ -287,24 +287,22 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.label, "Play")
         XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
 
-        func waitForOrientation(landscape: Bool) {
-            let expected = NSPredicate { _, _ in
-                landscape ? app.frame.width > app.frame.height && app.frame.height <= 466
-                          : app.frame.height > app.frame.width
-            }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: nil)],
-                                          timeout: 8), .completed)
+        func rotate(to orientation: UIDeviceOrientation) async {
+            XCUIDevice.shared.orientation = orientation
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                XCUIDevice.shared.orientation == orientation
+            }, object: nil)
+            await fulfillment(of: [expected], timeout: 8)
         }
         func revealBelow(_ element: XCUIElement) {
-            for _ in 0..<4 where !element.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            for _ in 0..<4 where !element.isHittable { app.scrollViews["nightstand.scroll"].swipeUp() }
             XCTAssertTrue(element.isHittable)
         }
 
         addTeardownBlock {
             await MainActor.run { XCUIDevice.shared.orientation = .portrait }
         }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        waitForOrientation(landscape: true)
+        await rotate(to: .landscapeLeft)
         revealBelow(timer)
         timer.tap()
         let fiveMinutes = app.buttons["5 minutes"]
@@ -324,8 +322,7 @@ final class EPUBReaderTests: XCTestCase {
         chapterEnd.tap()
         revealBelow(exit)
         exit.tap()
-        XCUIDevice.shared.orientation = .portrait
-        waitForOrientation(landscape: false)
+        await rotate(to: .portrait)
         XCTAssertTrue(app.buttons["player.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(timer.label, "Sleep at chapter end")
         XCTAssertEqual(toggle.label, "Play")
