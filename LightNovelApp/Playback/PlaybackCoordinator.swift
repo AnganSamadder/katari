@@ -120,8 +120,9 @@ final class PlaybackCoordinator {
     }
 
     func seek(to index: Int) {
-        guard edition.passages.indices.contains(index), index != position else { return }
+        guard edition.passages.indices.contains(index) else { return }
         if case .chapterEnd = sleepTimer { clearSleep() }
+        guard index != position else { return }
         let resume = isPlaying
         pause()
         position = index
