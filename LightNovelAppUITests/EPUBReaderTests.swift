@@ -12,6 +12,57 @@ final class EPUBReaderTests: XCTestCase {
                     chapter: "朝の切符", passage: "翌朝、ミラは切符の裏を見た")
     }
 
+    @MainActor func testHideAndShowControlsPreservesPlaybackAndBrowsing() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let menu = app.buttons["reader.chapters"]
+        let restore = app.buttons["reader.show-controls"]
+        let listen = app.buttons["reader.listenHere"]
+        let toggle = app.buttons["reader.toggle"]
+        let caption = app.staticTexts["reader.narrationPassage"]
+        let page = app.webViews.firstMatch
+
+        func hide() {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            menu.tap()
+            app.buttons["Hide controls"].tap()
+            XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertEqual(restore.label, "Show controls")
+            XCTAssertGreaterThanOrEqual(restore.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
+            for control in [menu, listen, toggle, caption, app.buttons["reader.readHere"], app.buttons["reader.follow"]] {
+                XCTAssertFalse(control.isHittable)
+            }
+        }
+
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        hide()
+        restore.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let sentence = try XCTUnwrap(toggle.value as? String)
+        let position = try XCTUnwrap(caption.value as? String)
+        page.swipeUp()
+        page.swipeUp()
+        let browsed = try visibleMarkers(in: app)
+        XCTAssertFalse(browsed.isEmpty)
+        XCTAssertFalse(browsed.contains(sentence))
+        let marker = browsed[browsed.count / 2]
+        hide()
+        XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertEqual(toggle.value as? String, sentence)
+        XCTAssertEqual(caption.value as? String, position)
+        XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
         let app = try await openMarkerReader()
         let action = app.buttons["reader.readHere"]
