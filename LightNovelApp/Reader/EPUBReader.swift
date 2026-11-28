@@ -16,6 +16,8 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
+    @State private var showingContents = false
+    @State private var contentsSelection: ReadiumShared.Link?
     @State private var passageList: PassageList?
     @State private var selection: (PassageList, Int, ReaderPlaceAction)?
     @State private var attempt = 0
@@ -138,6 +140,9 @@ struct EPUBReader: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
+                        if !book.publisherContents.isEmpty {
+                            Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
+                        }
                         Menu {
                             Picker("Theme", selection: $theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
@@ -214,6 +219,16 @@ struct EPUBReader: View {
                     }
                 }
             }
+            .sheet(isPresented: $showingContents, onDismiss: {
+                guard let link = contentsSelection else { return }
+                contentsSelection = nil
+                Task { await book.openContentsLink(link) }
+            }) {
+                PublisherContents(links: book.publisherContents) { link in
+                    contentsSelection = link
+                    showingContents = false
+                }
+            }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
                 switch list {
                 case .bookmarks:
@@ -284,6 +299,62 @@ struct EPUBReader: View {
     private func retry() {
         book.close()
         attempt += 1
+    }
+}
+
+private struct PublisherContents: View {
+    let links: [ReadiumShared.Link]
+    let select: (ReadiumShared.Link) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var expanded = Set<String>()
+
+    private struct Row: Identifiable {
+        let id: String
+        let link: ReadiumShared.Link
+        let depth: Int
+    }
+
+    private func rows(_ links: [ReadiumShared.Link], parent: String = "", depth: Int = 0) -> [Row] {
+        links.enumerated().flatMap { index, link -> [Row] in
+            let id = "\(parent)/\(index)"
+            let row = Row(id: id, link: link, depth: depth)
+            return expanded.contains(id) ? [row] + rows(link.children, parent: id, depth: depth + 1) : [row]
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(rows(links)) { row in
+                let title = row.link.title ?? row.link.href
+                let isGroup = row.link.href == "#"
+                HStack {
+                    if !isGroup {
+                        Button { select(row.link) } label: {
+                            Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !row.link.children.isEmpty {
+                        let open = expanded.contains(row.id)
+                        Button {
+                            if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                        } label: {
+                            HStack {
+                                if isGroup { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+                                Image(systemName: open ? "chevron.down" : "chevron.right")
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel((open ? "Collapse " : "Expand ") + title)
+                    }
+                }
+                .padding(.leading, CGFloat(min(row.depth, 5)) * 12)
+            }
+            .navigationTitle("Contents")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }
 
@@ -488,6 +559,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
     private(set) var returnPosition: Int?
+    private(set) var publisherContents: [ReadiumShared.Link] = []
     let follow = ReaderAudioFollow()
     private var automaticFollowEnabled = true
     var notice: String?
@@ -497,6 +569,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func close() {
         follow.detach()
+        publisherContents = []
         player?.close()
         player = nil
         returnPosition = nil
@@ -658,6 +731,12 @@ final class ReaderBook: EPUBNavigatorDelegate {
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
             follow.observeBrowsing(in: reader)
+            let contents = publication.manifest.tableOfContents
+            if !contents.elementsEqual(edition.chapters, by: { link, chapter in
+                link.children.isEmpty && link.href == chapter.href && link.title == chapter.title
+            }) {
+                publisherContents = contents
+            }
             navigator = reader
             return true
         } catch {
@@ -686,6 +765,37 @@ final class ReaderBook: EPUBNavigatorDelegate {
         let link = navigator.publication.readingOrder[index]
         await browse(in: navigator, failure: "This chapter could not be opened.") {
             await navigator.go(to: link)
+        }?.value
+    }
+
+    func openContentsLink(_ link: ReadiumShared.Link) async {
+        guard let reader = navigator, let url = URLComponents(string: link.href),
+              let href = AnyURL(string: url.percentEncodedPath),
+              let index = reader.publication.readingOrder.firstIndexWithHREF(href) else { return }
+        let chapter = reader.publication.readingOrder[index]
+        await browse(in: reader, failure: "This contents entry could not be opened.") {
+            guard let id = url.fragment, !id.isEmpty else { return await reader.go(to: chapter) }
+            let script = """
+                if (window.readium?.link?.href !== href) return false;
+                const target = document.getElementById(id);
+                if (!target || !target.getClientRects().length) return false;
+                target.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
+                return true;
+                """
+            func place() async -> Bool {
+                guard let page = VisiblePassage.settledPage(in: reader.view) else { return false }
+                let moved = try? await page.callAsyncJavaScript(script, arguments: ["href": chapter.href, "id": id],
+                                                                in: nil, contentWorld: .page)
+                return moved as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            }
+            if await place() { return true }
+            guard self.navigator === reader, await reader.go(to: chapter) else { return false }
+            for _ in 0..<80 {
+                guard self.navigator === reader, !Task.isCancelled else { return false }
+                if await place() { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return false
         }?.value
     }
 

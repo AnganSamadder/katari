@@ -7,6 +7,84 @@ struct PublicationItem {
     let properties: Set<Substring>
 }
 
+struct EPUBContentsEntry {
+    let title: String
+    let reference: String?
+    let children: [EPUBContentsEntry]
+}
+
+struct EPUBContents {
+    let document: String
+    let entries: [EPUBContentsEntry]
+
+    static func tocList(_ node: EPUBElement) -> EPUBElement? {
+        if node.name == "nav", (node.declaredEPUBType ?? "").split(whereSeparator: \.isWhitespace).contains("toc") {
+            return node.elements.first { $0.name == "ol" }
+        }
+        for child in node.elements {
+            if let list = tocList(child) { return list }
+        }
+        return nil
+    }
+
+    static func navEntries(_ list: EPUBElement) -> [EPUBContentsEntry] {
+        list.elements.filter { $0.name == "li" }.flatMap { item in
+            let children = item.elements.filter { $0.name == "ol" }.flatMap(navEntries)
+            guard let label = item.elements.first(where: { ["a", "span"].contains($0.name) }) else { return children }
+            return [EPUBContentsEntry(title: label.trimmedText, reference: label.attributes["href"], children: children)]
+        }
+    }
+
+    static func ncxEntries(_ list: EPUBElement) -> [EPUBContentsEntry] {
+        list.elements.filter { $0.name == "navpoint" }.map { point in
+            let title = point.elements.first { $0.name == "navlabel" }?.descendants("text").first?.trimmedText ?? ""
+            let reference = point.elements.first { $0.name == "content" }?.attributes["src"]
+            return EPUBContentsEntry(title: title, reference: reference, children: ncxEntries(point))
+        }
+    }
+
+    func fragmentTargets() -> [String: Set<String>] {
+        var targets: [String: Set<String>] = [:]
+        func visit(_ entries: [EPUBContentsEntry]) {
+            for entry in entries {
+                if let ref = entry.reference, let path = resolveEPUBPath(ref, from: document),
+                   let id = URLComponents(string: ref)?.fragment, !id.isEmpty {
+                    targets[path, default: []].insert(id)
+                }
+                visit(entry.children)
+            }
+        }
+        visit(entries)
+        return targets
+    }
+
+    func renderedList(chapters: [String: String], fragments: [String: Set<String>]) -> String {
+        func render(_ entries: [EPUBContentsEntry]) -> String {
+            entries.map { entry in
+                let children = render(entry.children)
+                let title = xmlEscape(entry.title)
+                guard !title.isEmpty else { return children }
+                let label: String
+                if let ref = entry.reference {
+                    guard !ref.isEmpty, let path = resolveEPUBPath(ref, from: document), let chapter = chapters[path],
+                          let url = URLComponents(string: ref) else { return children }
+                    var href = chapter
+                    if let id = url.fragment, !id.isEmpty {
+                        guard fragments[path]?.contains(id) == true, let encoded = url.percentEncodedFragment else { return children }
+                        href += "#" + encoded
+                    }
+                    label = "<a href=\"\(xmlEscape(href))\">\(title)</a>"
+                } else {
+                    guard !children.isEmpty else { return "" }
+                    label = "<span>\(title)</span>"
+                }
+                return "<li>" + label + (children.isEmpty ? "" : "<ol>\(children)</ol>") + "</li>"
+            }.joined()
+        }
+        return render(entries)
+    }
+}
+
 struct EPUBPackage {
     let title: String
     let author: String
@@ -16,6 +94,7 @@ struct EPUBPackage {
     let auxiliaryDocuments: [PublicationItem]
     var documents: [PublicationItem] { spine + auxiliaryDocuments }
     let items: [String: PublicationItem]
+    let contents: EPUBContents?
     let titles: [String: String]
     let frontMatter: Set<String>
     let coverImages: Set<String>
@@ -83,8 +162,13 @@ struct EPUBPackage {
             if let link = ref.attributes["href"], let local = resolveEPUBPath(link, from: path) { excluded.insert(local) }
         }
         var labels: [String: String] = [:]
-        if let nav = byPath.values.first(where: { $0.properties.contains("nav") }) {
+        var contents: EPUBContents?
+        let nav = byPath.values.first { $0.properties.contains("nav") }
+        if let nav {
             let document = try await parseEPUBXML(archive.read(nav.path))
+            if let list = EPUBContents.tocList(document) {
+                contents = EPUBContents(document: nav.path, entries: EPUBContents.navEntries(list))
+            }
             for section in document.descendants("nav") {
                 for link in section.descendants("a") {
                     guard let ref = link.attributes["href"], let local = resolveEPUBPath(ref, from: nav.path) else { continue }
@@ -93,15 +177,22 @@ struct EPUBPackage {
                 }
             }
             excluded.insert(nav.path)
-        } else if let ncx = byPath.values.first(where: { $0.mediaType == "application/x-dtbncx+xml" }) {
+        }
+        if contents == nil,
+           let ncx = order.attributes["toc"].flatMap({ byID[$0] })
+                ?? byPath.values.first(where: { $0.mediaType == "application/x-dtbncx+xml" }) {
             let document = try await parseEPUBXML(archive.read(ncx.path))
-            for point in document.descendants("navpoint") {
+            if let map = document.descendants("navmap").first {
+                contents = EPUBContents(document: ncx.path, entries: EPUBContents.ncxEntries(map))
+            }
+            for point in document.descendants("navpoint") where nav == nil {
                 if let ref = point.elements.first(where: { $0.name == "content" })?.attributes["src"],
                    let local = resolveEPUBPath(ref, from: ncx.path), labels[local] == nil {
                     labels[local] = point.elements.first(where: { $0.name == "navlabel" })?.trimmedText
                 }
             }
         }
+        self.contents = contents
         titles = labels
         frontMatter = excluded
         var fonts: Set<String> = []

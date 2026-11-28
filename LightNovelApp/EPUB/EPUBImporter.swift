@@ -24,6 +24,8 @@ actor EPUBImporter {
 
         let timeline = EPUBTimeline(editionID: id)
         var chapters: [BookChapter] = []
+        let targets = package.contents?.fragmentTargets() ?? [:]
+        var fragments: [String: Set<String>] = [:]
         var markupBytes = 0
         for (index, item) in package.documents.enumerated() {
             try Task.checkCancellation()
@@ -42,7 +44,9 @@ actor EPUBImporter {
                 let front = package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
                 try timeline.index(safe, href: href, spineIndex: index, title: title, language: bodyLanguage,
                                    front: front, coverFiles: covers)
-
+                if let requested = targets[item.path] {
+                    fragments[item.path] = Self.visibleFragmentIDs(in: safe, rootID: root.attributes["id"], requested: requested)
+                }
             }
 
             let css = try await rendition.styles(for: root, at: item.path)
@@ -63,7 +67,9 @@ actor EPUBImporter {
         for i in chapters.indices { chapters[i].firstPassage = min(chapters[i].firstPassage, timeline.passages.count - 1) }
         let edition = Edition(id: id, title: package.title, author: package.author, language: package.language,
                               chapters: chapters, passages: timeline.passages, artwork: timeline.artwork)
-        try await finish(edition, rendition: rendition)
+        let chapterHrefs = Dictionary(uniqueKeysWithValues: zip(package.spine.map(\.path), chapters.map(\.href)))
+        let contents = package.contents?.renderedList(chapters: chapterHrefs, fragments: fragments) ?? ""
+        try await finish(edition, rendition: rendition, contents: contents)
         #if os(iOS)
         _ = try await Self.openRendition(files.rendition, chapters: chapters)
         #endif
@@ -71,14 +77,32 @@ actor EPUBImporter {
         return edition
     }
 
+    private static func visibleFragmentIDs(in body: EPUBElement, rootID: String?, requested: Set<String>) -> Set<String> {
+        var seen = Set<String>()
+        var visible = Set<String>()
+        if let rootID, requested.contains(rootID) {
+            seen.insert(rootID)
+            visible.insert(rootID)
+        }
+        func visit(_ element: EPUBElement, hidden: Bool) {
+            let hidden = hidden || element.attributes["aria-hidden"] == "true"
+            if let id = element.attributes["id"], requested.contains(id) {
+                if seen.insert(id).inserted && !hidden { visible.insert(id) } else { visible.remove(id) }
+            }
+            for child in element.elements { visit(child, hidden: hidden) }
+        }
+        visit(body, hidden: false)
+        return visible
+    }
+
     private static func frontMatterLabel(_ text: String) -> Bool {
         ["口絵", "表紙", "目次", "扉", "挿絵一覧"].contains(text) || text.range(of: #"(?i)(^|[ ._-])(cover|frontispiece|frontmatter|gallery|illustrations|titlepage|contents)([ ._-]|$)"#,
                    options: .regularExpression) != nil
     }
 
-    private func finish(_ edition: Edition, rendition: EPUBRendition) async throws {
+    private func finish(_ edition: Edition, rendition: EPUBRendition, contents: String) async throws {
         let chapters = edition.chapters
-        let nav = chapters.map { "<li><a href=\"\($0.href)\">\(xmlEscape($0.title))</a></li>" }.joined()
+        let nav = contents.isEmpty ? chapters.map { "<li><a href=\"\($0.href)\">\(xmlEscape($0.title))</a></li>" }.joined() : contents
         try await rendition.output.writeEPUBMember("nav.xhtml", Data("""
             <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
             <head><title>Contents</title></head><body><nav epub:type="toc"><ol>\(nav)</ol></nav></body></html>
