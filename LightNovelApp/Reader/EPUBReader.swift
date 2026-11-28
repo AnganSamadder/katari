@@ -304,13 +304,20 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func turnPage(_ direction: UIAccessibilityScrollDirection, in reader: EPUBNavigatorViewController) -> Bool {
         browse(in: reader) {
+            let moved: Bool
             switch direction {
-            case .left: return await reader.goRight(options: .none)
-            case .right: return await reader.goLeft(options: .none)
-            case .next, .down: return await reader.goForward(options: .none)
-            case .previous, .up: return await reader.goBackward(options: .none)
+            case .left: moved = await reader.goRight(options: .none)
+            case .right: moved = await reader.goLeft(options: .none)
+            case .next, .down: moved = await reader.goForward(options: .none)
+            case .previous, .up: moved = await reader.goBackward(options: .none)
             @unknown default: return false
             }
+            guard moved, self.navigator === reader else { return false }
+            let place = await reader.firstVisibleElementLocator()
+            if self.navigator === reader {
+                UIAccessibility.post(notification: .pageScrolled, argument: place?.title)
+            }
+            return true
         } != nil
     }
 
