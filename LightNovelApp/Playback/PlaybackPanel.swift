@@ -18,7 +18,6 @@ struct PlaybackPanel: View {
                         Text("Passage \(player.position + 1) of \(edition.passages.count)")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
-                        NarrationSpeedMenu(player: player)
                         if let message = player.message { Text(message) }
                         if player.needsDeviceVoice {
                             Text("To install a voice for \(edition.language), open Settings → Accessibility → Read & Speak → Voices.")
@@ -33,10 +32,14 @@ struct PlaybackPanel: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if let player {
-                    transport(for: player)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
+                    VStack(spacing: 0) {
+                        NarrationSpeedMenu(player: player)
+                            .frame(minHeight: 44)
+                        transport(for: player)
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
                 }
             }
             .navigationTitle(store.title(for: edition))

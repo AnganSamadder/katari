@@ -232,6 +232,7 @@ final class EPUBReaderTests: XCTestCase {
         let toggle = app.buttons["player.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         let speed = app.buttons["player.speed"]
+        XCTAssertTrue(speed.isHittable, "Speed should be reachable even for a long passage")
         speed.tap()
         app.buttons["1.5×"].tap()
         XCTAssertTrue(speed.label.contains("1.5×"))
