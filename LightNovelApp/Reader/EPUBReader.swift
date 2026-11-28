@@ -24,6 +24,7 @@ struct EPUBReader: View {
     @AppStorage("reading.scale") private var fontScale = 1.0
     @State private var editingTextSize = false
     @State private var draftPercent = 100
+    @State private var applyingTextSize = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -162,8 +163,23 @@ struct EPUBReader: View {
             .sheet(isPresented: $editingTextSize) {
                 NavigationStack {
                     Form {
-                        Stepper("Text size · \(draftPercent)%", value: $draftPercent, in: 80...260, step: 10)
-                            .accessibilityIdentifier("reader.text-size")
+                        HStack {
+                            Text(draftPercent.formatted(.number) + "%")
+                                .monospacedDigit()
+                                .accessibilityIdentifier("reader.text-size")
+                            Spacer()
+                            Button("Decrease text size", systemImage: "textformat.size.smaller") {
+                                draftPercent -= 10
+                            }
+                            .disabled(draftPercent <= 80)
+                            Button("Increase text size", systemImage: "textformat.size.larger") {
+                                draftPercent += 10
+                            }
+                            .disabled(draftPercent >= 260)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                         Button("Reset text size") { draftPercent = 100 }
                     }
                     .navigationTitle("Text size")
@@ -173,16 +189,22 @@ struct EPUBReader: View {
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Apply") {
+                                applyingTextSize = true
                                 let scale = Double(draftPercent) / 100
-                                if scale != fontScale {
-                                    fontScale = scale
-                                    book.navigator?.submitPreferences(ReaderBook.preferences(fontScale: scale))
+                                Task {
+                                    if scale != fontScale {
+                                        fontScale = scale
+                                        await book.resizeText(to: scale, in: edition)
+                                    }
+                                    applyingTextSize = false
+                                    editingTextSize = false
                                 }
-                                editingTextSize = false
                             }
                         }
                     }
                 }
+                .disabled(applyingTextSize)
+                .interactiveDismissDisabled(applyingTextSize)
                 .presentationDetents([.medium, .large])
             }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
@@ -339,7 +361,36 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     static func preferences(fontScale: Double) -> EPUBPreferences {
-        EPUBPreferences(columnCount: .one, fontSize: fontScale, scroll: true, spread: .never)
+        EPUBPreferences(columnCount: .one, fontSize: fontScale, publisherStyles: fontScale == 1, scroll: true, spread: .never)
+    }
+
+    func resizeText(to scale: Double, in edition: Edition) async {
+        guard let reader = navigator else { return }
+        let wasFollowing = follow.active
+        if wasFollowing { await follow.detach()?.value }
+        guard navigator === reader else { return }
+        let page = VisiblePassage.settledPage(in: reader.view)
+        var anchor: BookAnchor?
+        if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page),
+           let index = place.index(in: edition) {
+            anchor = edition.passages[index].anchor
+        }
+        guard navigator === reader else { return }
+        reader.submitPreferences(Self.preferences(fontScale: scale))
+        // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
+        if let page {
+            let percent = Int((scale * 100).rounded())
+            let applied = "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--USER__fontSize'))"
+            for _ in 0..<40 {
+                guard navigator === reader, !Task.isCancelled else { return }
+                if (try? await page.evaluateJavaScript(applied)) as? Int == percent { break }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            if navigator === reader, let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false) {
+                _ = try? await page.evaluateJavaScript(script)
+            }
+        }
+        if navigator === reader, wasFollowing { followAudio() }
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0) async -> Bool {
@@ -448,10 +499,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         defer { if navigator === reader { savingPlace = false } }
         do {
             guard let page = VisiblePassage.settledPage(in: reader.view) else { throw PlaceError.unavailable }
-            let sample = try await page.evaluateJavaScript(VisiblePassage.sample)
-            guard let object = sample as? [String: Any] else { throw PlaceError.unavailable }
-            let data = try JSONSerialization.data(withJSONObject: object)
-            let place = try JSONDecoder().decode(VisiblePassage.self, from: data)
+            let place = try await VisiblePassage.sample(in: page)
             guard let index = place.index(in: edition) else { throw PlaceError.unavailable }
 
             // Deceleration or a layout change can move the page after the button is tapped.

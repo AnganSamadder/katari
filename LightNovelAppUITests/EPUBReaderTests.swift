@@ -90,9 +90,9 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testTextSizeChangesRenderedProseAndPersistsUntilReset() async throws {
-        let app = try await openMarkerReader()
+        let app = try await openMarkerReader(fixedParagraphSize: true)
         let menu = app.buttons["reader.chapters"]
-        let size = app.steppers["reader.text-size"]
+        let size = app.staticTexts["reader.text-size"]
         func openSize() {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
@@ -115,7 +115,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 15))
         let originalHeight = paragraph.frame.height
         openSize()
-        for _ in 0..<3 { size.buttons["Increment"].tap() }
+        for _ in 0..<3 { app.buttons["Increase text size"].tap() }
         XCTAssertTrue(size.label.contains("130%"))
         app.buttons["Apply"].tap()
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
@@ -603,7 +603,7 @@ final class EPUBReaderTests: XCTestCase {
 
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
-                                            vertical: Bool = false) async throws -> XCUIApplication {
+                                            vertical: Bool = false, fixedParagraphSize: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -620,7 +620,8 @@ final class EPUBReaderTests: XCTestCase {
             let entries = try await archive.entries()
             try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
             let head = vertical ? "<head><link rel=\"stylesheet\" href=\"../Styles/book.css\"/></head>" : ""
-            let html = Data(("<html>" + head + "<body>" + paragraphs + "</body></html>").utf8)
+            let style = fixedParagraphSize ? "<style>p {font-size: 15px}</style>" : ""
+            let html = Data(("<html>" + head + style + "<body>" + paragraphs + "</body></html>").utf8)
             try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
                 html.subdata(in: Int(start)..<(Int(start) + length))
             }

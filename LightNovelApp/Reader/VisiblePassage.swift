@@ -47,6 +47,14 @@ struct VisiblePassage: Decodable {
         return search(root)
     }
 
+    @MainActor
+    static func sample(in page: WKWebView) async throws -> Self {
+        let result = try await page.evaluateJavaScript(sample)
+        guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
     func index(in edition: Edition) -> Int? {
         let selectors = Set(hits.map(\.selector))
         let eligible = edition.passages.indices.filter {
