@@ -6,6 +6,7 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
+    @State private var listening: Edition?
     @State private var details: Edition?
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
@@ -55,6 +56,7 @@ struct ShelfView: View {
                 if !Self.isCancellation(failure) { error = "Files could not provide the selected EPUBs. Choose them again." }
             }
         }
+        .sheet(item: $listening) { edition in PlaybackPanel(edition: edition, store: store) }
         .sheet(item: $details) { edition in
             BookDetails(store: store, edition: edition, remove: {
                 try store.remove(edition)
@@ -166,6 +168,11 @@ struct ShelfView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("shelf.book-details")
             .accessibilityHint("Book details")
+            if !edition.passages.isEmpty {
+                Button("Listen", systemImage: "headphones") { listening = edition }
+                    .accessibilityIdentifier("shelf.listen")
+                    .buttonStyle(.bordered)
+            }
         }
         .id(edition.id)
     }

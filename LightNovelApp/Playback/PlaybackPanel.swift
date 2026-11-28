@@ -1,0 +1,83 @@
+import AVFoundation
+import SwiftUI
+
+@MainActor
+struct PlaybackPanel: View {
+    let edition: Edition
+    let store: LibraryStore
+    @State private var player: PlaybackCoordinator?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let player, edition.passages.indices.contains(player.position) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Passage \(player.position + 1) of \(edition.passages.count)")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
+                        if let message = player.message { Text(message) }
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let player {
+                    transport(for: player)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
+                }
+            }
+            .navigationTitle(store.title(for: edition))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .onAppear {
+            guard player == nil else { return }
+            let session = PlaybackCoordinator(edition: edition, store: store)
+            player = session
+            store.markOpened(edition)
+            session.play()
+        }
+        .onDisappear { player?.pause() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
+            .receive(on: RunLoop.main)) { event in
+            let context = event.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+            if context?.source == .system { player?.interrupt() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)) { event in
+            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                player?.interrupt()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+            .receive(on: RunLoop.main)) { _ in
+            player?.interrupt()
+        }
+    }
+
+    private func transport(for player: PlaybackCoordinator) -> some View {
+        HStack {
+            Button("Previous passage", systemImage: "backward.end.fill") {
+                player.seek(to: player.position - 1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(player.position == 0)
+            Button(player.isPlaying ? "Pause" : "Play",
+                   systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                if player.isPlaying { player.pause() } else { player.play() }
+            }
+            .accessibilityIdentifier("player.toggle")
+            Button("Next passage", systemImage: "forward.end.fill") {
+                player.seek(to: player.position + 1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(player.position == edition.passages.count - 1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+    }
+}

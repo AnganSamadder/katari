@@ -1,0 +1,102 @@
+import AVFoundation
+import Observation
+
+@MainActor
+protocol PlaybackOutput: AnyObject {
+    func activate() throws
+    func deactivate()
+    func stop()
+    func speak(_ text: String, voiceID: String, finished: @escaping @MainActor @Sendable (Bool) -> Void)
+}
+
+@MainActor @Observable
+final class PlaybackCoordinator {
+    private(set) var position: Int
+    private(set) var isPlaying = false
+    private(set) var message: String?
+
+    let edition: Edition
+    private let output: any PlaybackOutput
+    private let selectVoice: @MainActor () -> String?
+    private let savePosition: (Int) -> Void
+    @ObservationIgnored private var generation = 0
+
+    init(edition: Edition, position: Int, output: any PlaybackOutput,
+         selectVoice: @escaping @MainActor () -> String?, savePosition: @escaping (Int) -> Void) {
+        self.edition = edition
+        self.position = min(max(0, position), max(0, edition.passages.count - 1))
+        self.output = output
+        self.selectVoice = selectVoice
+        self.savePosition = savePosition
+    }
+
+    convenience init(edition: Edition, store: LibraryStore) {
+        self.init(edition: edition, position: store.position(in: edition), output: NativePlaybackOutput()) {
+            let language = edition.language.replacingOccurrences(of: "_", with: "-")
+            let code = language.lowercased().split(separator: "-").first
+            let voices = AVSpeechSynthesisVoice.speechVoices().filter {
+                $0.language.lowercased().split(separator: "-").first == code
+            }
+            let preferred = store.voice(in: edition) ?? AVSpeechSynthesisVoice(language: language)?.identifier
+            return (voices.first { $0.identifier == preferred }
+                    ?? voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
+                    ?? voices.first)?.identifier
+        } savePosition: { store.setPosition($0, in: edition) }
+    }
+
+    func play() {
+        guard !isPlaying, edition.passages.indices.contains(position) else { return }
+        guard let voiceID = selectVoice() else {
+            message = "No compatible device voice is installed for \(edition.language)."
+            return
+        }
+        do { try output.activate() }
+        catch {
+            message = "Audio output is unavailable. Play to try again."
+            return
+        }
+        isPlaying = true
+        message = nil
+        speak(voiceID: voiceID)
+    }
+
+    private func speak(voiceID: String) {
+        generation += 1
+        let token = generation
+        output.speak(edition.passages[position].spokenText, voiceID: voiceID) { [weak self] success in
+            guard let self, self.generation == token else { return }
+            let next = self.position + 1
+            if success, self.edition.passages.indices.contains(next) {
+                self.position = next
+                self.savePosition(next)
+                self.speak(voiceID: voiceID)
+            } else {
+                self.pause()
+                self.message = success ? "End of book" : "Device speech stopped. Play to try again."
+            }
+        }
+    }
+
+    func pause() {
+        generation += 1
+        isPlaying = false
+        output.stop()
+        output.deactivate()
+    }
+
+    func seek(to index: Int) {
+        guard edition.passages.indices.contains(index), index != position else { return }
+        let resume = isPlaying
+        pause()
+        position = index
+        savePosition(index)
+        message = nil
+        if resume { play() }
+    }
+
+    func interrupt() {
+        guard isPlaying else { return }
+        pause()
+        message = "Playback interrupted. Play to resume."
+    }
+}
