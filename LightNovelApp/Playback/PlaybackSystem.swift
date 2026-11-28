@@ -1,0 +1,90 @@
+import MediaPlayer
+
+@MainActor
+final class PlaybackSystem {
+    enum Command: Sendable { case play, pause, toggle, previous, next }
+
+    private weak var player: PlaybackCoordinator?
+    private let title: String
+    var privateLockScreen: Bool { didSet { publish() } }
+    private var registrations: [(MPRemoteCommand, Any)] = []
+
+    init(player: PlaybackCoordinator, title: String, privateLockScreen: Bool) {
+        self.player = player
+        self.title = title
+        self.privateLockScreen = privateLockScreen
+
+        let remote = MPRemoteCommandCenter.shared()
+        let controls: [(MPRemoteCommand, Command)] = [
+            (remote.playCommand, .play), (remote.pauseCommand, .pause),
+            (remote.togglePlayPauseCommand, .toggle),
+            (remote.previousTrackCommand, .previous), (remote.nextTrackCommand, .next)
+        ]
+        for (control, command) in controls {
+            let target = control.addTarget { @Sendable [weak self] _ in
+                self?.dispatch(command) ?? .noActionableNowPlayingItem
+            }
+            registrations.append((control, target))
+        }
+        remote.changePlaybackPositionCommand.isEnabled = false
+        remote.skipForwardCommand.isEnabled = false
+        remote.skipBackwardCommand.isEnabled = false
+        publish()
+    }
+
+    // MediaPlayer needs the result of the command before its handler returns.
+    private nonisolated func dispatch(_ command: Command) -> MPRemoteCommandHandlerStatus {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { perform(command) }
+        }
+        return DispatchQueue.main.sync { perform(command) }
+    }
+
+    func perform(_ command: Command) -> MPRemoteCommandHandlerStatus {
+        guard let player, !player.edition.passages.isEmpty else { return .noActionableNowPlayingItem }
+        switch command {
+        case .play:
+            player.play()
+            return player.isPlaying ? .success : .commandFailed
+        case .pause:
+            player.pause()
+        case .toggle:
+            return perform(player.isPlaying ? .pause : .play)
+        case .previous, .next:
+            let next = player.position + (command == .previous ? -1 : 1)
+            guard player.edition.passages.indices.contains(next) else { return .noSuchContent }
+            player.seek(to: next)
+        }
+        return .success
+    }
+
+    func publish() {
+        guard let player else { return }
+        let remote = MPRemoteCommandCenter.shared()
+        let hasBook = !player.edition.passages.isEmpty
+        remote.playCommand.isEnabled = hasBook && !player.isPlaying
+        remote.pauseCommand.isEnabled = player.isPlaying
+        remote.togglePlayPauseCommand.isEnabled = hasBook
+        remote.previousTrackCommand.isEnabled = player.position > 0
+        remote.nextTrackCommand.isEnabled = player.position + 1 < player.edition.passages.count
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = hasBook ? [
+            MPMediaItemPropertyTitle: privateLockScreen ? BrandConfig.displayName : title,
+            MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
+        ] : nil
+    }
+
+    func disconnect() {
+        guard !registrations.isEmpty else { return }
+        player = nil
+        for (command, target) in registrations {
+            command.removeTarget(target)
+            command.isEnabled = false
+        }
+        registrations.removeAll()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    isolated deinit { disconnect() }
+}

@@ -1,3 +1,4 @@
+import MediaPlayer
 import XCTest
 @testable import LightNovelApp
 
@@ -63,6 +64,50 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.message, "End of book")
         XCTAssertFalse(output.active)
         XCTAssertEqual(saved, [0, 1, 2])
+    }
+
+    func testSystemTransportPrivacyBoundariesAndDismissal() throws {
+        let output = Output()
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: edition, position: 0, output: output,
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+        player.connectSystem(title: "Edited title", privateLockScreen: true)
+        defer { player.close() }
+        let system = try XCTUnwrap(player.system)
+        let remote = MPRemoteCommandCenter.shared()
+        let info = MPNowPlayingInfoCenter.default()
+        XCTAssertEqual(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, BrandConfig.displayName)
+        XCTAssertFalse(remote.previousTrackCommand.isEnabled)
+        XCTAssertEqual(system.perform(.previous), .noSuchContent)
+        XCTAssertEqual(system.perform(.play), .success)
+        XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
+        let first = try XCTUnwrap(output.finished)
+        XCTAssertEqual(system.perform(.next), .success)
+        first(true)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(remote.previousTrackCommand.isEnabled)
+        output.finished?(true)
+        XCTAssertFalse(remote.nextTrackCommand.isEnabled)
+        XCTAssertEqual(system.perform(.next), .noSuchContent)
+        XCTAssertEqual(system.perform(.toggle), .success)
+        XCTAssertFalse(output.active)
+        XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        system.privateLockScreen = false
+        XCTAssertEqual(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Edited title")
+        system.privateLockScreen = true
+        XCTAssertEqual(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, BrandConfig.displayName)
+        XCTAssertEqual(system.perform(.previous), .success)
+        XCTAssertEqual(saved, [1, 2, 1])
+        XCTAssertFalse(output.active)
+        XCTAssertEqual(system.perform(.toggle), .success)
+        let last = try XCTUnwrap(output.finished)
+        player.close()
+        last(true)
+        XCTAssertFalse(output.active)
+        XCTAssertNil(info.nowPlayingInfo)
+        XCTAssertFalse(remote.togglePlayPauseCommand.isEnabled)
+        XCTAssertEqual(system.perform(.play), .noActionableNowPlayingItem)
+        XCTAssertEqual(player.position, 1)
     }
 
     func testUnavailableVoiceOrOutputKeepsSelectedPassageForRetry() {

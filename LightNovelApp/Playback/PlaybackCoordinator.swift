@@ -11,14 +11,15 @@ protocol PlaybackOutput: AnyObject {
 
 @MainActor @Observable
 final class PlaybackCoordinator {
-    private(set) var position: Int
-    private(set) var isPlaying = false
+    private(set) var position: Int { didSet { system?.publish() } }
+    private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
     private(set) var message: String?
 
     let edition: Edition
     private let output: any PlaybackOutput
     private let selectVoice: @MainActor () -> String?
     private let savePosition: (Int) -> Void
+    @ObservationIgnored private(set) var system: PlaybackSystem?
     @ObservationIgnored private var generation = 0
 
     init(edition: Edition, position: Int, output: any PlaybackOutput,
@@ -42,6 +43,17 @@ final class PlaybackCoordinator {
                     ?? voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
                     ?? voices.first)?.identifier
         } savePosition: { store.setPosition($0, in: edition) }
+    }
+
+    func connectSystem(title: String, privateLockScreen: Bool) {
+        system?.disconnect()
+        system = PlaybackSystem(player: self, title: title, privateLockScreen: privateLockScreen)
+    }
+
+    func close() {
+        system?.disconnect()
+        system = nil
+        pause()
     }
 
     func play() {
