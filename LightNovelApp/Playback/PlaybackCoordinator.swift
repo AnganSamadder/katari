@@ -14,6 +14,7 @@ final class PlaybackCoordinator {
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
     private(set) var message: String?
+    private(set) var needsDeviceVoice = false
 
     let edition: Edition
     private let output: any PlaybackOutput
@@ -59,9 +60,11 @@ final class PlaybackCoordinator {
     func play() {
         guard !isPlaying, edition.passages.indices.contains(position) else { return }
         guard let voiceID = selectVoice() else {
+            needsDeviceVoice = true
             message = "No compatible device voice is installed for \(edition.language)."
             return
         }
+        needsDeviceVoice = false
         do { try output.activate() }
         catch {
             message = "Audio output is unavailable. Play to try again."

@@ -1,6 +1,81 @@
+import ReadiumZIPFoundation
 import XCTest
 
 final class PlaybackPanelTests: XCTestCase {
+    @MainActor func testMissingVoiceCanContinueReadingAtTheSelectedPassage() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
+        app.terminate()
+
+        // Use a reserved local-use language tag so this book has no installed system voice.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("Ferry.epub")
+        let demo = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        try FileManager.default.copyItem(at: demo, to: source)
+        let archive = try await Archive(url: source, accessMode: .update)
+        func replace(in path: String, _ old: String, with replacement: String) async throws {
+            let entries = try await archive.entries()
+            let entry = try XCTUnwrap(entries.first { $0.path == path })
+            let file = folder.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
+            _ = try await archive.extract(entry, to: file)
+            let xml = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertTrue(xml.contains(old))
+            let data = Data(xml.replacingOccurrences(of: old, with: replacement).utf8)
+            try await archive.remove(entry)
+            try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count)) { start, length in
+                data.subdata(in: Int(start)..<(Int(start) + length))
+            }
+        }
+        try await replace(in: "OEBPS/content.opf", "<dc:language>en</dc:language>",
+                          with: "<dc:language>qaa</dc:language>")
+        let target = "In the morning, Mira unfolded the ticket."
+        let firstLine = "The ferry left at dawn."
+        let opening = String(repeating: "The ferry followed the bank past another landing, ", count: 60) + "then stopped."
+        try await replace(in: "OEBPS/Text/ch2.xhtml", "<p>" + target,
+                          with: "<p>" + firstLine + "</p><p>" + opening + "</p><p>" + target)
+        app.launchArguments = ["--qa-library"]
+        app.open(source)
+        let ok = app.alerts["Import EPUB"].buttons["OK"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 15))
+        ok.tap()
+        let paragraph = app.webViews.descendants(matching: .staticText)
+            .matching(NSPredicate(format: "label CONTAINS %@", target)).firstMatch
+        app.buttons["shelf.read"].tap()
+        let chapters = app.buttons["reader.chapters"]
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        let chapterOpening = app.webViews.staticTexts[firstLine]
+        XCTAssertTrue(chapterOpening.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(paragraph.isHittable, "The target should be below the fold at the chapter opening")
+        app.buttons["Done"].tap()
+        let listen = app.buttons["shelf.listen"]
+        XCTAssertTrue(listen.waitForExistence(timeout: 10))
+        listen.tap()
+        XCTAssertTrue(app.staticTexts["No compatible device voice is installed for qaa."].waitForExistence(timeout: 10))
+        let next = app.buttons["Next passage"]
+        for _ in 0..<7 {
+            if app.staticTexts[target].exists { break }
+            XCTAssertTrue(next.isEnabled)
+            next.tap()
+        }
+        XCTAssertTrue(app.staticTexts[target].exists)
+        app.buttons["Continue reading"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(listen.waitForExistence(timeout: 10))
+        listen.tap()
+        XCTAssertTrue(app.staticTexts[target].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(listen.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
     @MainActor func testListenPauseAndMoveBetweenPassages() {
         continueAfterFailure = false
         let app = XCUIApplication()
