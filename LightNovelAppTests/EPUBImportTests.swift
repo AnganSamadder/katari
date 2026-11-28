@@ -342,6 +342,15 @@ extension EPUBImportTests {
         XCTAssertEqual(ticket.anchor.spineIndex, 1)
         XCTAssertEqual(ticket.anchor.quote, "A ticket—and a bell…")
         XCTAssertTrue(edition.passages.contains { $0.anchor.quote == "Keep &mdash; literal." })
+
+        // Some older packages point the toc attribute at a chapter despite listing a usable NCX.
+        let mistyped = opf.replacingOccurrences(of: #"toc="nav""#, with: #"toc="one""#)
+        let other = try await variation(["OEBPS/content.opf": Data(mistyped.utf8), "OEBPS/Text/toc.ncx": Data(ncx.utf8),
+                                         "OEBPS/Text/At the dock.xhtml": chapter])
+        let secondDirectory = try staging()
+        let recovered = try await EPUBImporter().prepare(source: other, in: secondDirectory)
+        let reopened = try await EPUBImporter.openRendition(EditionFiles(directory: secondDirectory).rendition, chapters: recovered.chapters)
+        XCTAssertEqual(reopened.manifest.tableOfContents, contents)
     }
 
     func testMarkupDepthLimitAndUnplacedFinalFigure() async throws {

@@ -190,9 +190,10 @@ struct EPUBPackage {
             }
             excluded.insert(nav.path)
         }
-        if contents == nil,
-           let ncx = order.attributes["toc"].flatMap({ byID[$0] })
-                ?? byPath.values.first(where: { $0.mediaType == "application/x-dtbncx+xml" }) {
+        let declaredNCX = order.attributes["toc"].flatMap { byID[$0] }
+        let ncxType = "application/x-dtbncx+xml"
+        if contents == nil, let ncx = declaredNCX?.mediaType == ncxType ? declaredNCX
+            : byPath.values.first(where: { $0.mediaType == ncxType }) {
             // A supplementary NCX may be missing or unreadable in an otherwise readable EPUB 3.
             let document: EPUBElement?
             if nav == nil { document = try await parseEPUBXML(archive.read(ncx.path)) }
