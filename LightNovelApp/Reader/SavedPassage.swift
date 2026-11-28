@@ -24,6 +24,17 @@ enum SavedPassage {
         /* Custom text ink also colors links. Keep local navigation visible against every palette. */
         :root[style*="--USER__textColor"] a[href] { text-decoration-line: underline !important; }
         ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }
+        :root:root ruby[data-katari-ruby-current], :root:root ruby[data-katari-ruby-current] * {
+          color: HighlightText !important;
+          background-color: Highlight !important;
+        }
+        [data-katari-ruby-bands] {
+          background-image: var(--katari-ruby-images) !important;
+          background-size: var(--katari-ruby-sizes) !important;
+          background-position: var(--katari-ruby-positions) !important;
+          background-repeat: no-repeat !important;
+          background-origin: border-box !important;
+        }
         """
 
     @MainActor
@@ -96,6 +107,7 @@ enum SavedPassage {
             }
           }
           if (!\#(highlight ? "true" : "false")) return true;
+          \#(paintRuby)
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);
@@ -103,4 +115,78 @@ enum SavedPassage {
         })()
         """#
     }
+
+    // WebKit skips custom highlights on raw ruby bases. A complete group can take the
+    // system highlight colors. For a partial base, paint its range behind the original text.
+    private static let paintRuby = """
+        window.katariClearRubyPaint?.();
+        const touched = new Set();
+        for (const range of ranges) {
+          let ruby = range.startContainer.parentElement.closest("ruby");
+          while (ruby) {
+            touched.add(ruby);
+            ruby = ruby.parentElement?.closest("ruby");
+          }
+        }
+        if (touched.size) {
+          const passage = ranges[0].cloneRange();
+          const last = ranges[ranges.length - 1];
+          passage.setEnd(last.endContainer, last.endOffset);
+          const whole = new Set();
+          for (const ruby of touched) {
+            const text = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
+            let node, complete = true;
+            while ((node = text.nextNode())) {
+              if (!node.length || node.parentElement.closest("rt,rp,rtc")) continue;
+              if (!passage.isPointInRange(node, 0) || !passage.isPointInRange(node, node.length)) {
+                complete = false;
+                break;
+              }
+            }
+            if (complete) {
+              whole.add(ruby);
+              ruby.setAttribute("data-katari-ruby-current", "");
+            }
+          }
+          const partial = ranges.filter(r => {
+            const ruby = r.startContainer.parentElement.closest("ruby");
+            return ruby && !whole.has(ruby);
+          });
+          const block = matches[0];
+          let observer, preferences;
+          function paintBands() {
+            const box = block.getBoundingClientRect();
+            const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            const tint = "color-mix(in srgb, Highlight 55%, transparent)";
+            block.style.setProperty("--katari-ruby-images", rects.map(() => `linear-gradient(${tint}, ${tint})`).join(","));
+            block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
+            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-box.left}px ${r.top-box.top}px`).join(","));
+          }
+          if (partial.length) {
+            block.setAttribute("data-katari-ruby-bands", "");
+            paintBands();
+            observer = new ResizeObserver(paintBands);
+            observer.observe(block);
+            // Readium can change the glyphs inside a fixed-size block without resizing it.
+            preferences = new MutationObserver(paintBands);
+            preferences.observe(document.documentElement, {attributes: true, attributeFilter: ["class", "style"]});
+            block.addEventListener("load", paintBands, true);
+            window.addEventListener("resize", paintBands);
+            document.fonts.addEventListener("loadingdone", paintBands);
+          }
+          window.katariClearRubyPaint = () => {
+            for (const ruby of whole) ruby.removeAttribute("data-katari-ruby-current");
+            if (observer) {
+              observer.disconnect();
+              preferences.disconnect();
+              block.removeEventListener("load", paintBands, true);
+              window.removeEventListener("resize", paintBands);
+              document.fonts.removeEventListener("loadingdone", paintBands);
+              block.removeAttribute("data-katari-ruby-bands");
+              for (const property of ["images","sizes","positions"]) block.style.removeProperty("--katari-ruby-" + property);
+            }
+            window.katariClearRubyPaint = null;
+          };
+        }
+        """
 }
