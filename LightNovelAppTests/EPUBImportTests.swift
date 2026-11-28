@@ -688,3 +688,106 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, 0)
     }
 }
+
+extension EPUBImportTests {
+    @MainActor
+    func testUnavailableBookmarkKeepsNarrationAndFollowOnTheCurrentSentence() async throws {
+        let words = Array(repeating: "the tide turn", count: 36).joined(separator: " and ")
+        let chapter = "<html><body><p id='playing'>Mira watched \(words).</p><p id='later'>The sky cleared.</p></body></html>"
+        let browsed = "<html><body><p id='shore'>\(String(repeating: words + " ", count: 10))</p></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(browsed.utf8)])
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let later = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.selector == "#later" })
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer {
+            book.close()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(book.ready)
+        store.toggleBookmark(0, in: edition)
+        store.toggleBookmark(later, in: edition)
+        var stale = edition
+        stale.passages[later].anchor.selector = "#missing-bookmark"
+
+        // A stale bookmark in this chapter must leave the reader halfway down the same block.
+        let offset = try await reader.evaluateJavaScript("""
+            document.getElementById('playing').style.minHeight = '3000px';
+            window.scrollTo({top: 550, behavior: 'instant'}); window.scrollY
+            """).get() as? Double
+        XCTAssertGreaterThan(try XCTUnwrap(offset), 100)
+        await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        let unchangedOffset = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(unchangedOffset, offset)
+
+        // A real quote outside the cross-axis viewport must undo its unsuccessful recenter.
+        _ = try await reader.evaluateJavaScript("document.getElementById('later').style.cssText = 'margin-left:2000px;width:200px'").get()
+        let offscreen = try SavedPassage.script(for: edition.passages[later].anchor)
+        let reached = try await reader.evaluateJavaScript(offscreen).get()
+        XCTAssertEqual(reached as? Bool, false)
+        let afterAttempt = try await reader.evaluateJavaScript("window.scrollY").get()
+        XCTAssertEqual(afterAttempt as? Double, offset)
+
+        book.notice = nil
+        await book.openBookmark(0, action: .listen, in: edition, store: store, privateLockScreen: true)
+        let player = try XCTUnwrap(book.player)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(book.follow.active)
+        _ = try await reader.evaluateJavaScript("document.getElementById('later').remove()").get()
+        await book.openBookmark(later, action: .listen, in: edition, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(book.follow.active)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(store.position(in: edition), 0)
+        XCTAssertEqual(store.bookmarks(in: edition), [0, later])
+        XCTAssertNil(book.returnPosition)
+
+        // Browse chapter two, then retry the chapter-one bookmark with an outdated selector.
+        await book.go(to: edition.chapters[1])
+        XCTAssertFalse(book.follow.active)
+        // Keep the browsing position inside a block that spans several screens.
+        let browseOffset = try await reader.evaluateJavaScript("""
+            window.scrollTo({top: 150, behavior: 'instant'}); window.scrollY
+            """).get() as? Double
+        XCTAssertGreaterThan(try XCTUnwrap(browseOffset), 40)
+        book.notice = nil
+        await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        XCTAssertTrue(player.isPlaying)
+        let afterFailure = try await reader.evaluateJavaScript("window.readium.link.href").get()
+        XCTAssertEqual(afterFailure as? String, edition.chapters[1].href)
+        let afterScroll = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(afterScroll, browseOffset)
+
+        // Restore the target in the rendered document, then read the later passage in the same edition.
+        book.notice = nil
+        await book.go(to: edition.chapters[0])
+        _ = try await reader.evaluateJavaScript("""
+            if (!document.getElementById('later')) {
+                const p = document.createElement('p');
+                p.id = 'later'; p.textContent = 'The sky cleared.'; document.body.append(p);
+            }
+            """).get()
+        await book.openBookmark(later, action: .read, in: edition, store: store, privateLockScreen: true)
+        XCTAssertNil(book.notice)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, later)
+        XCTAssertEqual(store.position(in: edition), later)
+        XCTAssertEqual(book.returnPosition, 0)
+        let shown = try await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current'), String).join('')").get()
+        XCTAssertEqual(shown as? String, edition.passages[later].anchor.quote)
+    }
+}

@@ -8,7 +8,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     private(set) var active = false
     private(set) var jumpingChapter = false
     private(set) var message: String?
-    @ObservationIgnored private var attachment = 0
+    @ObservationIgnored private(set) var attachment = 0
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var pending: Request?
