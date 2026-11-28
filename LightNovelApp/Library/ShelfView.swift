@@ -6,6 +6,8 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
+    @State private var opening: OpenRequest?
+    @State private var updateNotice: String?
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
     @State private var recovery: ResumeRecovery?
@@ -49,6 +51,28 @@ struct ShelfView: View {
             .frame(maxWidth: .infinity)
             .scrollTargetLayout()
         }
+        .disabled(opening != nil)
+        .overlay {
+            if opening != nil {
+                VStack {
+                    ProgressView("Updating reading copy…")
+                    Button("Cancel") { opening = nil }
+                }
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .task(id: opening?.id) {
+            guard let request = opening else { return }
+            let current = await store.editionForOpening(request.edition)
+            guard !Task.isCancelled, opening?.id == request.id else { return }
+            opening = nil
+            guard let current else { return }
+            if current.needsRenditionUpdate {
+                updateNotice = "The reading copy of “\(store.title(for: current))” could not be updated. Katari will try again next time you open it."
+            }
+            present(current, listen: request.listen)
+        }
         .navigationTitle("Shelf")
         .scrollPosition(id: $store.shelfPosition)
         .background(colorScheme == .dark
@@ -67,7 +91,7 @@ struct ShelfView: View {
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
             confirmedRecovery = nil
-            open(request.edition, listen: request.listen)
+            present(request.edition, listen: request.listen)
         }) { request in
             NavigationStack {
                 RecoverySheet(store: store, edition: request.edition, recovery: request.location) { _ in
@@ -118,6 +142,7 @@ struct ShelfView: View {
                 .buttonStyle(.bordered)
                 .disabled(importing != nil)
                 .accessibilityIdentifier("shelf.import")
+            if let updateNotice { Text(updateNotice).font(.callout) }
             if let importing {
                 ProgressView { Text("Importing \(importing)") }
             }
@@ -214,7 +239,19 @@ struct ShelfView: View {
         .id(edition.id)
     }
 
+    private struct OpenRequest: Identifiable {
+        let id = UUID()
+        let edition: Edition
+        let listen: Bool
+    }
+
     private func open(_ edition: Edition, listen: Bool) {
+        updateNotice = nil
+        if edition.needsRenditionUpdate { opening = OpenRequest(edition: edition, listen: listen) }
+        else { present(edition, listen: listen) }
+    }
+
+    private func present(_ edition: Edition, listen: Bool) {
         if let location = store.positionRecovery(in: edition), location.resolution == .unresolved {
             recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
         } else if listen {

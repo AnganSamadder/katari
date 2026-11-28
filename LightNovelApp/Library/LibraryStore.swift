@@ -191,7 +191,7 @@ final class LibraryStore {
 
     @discardableResult
     func setPosition(_ index: Int, in edition: Edition) -> Bool {
-        guard let state = locations[edition.id],
+        guard let state = locations[edition.id], edition.renditionVersion == state.edition.renditionVersion,
               edition.passages.indices.contains(index), state.edition.passages.indices.contains(index),
               edition.passages[index].anchor == state.edition.passages[index].anchor,
               state.resolve(state.position) != .unresolved else { return false }
@@ -218,7 +218,8 @@ final class LibraryStore {
     }
 
     func toggleBookmark(_ index: Int, in edition: Edition) {
-        guard let state = locations[edition.id], edition.passages.indices.contains(index), state.edition.passages.indices.contains(index),
+        guard let state = locations[edition.id], edition.renditionVersion == state.edition.renditionVersion,
+              edition.passages.indices.contains(index), state.edition.passages.indices.contains(index),
               edition.passages[index].anchor == state.edition.passages[index].anchor else { return }
         let location = SavedBookLocation.anchor(state.edition.passages[index].anchor)
         guard state.resolve(location) == .exact(index) else { return }
@@ -345,7 +346,25 @@ final class LibraryStore {
         catch { message = "A library file could not be cleared. Cleanup will be retried next time the library opens." }
     }
 
+    /// Keep the readable copy until the replacement and its saved anchors have committed together.
+    func editionForOpening(_ selection: Edition) async -> Edition? {
+        guard !Task.isCancelled, let book = books[selection.id], let current = locations[selection.id]?.edition else { return nil }
+        guard current.needsRenditionUpdate else { return current }
+        let previous = book.directoryID
+        do {
+            return try await importBook(EditionFiles(directory: directory(previous)).original, replacing: previous).edition
+        } catch {
+            guard !Task.isCancelled, books[selection.id] === book else { return nil }
+            // Another request may already have committed a newer copy while this import was suspended.
+            return locations[selection.id]?.edition
+        }
+    }
+
     func importBook(_ url: URL) async throws -> (edition: Edition, duplicate: Bool) {
+        try await importBook(url, replacing: nil)
+    }
+
+    private func importBook(_ url: URL, replacing previous: UUID?) async throws -> (edition: Edition, duplicate: Bool) {
         try Task.checkCancellation()
         let id = UUID()
         let stage = directory(id, staging: true)
@@ -360,15 +379,31 @@ final class LibraryStore {
         }
         let edition = try await prepare(url, stage)
         try Task.checkCancellation()
-        if let existing = editions.first(where: { $0.id == edition.id }) { return (existing, true) }
+        let existing = editions.firstIndex { $0.id == edition.id }
+        if previous == nil, let existing { return (editions[existing], true) }
         guard FileManager.default.isReadableFile(atPath: files.original.path),
               FileManager.default.isReadableFile(atPath: files.rendition.path) else {
             throw LibraryError.incompleteImport
         }
+        try FileManager.default.moveItem(at: stage, to: destination)
+        if let previous {
+            guard let existing, let book = books[edition.id], book.directoryID == previous,
+                  !edition.needsRenditionUpdate, let record = locations[edition.id]?.record else {
+                throw LibraryError.incompleteImport
+            }
+            let state = try BookLocations(record: record, edition: edition)
+            book.editionData = try JSONEncoder().encode(edition)
+            book.directoryID = id
+            try save()
+            committed = true
+            locations[edition.id] = state
+            editions[existing] = edition
+            clearTemporaryFile(directory(previous))
+            return (edition, true)
+        }
         let book = try LibraryBook(edition: edition, directoryID: id)
         let record = try ReaderLocations(book: book, edition: edition)
         let state = try BookLocations(record: record, edition: edition)
-        try FileManager.default.moveItem(at: stage, to: destination)
         context.insert(book)
         context.insert(record)
         do { try save() }

@@ -1148,3 +1148,77 @@ extension EPUBImportTests {
         XCTAssertEqual(shown as? String, edition.passages[later].anchor.quote)
     }
 }
+
+extension EPUBImportTests {
+    @MainActor
+    func testOlderReadingCopyRefreshesPublisherContentsAndPreservesLibraryData() async throws {
+        let root = try staging()
+        let source = try await variation(["OEBPS/Text/nav.xhtml": Data("""
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+            <li><a href="ch1.xhtml">Crossing</a><ol><li><a href="ch1.xhtml#bell">The bell</a></li></ol></li>
+            </ol></nav></body></html>
+            """.utf8)])
+        let first = try LibraryStore(root: root) { source, stage in
+            var edition = try await EPUBImporter().prepare(source: source, in: stage)
+            edition.renditionVersion = nil
+            let output = try await Archive(url: EditionFiles(directory: stage).rendition, accessMode: .update)
+            let members = try await output.entries()
+            try await output.remove(XCTUnwrap(members.first { $0.path == "nav.xhtml" }))
+            try await output.writeEPUBMember("nav.xhtml", Data("""
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                <head><title>Contents</title></head><body><nav epub:type="toc"><ol>
+                <li><a href="Text/ch-1.xhtml">Crossing</a></li></ol></nav></body></html>
+                """.utf8))
+            return edition
+        }
+        let legacy = try await first.importBook(source).edition
+        let priorFiles = first.files(for: legacy)
+        let flat = try await EPUBImporter.openRendition(priorFiles.rendition, chapters: legacy.chapters)
+        XCTAssertTrue(try XCTUnwrap(flat.manifest.tableOfContents.first).children.isEmpty)
+        XCTAssertTrue(first.setPosition(2, in: legacy))
+        first.toggleBookmark(1, in: legacy)
+        first.setVoice("en-fixture", in: legacy)
+        first.updateMetadata(for: legacy, title: "My ferry", author: "Mori", series: "Crossings")
+        try first.saveCollection(nil, name: "Travel")
+        first.toggleMembership(legacy, in: try XCTUnwrap(first.collections.first))
+
+        let importer = EPUBImporter()
+        var diskFull = true
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if diskFull { throw CocoaError(.fileWriteOutOfSpace) }
+            try context.save()
+        }, prepare: { try await importer.prepare(source: $0, in: $1) })
+        let fallback = await store.editionForOpening(legacy)
+        XCTAssertEqual(fallback, legacy)
+        XCTAssertEqual(store.files(for: legacy).directory, priorFiles.directory)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("book-") }.count, 1)
+        XCTAssertEqual(try Data(contentsOf: priorFiles.original), try Data(contentsOf: source))
+        let afterFailure = try LibraryStore(root: root, importer: importer)
+        XCTAssertEqual(afterFailure.editions, [legacy])
+        XCTAssertEqual(afterFailure.bookmarks(in: legacy), [1])
+
+        diskFull = false
+        let result = await store.editionForOpening(legacy)
+        let refreshed = try XCTUnwrap(result)
+        XCTAssertEqual(refreshed.renditionVersion, EPUBImporter.renditionVersion)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: priorFiles.directory.path))
+        let files = store.files(for: refreshed)
+        let publication = try await EPUBImporter.openRendition(files.rendition, chapters: refreshed.chapters)
+        XCTAssertEqual(publication.manifest.tableOfContents.first?.children.first?.href, refreshed.chapters[0].href + "#bell")
+        XCTAssertFalse(store.setPosition(0, in: legacy))
+        store.toggleBookmark(1, in: legacy)
+        let reopened = try LibraryStore(root: root) { _, _ in
+            XCTFail("An up-to-date reading copy was rebuilt")
+            throw CocoaError(.fileReadUnknown)
+        }
+        let current = await reopened.editionForOpening(legacy)
+        XCTAssertEqual(current, refreshed)
+        XCTAssertEqual(reopened.position(in: refreshed), 2)
+        XCTAssertEqual(reopened.bookmarks(in: refreshed), [1])
+        XCTAssertEqual(reopened.voice(in: refreshed), "en-fixture")
+        XCTAssertEqual(reopened.title(for: refreshed), "My ferry")
+        XCTAssertEqual(reopened.series(for: refreshed), "Crossings")
+        XCTAssertEqual(reopened.collections.first?.editionIDs, [refreshed.id])
+        XCTAssertEqual(try Data(contentsOf: files.original), try Data(contentsOf: source))
+    }
+}

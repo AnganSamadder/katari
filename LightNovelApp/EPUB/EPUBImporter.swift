@@ -6,6 +6,8 @@ import ReadiumStreamer
 #endif
 
 actor EPUBImporter {
+    static let renditionVersion = 2
+
     func prepare(source: URL, in staging: URL) async throws -> Edition {
         // LibraryStore promotes the entire staging directory, or removes it on failure.
         let files = EditionFiles(directory: staging)
@@ -66,7 +68,8 @@ actor EPUBImporter {
         guard !timeline.passages.isEmpty else { throw EPUBImportError.empty }
         for i in chapters.indices { chapters[i].firstPassage = min(chapters[i].firstPassage, timeline.passages.count - 1) }
         let edition = Edition(id: id, title: package.title, author: package.author, language: package.language,
-                              chapters: chapters, passages: timeline.passages, artwork: timeline.artwork)
+                              chapters: chapters, passages: timeline.passages, artwork: timeline.artwork,
+                              renditionVersion: Self.renditionVersion)
         let chapterHrefs = Dictionary(uniqueKeysWithValues: zip(package.spine.map(\.path), chapters.map(\.href)))
         let contents = package.contents?.renderedList(chapters: chapterHrefs, fragments: fragments) ?? ""
         try await finish(edition, rendition: rendition, contents: contents)

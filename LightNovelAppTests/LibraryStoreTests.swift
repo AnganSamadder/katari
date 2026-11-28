@@ -167,3 +167,86 @@ final class LibraryStoreTests: XCTestCase {
                        chapters: [], passages: passages, artwork: [])
     }
 }
+
+private actor RefreshGate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private let started: XCTestExpectation
+
+    init(_ started: XCTestExpectation) { self.started = started }
+
+    func pause() async {
+        await withCheckedContinuation { continuation in
+            waiting.append(continuation)
+            started.fulfill()
+        }
+    }
+
+    func releaseAll() {
+        for request in waiting { request.resume() }
+        waiting.removeAll()
+    }
+}
+
+extension LibraryStoreTests {
+    @MainActor
+    func testConcurrentRefreshKeepsLatestAnchorAndCommitsOneCopy() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try await importOne(at: root)
+        let started = expectation(description: "Both replacement copies are prepared")
+        started.expectedFulfillmentCount = 2
+        let gate = RefreshGate(started)
+        let store = try LibraryStore(root: root) { _, stage in
+            var updated = try await Self.prepare(URL(fileURLWithPath: "/Ferry.epub"), stage)
+            updated.renditionVersion = EPUBImporter.renditionVersion
+            updated.passages.swapAt(0, 1)
+            await gate.pause()
+            return updated
+        }
+        let first = Task { await store.editionForOpening(original) }
+        let second = Task { await store.editionForOpening(original) }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertTrue(store.setPosition(1, in: original))
+        store.toggleBookmark(0, in: original)
+        await gate.releaseAll()
+        let updated = await first.value
+        let other = await second.value
+        let edition = try XCTUnwrap(updated)
+        XCTAssertFalse(edition.needsRenditionUpdate)
+        XCTAssertEqual(other, edition)
+        XCTAssertEqual(store.editions, [edition])
+        XCTAssertEqual(store.position(in: edition), 0)
+        XCTAssertEqual(store.bookmarks(in: edition), [1])
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("book-") }.count, 1)
+        XCTAssertFalse(names.contains { $0.hasPrefix("stage-") })
+    }
+
+    @MainActor
+    func testCanceledRefreshAndRemovalDuringPreparationCannotReplaceTheBook() async throws {
+        for removeBook in [false, true] {
+            let root = try testRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let legacy = try await importOne(at: root)
+            let started = expectation(description: "Replacement prepared")
+            let gate = RefreshGate(started)
+            let store = try LibraryStore(root: root) { _, stage in
+                var edition = try await Self.prepare(URL(fileURLWithPath: "/Ferry.epub"), stage)
+                edition.renditionVersion = EPUBImporter.renditionVersion
+                await gate.pause()
+                return edition
+            }
+            let task = Task { await store.editionForOpening(legacy) }
+            await fulfillment(of: [started], timeout: 5)
+            if removeBook { try store.remove(legacy) } else { task.cancel() }
+            await gate.releaseAll()
+            let result = await task.value
+            XCTAssertNil(result)
+            let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+            XCTAssertEqual(reopened.editions, removeBook ? [] : [legacy])
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            XCTAssertEqual(names.filter { $0.hasPrefix("book-") }.count, removeBook ? 0 : 1)
+            XCTAssertFalse(names.contains { $0.hasPrefix("stage-") })
+        }
+    }
+}

@@ -47,6 +47,9 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
     var chapters: [BookChapter]
     var passages: [Passage]
     var artwork: [ArtOccurrence]
+    var renditionVersion: Int? = nil
+
+    var needsRenditionUpdate: Bool { (renditionVersion ?? 0) < EPUBImporter.renditionVersion }
 
     /// First passage after the current spoken spine item, or the end of the book.
     func spokenChapterEnd(at position: Int) -> Int? {
