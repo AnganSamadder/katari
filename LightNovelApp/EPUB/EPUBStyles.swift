@@ -33,7 +33,8 @@ enum EPUBStyles {
         var selector = ""
         var braces = 0
         var nested = false
-        var groups = 0
+        var parentheses = 0
+        var brackets = 0
         var quote: Character?
         var index = source.startIndex
         while index < source.endIndex {
@@ -55,25 +56,31 @@ enum EPUBStyles {
                 source.formIndex(after: &index)
                 guard let end = source[index...].range(of: "*/") else { break }
                 index = end.upperBound
-            } else if char == "(" || char == "[" {
-                groups += 1
+            } else if char == "(" {
+                parentheses += 1
                 token.append(char)
-            } else if char == ")" || char == "]" {
-                groups = max(0, groups - 1)
+            } else if char == ")" {
+                parentheses = max(0, parentheses - 1)
                 token.append(char)
-            } else if groups == 0 && char == "{" {
+            } else if parentheses == 0 && char == "[" {
+                brackets += 1
+                token.append(char)
+            } else if parentheses == 0 && char == "]" {
+                brackets = max(0, brackets - 1)
+                token.append(char)
+            } else if parentheses == 0 && brackets == 0 && char == "{" {
                 if braces == 0 { selector = token.trimmingCharacters(in: .whitespacesAndNewlines) }
                 else { nested = true }
                 braces += 1
                 token = ""
-            } else if groups == 0 && char == "}" {
+            } else if parentheses == 0 && brackets == 0 && char == "}" {
                 if braces == 1 {
                     if !nested { rules.append((selector, token)) }
                     nested = false
                 }
                 braces = max(0, braces - 1)
                 token = ""
-            } else if groups == 0 && braces == 0 && char == ";" {
+            } else if parentheses == 0 && brackets == 0 && braces == 0 && char == ";" {
                 token = ""
             } else {
                 token.append(char)

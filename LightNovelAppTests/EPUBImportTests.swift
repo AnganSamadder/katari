@@ -79,8 +79,11 @@ extension EPUBImportTests {
 
     func testStylesheetStatementsPreserveFollowingTopLevelRules() async throws {
         let css = """
-            @charset "UTF-8"; html { writing-mode: vertical-rl; }
-            @import url("publisher;styles.css"); p { text-indent: 1em; }
+            @charset "UTF-8";
+            @import url("publisher;styles.css");
+            @import url(publisher.css?q=[);
+            html { writing-mode: vertical-rl; }
+            p { background-image: url(publisher.png?q=[); text-indent: 1em; }
             @media print { .first { margin: 2em; } .second { margin: 3em; } }
             /* a comment containing } and ; */ h1 { text-align: center; }
             """
