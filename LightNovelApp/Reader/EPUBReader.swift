@@ -442,19 +442,28 @@ final class ReaderBook: EPUBNavigatorDelegate {
         await pendingMove?.value
         guard navigator === reader else { return }
 
+        // A failed lookup in another chapter should preserve a detached reader’s place.
+        var browsedLocation: Locator?
+        if case .bookmark = destination, !restoreFollowOnFailure {
+            browsedLocation = await reader.firstVisibleElementLocator() ?? reader.currentLocation
+        }
         let restored = await showPassage(target, in: edition, reader: reader)
         guard navigator === reader else { return }
-        guard restored else {
-            switch destination {
-            case .previous: notice = "The reader couldn’t return to the previous sentence. Try Jump back again."
-            case .bookmark: notice = "The reader couldn’t show the bookmarked sentence."
-            }
-            return
-        }
         let previous = player?.position ?? store.position(in: edition)
-        store.setPosition(target, in: edition)
-        guard store.position(in: edition) == target else {
-            notice = "Your reading position could not be saved."
+        if restored { store.setPosition(target, in: edition) }
+        guard restored, store.position(in: edition) == target else {
+            if let browsedLocation, follow.attachment == attachment {
+                _ = await reader.go(to: browsedLocation)
+                guard navigator === reader else { return }
+            }
+            if restored {
+                notice = "Your reading position could not be saved."
+            } else {
+                switch destination {
+                case .previous: notice = "The reader couldn’t return to the previous sentence. Try Jump back again."
+                case .bookmark: notice = "The reader couldn’t show the bookmarked sentence."
+                }
+            }
             return
         }
         restoreFollowOnFailure = false

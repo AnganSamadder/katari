@@ -729,5 +729,35 @@ extension EPUBImportTests {
         XCTAssertEqual(store.position(in: edition), 0)
         XCTAssertEqual(store.bookmarks(in: edition), [0, later])
         XCTAssertNil(book.returnPosition)
+
+        // Browse chapter two, then retry the chapter-one bookmark with an outdated selector.
+        await book.go(to: edition.chapters[1])
+        XCTAssertFalse(book.follow.active)
+        var stale = edition
+        stale.passages[later].anchor.selector = "#missing-bookmark"
+        book.notice = nil
+        await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
+        XCTAssertNotNil(book.notice)
+        XCTAssertTrue(player.isPlaying)
+        let afterFailure = try await reader.evaluateJavaScript("window.readium.link.href").get()
+        XCTAssertEqual(afterFailure as? String, edition.chapters[1].href)
+
+        // Restore the target in the rendered document, then read the later passage in the same edition.
+        book.notice = nil
+        await book.go(to: edition.chapters[0])
+        _ = try await reader.evaluateJavaScript("""
+            if (!document.getElementById('later')) {
+                const p = document.createElement('p');
+                p.id = 'later'; p.textContent = 'The sky cleared.'; document.body.append(p);
+            }
+            """).get()
+        await book.openBookmark(later, action: .read, in: edition, store: store, privateLockScreen: true)
+        XCTAssertNil(book.notice)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, later)
+        XCTAssertEqual(store.position(in: edition), later)
+        XCTAssertEqual(book.returnPosition, 0)
+        let shown = try await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current'), String).join('')").get()
+        XCTAssertEqual(shown as? String, edition.passages[later].anchor.quote)
     }
 }
