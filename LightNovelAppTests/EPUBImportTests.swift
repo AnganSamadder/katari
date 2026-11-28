@@ -732,6 +732,14 @@ extension EPUBImportTests {
         let unchangedOffset = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
         XCTAssertEqual(unchangedOffset, offset)
 
+        // A real quote outside the cross-axis viewport must undo its unsuccessful recenter.
+        _ = try await reader.evaluateJavaScript("document.getElementById('later').style.cssText = 'margin-left:2000px;width:200px'").get()
+        let offscreen = try SavedPassage.script(for: edition.passages[later].anchor)
+        let reached = try await reader.evaluateJavaScript(offscreen).get()
+        XCTAssertEqual(reached as? Bool, false)
+        let afterAttempt = try await reader.evaluateJavaScript("window.scrollY").get()
+        XCTAssertEqual(afterAttempt as? Double, offset)
+
         book.notice = nil
         await book.openBookmark(0, action: .listen, in: edition, store: store, privateLockScreen: true)
         let player = try XCTUnwrap(book.player)

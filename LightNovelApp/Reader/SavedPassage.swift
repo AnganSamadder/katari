@@ -68,11 +68,15 @@ enum SavedPassage {
             const target = vertical ? (rect.left + rect.right - innerWidth) / 2
                                     : (rect.top + rect.bottom - innerHeight) / 2;
             const extent = vertical ? innerWidth : innerHeight;
+            const originX = scrollX, originY = scrollY;
             if (!\#(keepingInBand ? "true" : "false") || !intersects(rect) || Math.abs(target) > extent * 0.2) {
               window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
             }
             const visible = first.getClientRects()[0];
-            if (!visible || !intersects(visible)) return false;
+            if (!visible || !intersects(visible)) {
+              window.scrollTo({left: originX, top: originY, behavior: "instant"});
+              return false;
+            }
           }
           if (!\#(highlight ? "true" : "false")) return true;
           const highlight = new Highlight();

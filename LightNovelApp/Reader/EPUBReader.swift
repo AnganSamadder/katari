@@ -490,10 +490,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private func captureBrowsePosition(in reader: EPUBNavigatorViewController) async -> BrowsePosition? {
         guard let locator = await reader.firstVisibleElementLocator() ?? reader.currentLocation else { return nil }
-        guard let page = VisiblePassage.settledPage(in: reader.view),
-              let snapshot = try? await page.evaluateJavaScript("""
+        // The native pager may still cover this document after a manual chapter change.
+        // Read the same Readium page as the locator and verify its href before keeping offsets.
+        guard let snapshot = try? await reader.evaluateJavaScript("""
                   ({ href: window.readium?.link?.href, viewport: [scrollX, scrollY, innerWidth, innerHeight] })
-                  """) as? [String: Any],
+                  """).get() as? [String: Any],
               let href = snapshot["href"] as? String, let url = AnyURL(string: href), locator.href.isEquivalentTo(url),
               let encodedHref = try? JSONEncoder().encode(href),
               let frame = snapshot["viewport"] as? [Double], frame.count == 4
