@@ -694,7 +694,9 @@ extension EPUBImportTests {
     func testUnavailableBookmarkKeepsNarrationAndFollowOnTheCurrentSentence() async throws {
         let words = Array(repeating: "the tide turn", count: 36).joined(separator: " and ")
         let chapter = "<html><body><p id='playing'>Mira watched \(words).</p><p id='later'>The sky cleared.</p></body></html>"
-        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let browsed = "<html><body><p id='shore'>\(String(repeating: words + " ", count: 10))</p></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(browsed.utf8)])
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let later = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.selector == "#later" })
@@ -748,12 +750,19 @@ extension EPUBImportTests {
         // Browse chapter two, then retry the chapter-one bookmark with an outdated selector.
         await book.go(to: edition.chapters[1])
         XCTAssertFalse(book.follow.active)
+        // Keep the browsing position inside a block that spans several screens.
+        let browseOffset = try await reader.evaluateJavaScript("""
+            window.scrollTo({top: 150, behavior: 'instant'}); window.scrollY
+            """).get() as? Double
+        XCTAssertGreaterThan(try XCTUnwrap(browseOffset), 40)
         book.notice = nil
         await book.openBookmark(later, action: .read, in: stale, store: store, privateLockScreen: true)
         XCTAssertNotNil(book.notice)
         XCTAssertTrue(player.isPlaying)
         let afterFailure = try await reader.evaluateJavaScript("window.readium.link.href").get()
         XCTAssertEqual(afterFailure as? String, edition.chapters[1].href)
+        let afterScroll = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(afterScroll, browseOffset)
 
         // Restore the target in the rendered document, then read the later passage in the same edition.
         book.notice = nil

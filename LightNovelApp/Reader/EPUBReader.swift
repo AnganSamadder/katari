@@ -443,9 +443,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard navigator === reader else { return }
 
         // A failed lookup in another chapter should preserve a detached reader’s place.
-        var browsedLocation: Locator?
+        var browsedLocation: BrowsePosition?
         if case .bookmark = destination, !restoreFollowOnFailure {
-            browsedLocation = await reader.firstVisibleElementLocator() ?? reader.currentLocation
+            browsedLocation = await captureBrowsePosition(in: reader)
         }
         var changedChapter = false
         let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter)
@@ -454,7 +454,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         if restored { store.setPosition(target, in: edition) }
         guard restored, store.position(in: edition) == target else {
             if restored || changedChapter, let browsedLocation, follow.attachment == attachment {
-                _ = await reader.go(to: browsedLocation)
+                await restoreBrowsePosition(browsedLocation, in: reader, attachment: attachment)
                 guard navigator === reader else { return }
             }
             if restored {
@@ -480,6 +480,52 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
                 if player?.isPlaying == true { followAudio() }
             }
+        }
+    }
+
+    private struct BrowsePosition {
+        let locator: Locator
+        let viewport: [Double]?
+    }
+
+    private func captureBrowsePosition(in reader: EPUBNavigatorViewController) async -> BrowsePosition? {
+        guard let locator = await reader.firstVisibleElementLocator() ?? reader.currentLocation else { return nil }
+        var viewport: [Double]?
+        if let page = VisiblePassage.settledPage(in: reader.view),
+           let snapshot = try? await page.evaluateJavaScript("""
+               ({ href: window.readium?.link?.href, viewport: [scrollX, scrollY, innerWidth, innerHeight] })
+               """) as? [String: Any],
+           let href = snapshot["href"] as? String, let url = AnyURL(string: href), locator.href.isEquivalentTo(url),
+           let frame = snapshot["viewport"] as? [Double], frame.count == 4 {
+            viewport = frame
+        }
+        return BrowsePosition(locator: locator, viewport: viewport)
+    }
+
+    private func restoreBrowsePosition(_ position: BrowsePosition, in reader: EPUBNavigatorViewController,
+                                       attachment: Int) async {
+        guard await reader.go(to: position.locator), let frame = position.viewport else { return }
+        // The locator restores the block. Retain the offset within it when the page geometry still matches.
+        for _ in 0..<100 {
+            guard navigator === reader, follow.attachment == attachment, !Task.isCancelled else { return }
+            if let page = VisiblePassage.settledPage(in: reader.view),
+               let href = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String,
+               let url = AnyURL(string: href), position.locator.href.isEquivalentTo(url),
+               navigator === reader, follow.attachment == attachment,
+               let encodedHref = try? JSONEncoder().encode(href) {
+                let result = try? await page.evaluateJavaScript("""
+                    (() => {
+                        if (window.readium?.link?.href !== \(String(decoding: encodedHref, as: UTF8.self)) ||
+                            getComputedStyle(document.documentElement).getPropertyValue('--katari-passage-ready').trim() !== '1') return false;
+                        if (innerWidth === \(frame[2]) && innerHeight === \(frame[3])) {
+                            window.scrollTo({left: \(frame[0]), top: \(frame[1]), behavior: 'instant'});
+                        }
+                        return true;
+                    })()
+                    """)
+                if result as? Bool == true { return }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
