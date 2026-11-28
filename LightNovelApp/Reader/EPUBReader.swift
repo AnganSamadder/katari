@@ -73,6 +73,15 @@ struct EPUBReader: View {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
                     }
                 }
+                if book.returnPosition != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Jump back", systemImage: "arrow.uturn.backward") {
+                            Task { await book.jumpBack(in: edition, store: store) }
+                        }
+                        .accessibilityIdentifier("reader.jumpBack")
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                    }
+                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Read Here") { choose(.read) }
                         .accessibilityHint("Pause and save a sentence near the center of the page.")
@@ -203,6 +212,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
+    private(set) var returnPosition: Int?
     let follow = ReaderAudioFollow()
     var notice: String?
     private var rules: WKContentRuleList?
@@ -213,6 +223,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         follow.detach()
         player?.close()
         player = nil
+        returnPosition = nil
         savingPlace = false
         restoration?.cancel()
         restoration = nil
@@ -347,11 +358,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
             guard visible as? Bool == true, VisiblePassage.settledPage(in: reader.view) === page else {
                 throw PlaceError.unavailable
             }
+            let previous = player?.position ?? store.position(in: edition)
             store.setPosition(index, in: edition)
             guard store.position(in: edition) == index else {
                 notice = "Your reading position could not be saved."
                 return
             }
+            if previous != index { returnPosition = previous }
             // Invalidate the old utterance before handing the verified position to narration.
             player?.pause()
             player?.seek(to: index)
@@ -374,6 +387,55 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 notice = "Wait until a sentence is visible and the page has stopped moving, then try again."
             }
         }
+    }
+
+    func jumpBack(in edition: Edition, store: LibraryStore) async {
+        guard let reader = navigator, ready, !changingChapter, !savingPlace, let target = returnPosition else { return }
+        savingPlace = true
+        defer { if navigator === reader { savingPlace = false } }
+        player?.pause()
+        await follow.detach()?.value
+        guard navigator === reader else { return }
+
+        let restored = await showReturnPosition(target, in: edition, reader: reader)
+        guard navigator === reader else { return }
+        guard restored else {
+            notice = "The reader couldn’t return to the previous sentence. Try Jump back again."
+            return
+        }
+        store.setPosition(target, in: edition)
+        guard store.position(in: edition) == target else {
+            notice = "Your reading position could not be saved."
+            return
+        }
+        player?.pause()
+        player?.seek(to: target)
+        returnPosition = nil
+        UIAccessibility.post(notification: .announcement, argument: "Returned to your previous sentence.")
+    }
+
+    private func showReturnPosition(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController) async -> Bool {
+        guard let chapter = Self.startingChapter(in: reader.publication, edition: edition, position: target)
+        else { return false }
+        let anchor = edition.passages[target].anchor
+        guard let script = try? SavedPassage.script(for: anchor) else { return false }
+        var requestedChapter = false
+        // Readium's location callback and the web view can settle at different times.
+        for _ in 0..<100 {
+            guard navigator === reader, !Task.isCancelled else { return false }
+            if let page = VisiblePassage.settledPage(in: reader.view) {
+                let href = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String
+                guard navigator === reader else { return false }
+                if href == anchor.href {
+                    let shown = try? await page.evaluateJavaScript(script)
+                    if shown as? Bool == true, VisiblePassage.settledPage(in: reader.view) === page { return true }
+                } else if href != nil, !requestedChapter {
+                    requestedChapter = await reader.go(to: chapter)
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
     }
 
     private enum PlaceError: Error { case unavailable }

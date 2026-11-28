@@ -98,6 +98,66 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testJumpBackRestoresTheSavedSentenceWithoutAPlayer() async throws {
+        let app = try await openMarkerReader()
+        let back = app.buttons["reader.jumpBack"]
+        let read = app.buttons["reader.readHere"]
+        XCTAssertTrue(read.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertFalse(back.exists)
+        app.buttons["reader.chapters"].tap()
+        app.buttons["The morning ticket"].tap()
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+                                                                    "In the morning, Mira unfolded the ticket.")).firstMatch
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(back.exists)
+        read.tap()
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        read.tap() // Selecting the same sentence keeps the previous return point.
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 1 ") })
+        XCTAssertFalse(app.buttons["reader.toggle"].exists)
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.listen"].tap()
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 ")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testJumpBackAfterListenHereReplacesThePreviousReturnPoint() async throws {
+        let app = try await openMarkerReader()
+        let listen = app.buttons["reader.listenHere"]
+        let toggle = app.buttons["reader.toggle"]
+        let caption = app.staticTexts["reader.narrationPassage"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.webViews.firstMatch.swipeUp()
+        app.webViews.firstMatch.swipeUp()
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let previous = caption.label
+        let ordinal = try XCTUnwrap(caption.value as? String)
+        XCTAssertFalse(previous.hasPrefix("Marker 1 "))
+        app.buttons["reader.chapters"].tap()
+        app.buttons["The morning ticket"].tap()
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+                                                                    "In the morning, Mira unfolded the ticket.")).firstMatch
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertNotEqual(caption.value as? String, ordinal)
+        let back = app.buttons["reader.jumpBack"]
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertEqual(caption.value as? String, ordinal)
+        XCTAssertEqual(caption.label, previous)
+        XCTAssertTrue(try visibleMarkers(in: app).contains(previous))
+    }
+
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
         let app = try await openMarkerReader(markerCount: 2)
         let listen = app.buttons["reader.listenHere"]
