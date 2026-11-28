@@ -527,6 +527,22 @@ extension EPUBImportTests {
         let accepted = try await reader.evaluateJavaScript(stale).get()
         XCTAssertEqual(accepted as? Bool, false)
 
+        // Partial native chapter turns leave the outgoing DOM's scroll coordinates unchanged.
+        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        var ancestor = web.superview
+        while let view = ancestor, (view as? UIScrollView)?.isPagingEnabled != true { ancestor = view.superview }
+        let pager = try XCTUnwrap(ancestor as? UIScrollView)
+        let origin = pager.contentOffset
+        let direction: CGFloat = origin.x > 1 ? -1 : 1
+        let shifted = CGPoint(x: origin.x + direction * pager.bounds.width * 0.4, y: origin.y)
+        pager.setContentOffset(shifted, animated: false)
+        XCTAssertNil(VisiblePassage.settledPage(in: reader.view))
+        await book.readHere(in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        XCTAssertEqual(store.position(in: edition), saved)
+        pager.setContentOffset(origin, animated: false)
+        book.notice = nil
+
         await book.go(to: edition.chapters[1])
         await book.readHere(in: edition, store: store)
         XCTAssertNotNil(book.notice)

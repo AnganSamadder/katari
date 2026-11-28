@@ -21,7 +21,8 @@ enum SavedPassage {
         return false
     }
 
-    static func script(for anchor: BookAnchor, visibleIn viewport: VisiblePassage.Viewport? = nil) throws -> String {
+    static func script(for anchor: BookAnchor, visibleIn viewport: VisiblePassage.Viewport? = nil,
+                       highlight: Bool = true) throws -> String {
         let data = try JSONEncoder().encode(anchor)
         let frame = try JSONEncoder().encode(viewport)
         return #"""
@@ -70,6 +71,7 @@ enum SavedPassage {
             const visible = first.getClientRects()[0];
             if (!visible || !intersects(visible)) return false;
           }
+          if (!\#(highlight ? "true" : "false")) return true;
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);

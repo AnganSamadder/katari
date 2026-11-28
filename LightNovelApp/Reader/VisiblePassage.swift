@@ -1,4 +1,4 @@
-import Foundation
+import WebKit
 
 struct VisiblePassage: Decodable {
     struct Viewport: Codable {
@@ -13,6 +13,36 @@ struct VisiblePassage: Decodable {
     let href: String
     let viewport: Viewport
     let hits: [Hit]
+
+    // Readium pages between chapter web views using an outer native scroll view.
+    // Its content offset can change even when the old chapter's DOM viewport is still.
+    @MainActor
+    static func settledPage(in root: UIView) -> WKWebView? {
+        func moving(_ scroll: UIScrollView) -> Bool {
+            if scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return true }
+            if let shown = scroll.layer.presentation()?.bounds.origin {
+                return abs(shown.x - scroll.bounds.minX) > 1 || abs(shown.y - scroll.bounds.minY) > 1
+            }
+            return false
+        }
+        func search(_ view: UIView) -> WKWebView? {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            if let scroll = view as? UIScrollView, moving(scroll) { return nil }
+            if let web = view as? WKWebView {
+                let box = web.convert(web.bounds, to: root)
+                guard !web.isLoading, !moving(web.scrollView), web.scrollView.alpha > 0.01,
+                      abs(box.midX - root.bounds.midX) <= 1, box.width >= root.bounds.width - 1,
+                      box.minY < root.bounds.midY, box.maxY > root.bounds.midY else { return nil }
+                return web
+            }
+            for child in view.subviews {
+                if let web = search(child) { return web }
+            }
+            return nil
+        }
+        guard root.window != nil, !root.bounds.isEmpty else { return nil }
+        return search(root)
+    }
 
     func index(in edition: Edition) -> Int? {
         let selectors = Set(hits.map(\.selector))

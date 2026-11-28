@@ -186,7 +186,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         savingPlace = true
         defer { if navigator === reader { savingPlace = false } }
         do {
-            let sample = try await reader.evaluateJavaScript(VisiblePassage.sample).get()
+            guard let page = VisiblePassage.settledPage(in: reader.view) else { throw PlaceError.unavailable }
+            let sample = try await page.evaluateJavaScript(VisiblePassage.sample)
             guard let object = sample as? [String: Any] else { throw PlaceError.unavailable }
             let data = try JSONSerialization.data(withJSONObject: object)
             let place = try JSONDecoder().decode(VisiblePassage.self, from: data)
@@ -196,16 +197,20 @@ final class ReaderBook: EPUBNavigatorDelegate {
             try await Task.sleep(for: .milliseconds(200))
             guard navigator === reader else { return }
             let anchor = edition.passages[index].anchor
-            let script = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
-            let marked = try await reader.evaluateJavaScript(script).get()
+            guard VisiblePassage.settledPage(in: reader.view) === page else { throw PlaceError.unavailable }
+            let validation = try SavedPassage.script(for: anchor, visibleIn: place.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(validation)
             guard navigator === reader else { return }
-            guard marked as? Bool == true else { throw PlaceError.unavailable }
+            guard visible as? Bool == true, VisiblePassage.settledPage(in: reader.view) === page else {
+                throw PlaceError.unavailable
+            }
             store.setPosition(index, in: edition)
             if store.position(in: edition) == index {
-                UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
+                let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
+                _ = try? await page.evaluateJavaScript(mark)
+                if navigator === reader { UIAccessibility.post(notification: .announcement, argument: "Reading position saved.") }
             } else {
-                _ = await reader.evaluateJavaScript("CSS.highlights.delete('katari-current')")
-                if navigator === reader { notice = "Your reading position could not be saved." }
+                notice = "Your reading position could not be saved."
             }
         } catch {
             if navigator === reader {
