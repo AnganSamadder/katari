@@ -2,13 +2,29 @@ import ReadiumNavigator
 import UIKit
 import WebKit
 
+final class ReaderNavigator: EPUBNavigatorViewController {
+    weak var audioFollow: ReaderAudioFollow?
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let previous = audioFollow?.detach()
+        guard let previous else { return super.accessibilityScroll(direction) }
+        Task {
+            await previous.value
+            if viewIfLoaded?.window != nil { _ = super.accessibilityScroll(direction) }
+        }
+        return true
+    }
+}
+
 /// Moves the visible page to the player's position without seeking the player.
 @MainActor @Observable
 final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     private(set) var active = false
+    private(set) var jumpingChapter = false
     private(set) var message: String?
+    @ObservationIgnored private var attachment = 0
     @ObservationIgnored private var revision = 0
-    @ObservationIgnored private var rendering = false
+    @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var pending: Request?
     @ObservationIgnored private weak var lastPage: WKWebView?
     @ObservationIgnored private var lastViewport: [Double]?
@@ -18,6 +34,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         let player: PlaybackCoordinator
         let index: Int
         let recenter: Bool
+        let attachment: Int
         let revision: Int
     }
 
@@ -37,18 +54,21 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         if gesture.state == .began { detach() }
     }
 
-    func detach() {
+    @discardableResult func detach() -> Task<Void, Never>? {
         active = false
         message = nil
         revision += 1
+        attachment += 1
         pending = nil
         lastPage = nil
         lastViewport = nil
+        return rendering
     }
 
     func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) {
         guard active || reattach else { return }
         if reattach {
+            attachment += 1
             active = true
             message = nil
             lastPage = nil
@@ -56,16 +76,15 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         }
         revision += 1
         pending = Request(reader: reader, player: player, index: player.position,
-                          recenter: lastViewport == nil, revision: revision)
-        guard !rendering else { return }
-        rendering = true
-        Task {
+                          recenter: lastViewport == nil, attachment: attachment, revision: revision)
+        guard rendering == nil else { return }
+        rendering = Task {
             // Readium chapter jumps can suspend. Finish one before starting the newest request.
             while let request = pending {
                 pending = nil
                 await render(request)
             }
-            rendering = false
+            rendering = nil
         }
     }
 
@@ -93,9 +112,21 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 guard request.revision == revision, request.player.position == request.index else { return }
                 if href == anchor.href {
                     if let script = try? SavedPassage.script(for: anchor, keepingInBand: !request.recenter) {
-                        let result = try? await page.evaluateJavaScript("(\(script)) ? \(viewportJS) : null") as? [Double]
-                        guard request.revision == revision else { return }
-                        if let result, result.count == 4 {
+                        // Check the viewport in the same WebKit turn that may move it.
+                        let expected = lastViewport?.description ?? "null"
+                        let move = """
+                        (() => {
+                          const expected = \(expected), now = \(viewportJS);
+                          if (expected && expected[2] === now[2] && expected[3] === now[3] &&
+                              (expected[0] !== now[0] || expected[1] !== now[1])) return "browsing";
+                          return (\(script)) ? \(viewportJS) : null;
+                        })()
+                        """
+                        let result = try? await page.evaluateJavaScript(move)
+                        guard request.attachment == attachment else { return }
+                        if result as? String == "browsing" { detach(); return }
+                        if let result = result as? [Double], result.count == 4 {
+                            // Even a superseded spoken index may have moved this page.
                             lastPage = page
                             lastViewport = result
                             return
@@ -104,7 +135,9 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 } else if href != nil, !jumped {
                     lastPage = nil
                     lastViewport = nil
+                    jumpingChapter = true
                     jumped = await reader.go(to: chapter)
+                    jumpingChapter = false
                 }
             }
             try? await Task.sleep(for: .milliseconds(50))

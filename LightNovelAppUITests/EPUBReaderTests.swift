@@ -55,6 +55,7 @@ final class EPUBReaderTests: XCTestCase {
         page.swipeUp()
         page.swipeUp()
         let forward = try visibleMarkers(in: app)
+        XCTAssertTrue(app.buttons["reader.follow"].isEnabled, "A pan detaches the visible page from narration")
         XCTAssertFalse(forward.isEmpty)
         XCTAssertFalse(reportsVisibleMarker(forward), "Browse away from the playing marker before choosing Read Here")
         read.tap()

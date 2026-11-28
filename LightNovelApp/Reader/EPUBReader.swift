@@ -70,7 +70,7 @@ struct EPUBReader: View {
                     Button("Read Here") { choose(.read) }
                         .accessibilityHint("Pause and save a sentence near the center of the page.")
                         .accessibilityIdentifier("reader.readHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                     Spacer()
                     if let player = book.player {
                         Button("Follow audio", systemImage: "scope") { book.followAudio() }
@@ -91,7 +91,7 @@ struct EPUBReader: View {
                     Button("Listen Here") { choose(.listen) }
                         .accessibilityHint("Start narration from a sentence near the center of the page.")
                         .accessibilityIdentifier("reader.listenHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Chapters", systemImage: "list.bullet") {
@@ -207,7 +207,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
-            let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
+            let reader = try ReaderNavigator(publication: publication, initialLocation: start, config: configuration)
+            reader.audioFollow = follow
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
@@ -232,18 +233,26 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func go(to chapter: BookChapter) async {
         guard let navigator, ready, !changingChapter, !savingPlace else { return }
-        follow.detach()
+        guard let href = AnyURL(string: chapter.href),
+              let index = navigator.publication.readingOrder.firstIndexWithHREF(href) else {
+            notice = "This chapter could not be opened."
+            return
+        }
+        await browse(to: navigator.publication.readingOrder[index], in: navigator)
+    }
+
+    private func browse(to link: ReadiumShared.Link, in reader: EPUBNavigatorViewController) async {
+        guard navigator === reader, !changingChapter, !savingPlace else { return }
         changingChapter = true
-        defer { changingChapter = false }
-        if let href = AnyURL(string: chapter.href),
-           let index = navigator.publication.readingOrder.firstIndexWithHREF(href),
-           await navigator.go(to: navigator.publication.readingOrder[index]) { return }
-        notice = "This chapter could not be opened."
+        defer { if navigator === reader { changingChapter = false } }
+        await follow.detach()?.value
+        guard navigator === reader else { return }
+        if !(await reader.go(to: link)), navigator === reader { notice = "This chapter could not be opened." }
     }
 
     func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
                            privateLockScreen: Bool = true) async {
-        guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
+        guard let reader = navigator, ready, !changingChapter, !savingPlace, !follow.jumpingChapter else { return }
         follow.detach()
         savingPlace = true
         defer { if navigator === reader { savingPlace = false } }
@@ -283,8 +292,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 player?.play()
             }
             let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
+            if action == .listen, player?.isPlaying == true { followAudio() }
             _ = try? await page.evaluateJavaScript(mark)
-            if action == .listen, navigator === reader, player?.isPlaying == true { followAudio() }
             if action == .read && navigator === reader {
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
@@ -303,8 +312,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
-        follow.detach()
-        return true
+        guard let reader = self.navigator, reader === navigator else { return false }
+        Task { await browse(to: link, in: reader) }
+        return false
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
