@@ -23,6 +23,7 @@
 		6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = 6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */; };
 		6F0BFF25C48062EE53852A3C /* EPUBImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */; };
 		7B00CB12AD1649F24EB56236 /* LibraryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2E066146BEB6B244EA8F3D /* LibraryStoreTests.swift */; };
+		81F40D85ADFA7A2A627D13E3 /* SavedPassage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54A9A0A14909157DCB3DC138 /* SavedPassage.swift */; };
 		93EBAFD04DFE5A43E1599C20 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFE1C84666D5F440CFE86417 /* LibraryStore.swift */; };
 		96AC35E369B31AEA1A9BD490 /* EPUBMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C1FEB45A10FA4236DBC8A1 /* EPUBMarkup.swift */; };
 		97114EFDDC20E29904126E76 /* EPUBRendition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43BE11BC6658E3B44CFA9B6A /* EPUBRendition.swift */; };
@@ -75,6 +76,7 @@
 		486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSmokeTests.swift; sourceTree = "<group>"; };
 		53C9ACDC974E6EA4B7FCA507 /* EPUBArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBArchive.swift; sourceTree = "<group>"; };
 		5415294C522C227C4965A977 /* EPUBImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBImporter.swift; sourceTree = "<group>"; };
+		54A9A0A14909157DCB3DC138 /* SavedPassage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPassage.swift; sourceTree = "<group>"; };
 		58C1FEB45A10FA4236DBC8A1 /* EPUBMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBMarkup.swift; sourceTree = "<group>"; };
 		75AD2ED6B57D04725C49C874 /* PlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackCoordinator.swift; sourceTree = "<group>"; };
 		760B50B56D2588DF86CB9675 /* EPUBReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBReaderTests.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 			isa = PBXGroup;
 			children = (
 				AC302CFBFB85A61F015B963D /* EPUBReader.swift */,
+				54A9A0A14909157DCB3DC138 /* SavedPassage.swift */,
 			);
 			path = Reader;
 			sourceTree = "<group>";
@@ -445,6 +448,7 @@
 				3707ABE1825C9FDCBCD464BD /* PlaybackCoordinator.swift in Sources */,
 				EF45738DDBBD3B10DEFBFBA7 /* PlaybackPanel.swift in Sources */,
 				24DEA841C90FEF7748850251 /* PlaybackSystem.swift in Sources */,
+				81F40D85ADFA7A2A627D13E3 /* SavedPassage.swift in Sources */,
 				3CC3AB1C7431D98EDAD50223 /* ShelfDetails.swift in Sources */,
 				9D9D49BE679CDCB90E9D657F /* ShelfView.swift in Sources */,
 			);

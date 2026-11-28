@@ -17,6 +17,7 @@ struct EPUBReader: View {
             Group {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
+                        .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
                                 VStack {
@@ -61,6 +62,7 @@ struct EPUBReader: View {
                                          position: store.position(in: edition))
             if opened { store.markOpened(edition) }
         }
+        .onDisappear { book.close() }
     }
 
     private func retry() {
@@ -83,8 +85,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     var notice: String?
     private var rules: WKContentRuleList?
+    private var openingAnchor: BookAnchor?
+    private var restoration: Task<Void, Never>?
 
     func close() {
+        restoration?.cancel()
+        restoration = nil
+        openingAnchor = nil
         navigator?.delegate = nil
         navigator = nil
         ready = false
@@ -113,13 +120,18 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 forIdentifier: "LocalEPUBResources-v1", encodedContentRuleList: source
             )
             try Task.checkCancellation()
+            var templates = HTMLDecorationTemplate.defaultTemplates()
+            templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
+                                                                   stylesheet: SavedPassage.stylesheet)
             let configuration = EPUBNavigatorViewController.Configuration(
                 preferences: EPUBPreferences(columnCount: .one, scroll: true, spread: .never),
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
+                decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions
+            if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
             navigator = reader
             return true
@@ -150,7 +162,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
-        ready = true
+        guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
+        guard let anchor = openingAnchor else { ready = true; return }
+        restoration = Task { [weak self] in
+            let restored = (try? await SavedPassage.restore(anchor, in: reader)) == true
+            guard !Task.isCancelled, let self, self.navigator === reader else { return }
+            self.ready = true
+            self.openingAnchor = nil
+            self.restoration = nil
+            if !restored { self.notice = "The reader couldn’t show the saved sentence. You can still browse this chapter." }
+        }
     }
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts controller: WKUserContentController) {
