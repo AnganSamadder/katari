@@ -55,6 +55,7 @@ final class EPUBReaderTests: XCTestCase {
         page.swipeUp()
         page.swipeUp()
         let forward = try visibleMarkers(in: app)
+        XCTAssertTrue(app.buttons["reader.follow"].isEnabled, "A pan detaches the visible page from narration")
         XCTAssertFalse(forward.isEmpty)
         XCTAssertFalse(reportsVisibleMarker(forward), "Browse away from the playing marker before choosing Read Here")
         read.tap()
@@ -75,11 +76,44 @@ final class EPUBReaderTests: XCTestCase {
         }
         XCTAssertTrue(reportsVisibleMarker(backward), "Playing \(caption.label); visible: \(backward)")
         XCTAssertEqual(toggle.label, "Pause")
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let paused = caption.value as? String
+        app.buttons["reader.chapters"].tap()
+        app.buttons["The morning ticket"].tap()
+        let otherChapter = app.webViews.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "In the morning, Mira unfolded the ticket.")
+        ).firstMatch
+        XCTAssertTrue(otherChapter.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let follow = app.buttons["reader.follow"]
+        XCTAssertTrue(follow.isEnabled)
+        follow.tap()
+        let marker = try XCTUnwrap(paused?.split(separator: " ").dropFirst().first.flatMap { Int($0) })
+        let restored = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+                                                                      "Marker \((marker + 1) / 2) ")).firstMatch
+        XCTAssertTrue(restored.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(caption.value as? String, paused)
+        XCTAssertEqual(toggle.label, "Resume")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
     }
 
-    @MainActor private func openMarkerReader(twoSentences: Bool = false) async throws -> XCUIApplication {
+    @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
+        let app = try await openMarkerReader(markerCount: 2)
+        let listen = app.buttons["reader.listenHere"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        let target = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+                                                                  "In the morning, Mira unfolded the ticket.")).firstMatch
+        XCTAssertFalse(target.isHittable)
+        listen.tap()
+        XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 45))
+        XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["reader.follow"].isEnabled)
+        app.buttons["Done"].tap()
+    }
+
+    @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -95,7 +129,7 @@ final class EPUBReaderTests: XCTestCase {
         let entries = try await archive.entries()
         try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
-        let lines = (1...90).map { "<p>Marker \($0) stands on the bank where the passengers wait for the returning ferry.\(second)</p>" }
+        let lines = (1...markerCount).map { "<p>Marker \($0) stands on the bank where the passengers wait for the returning ferry.\(second)</p>" }
         let html = Data(("<html><body>" + lines.joined() + "</body></html>").utf8)
         try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
             html.subdata(in: Int(start)..<(Int(start) + length))

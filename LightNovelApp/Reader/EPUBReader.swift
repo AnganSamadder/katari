@@ -19,7 +19,7 @@ struct EPUBReader: View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator)
+                    ReaderPage(navigator: navigator, book: book)
                         .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
@@ -41,8 +41,27 @@ struct EPUBReader: View {
                     ProgressView("Opening book…")
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let player = book.player {
+                    HStack {
+                        Text(edition.passages[player.position].anchor.quote)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
+                            .accessibilityIdentifier("reader.narrationPassage")
+                        Button(book.follow.active ? "Following audio" : "Follow audio") { book.followAudio() }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityIdentifier("reader.follow")
+                            .disabled(book.follow.active || book.changingChapter || book.savingPlace)
+                    }
+                    .padding(.horizontal)
+                    .frame(minHeight: 44)
+                    .background(.bar)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
-                if let message = book.player?.message {
+                if let message = book.follow.message ?? book.player?.message {
                     Text(message).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
                 }
             }
@@ -54,23 +73,11 @@ struct EPUBReader: View {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
                     }
                 }
-                if let player = book.player {
-                    ToolbarItem(placement: .principal) {
-                        VStack {
-                            Text(store.title(for: edition)).font(.headline)
-                            Text(edition.passages[player.position].anchor.quote)
-                                .font(.caption)
-                                .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
-                                .accessibilityIdentifier("reader.narrationPassage")
-                        }
-                        .lineLimit(1)
-                    }
-                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Read Here") { choose(.read) }
                         .accessibilityHint("Pause and save a sentence near the center of the page.")
                         .accessibilityIdentifier("reader.readHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                     Spacer()
                     if let player = book.player {
                         Button(player.isPlaying ? "Pause" : "Resume",
@@ -85,7 +92,7 @@ struct EPUBReader: View {
                     Button("Listen Here") { choose(.listen) }
                         .accessibilityHint("Start narration from a sentence near the center of the page.")
                         .accessibilityIdentifier("reader.listenHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Chapters", systemImage: "list.bullet") {
@@ -108,6 +115,11 @@ struct EPUBReader: View {
             if opened { store.markOpened(edition) }
         }
         .onPlaybackInterruption { book.player?.interrupt() }
+        .onChange(of: book.player?.position) { _, _ in
+            if let reader = book.navigator, let player = book.player {
+                book.follow.update(in: reader, player: player)
+            }
+        }
         .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
         .interactiveDismissDisabled(book.savingPlace)
         .onChange(of: book.savingPlace) { _, saving in
@@ -131,8 +143,54 @@ struct EPUBReader: View {
 
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
-    func makeUIViewController(context: Context) -> EPUBNavigatorViewController { navigator }
-    func updateUIViewController(_ controller: EPUBNavigatorViewController, context: Context) {}
+    let book: ReaderBook
+    func makeUIViewController(context: Context) -> ReaderPageController {
+        ReaderPageController(navigator: navigator, book: book)
+    }
+    func updateUIViewController(_ controller: ReaderPageController, context: Context) {}
+}
+
+final class ReaderPageController: UIViewController {
+    private let navigator: EPUBNavigatorViewController
+    private let book: ReaderBook
+
+    init(navigator: EPUBNavigatorViewController, book: ReaderBook) {
+        self.navigator = navigator
+        self.book = book
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let page = PageView()
+        page.turn = { [weak self] in self?.accessibilityScroll($0) ?? false }
+        view = page
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(navigator)
+        navigator.view.frame = view.bounds
+        navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(navigator.view)
+        navigator.didMove(toParent: self)
+        // Keep WebKit's accessible content, but send page turns through Katari's navigation queue.
+        navigator.view.accessibilityTraits.remove(.causesPageTurn)
+        view.accessibilityTraits.insert(.causesPageTurn)
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        book.turnPage(direction, in: navigator)
+    }
+
+    private final class PageView: UIView {
+        var turn: ((UIAccessibilityScrollDirection) -> Bool)?
+        override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+            turn?(direction) ?? false
+        }
+    }
 }
 
 enum ReaderPlaceAction { case read, listen }
@@ -145,12 +203,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
+    let follow = ReaderAudioFollow()
     var notice: String?
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
     func close() {
+        follow.detach()
         player?.close()
         player = nil
         savingPlace = false
@@ -198,6 +258,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
+            follow.observeBrowsing(in: reader)
             navigator = reader
             return true
         } catch {
@@ -218,17 +279,53 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func go(to chapter: BookChapter) async {
         guard let navigator, ready, !changingChapter, !savingPlace else { return }
+        guard let href = AnyURL(string: chapter.href),
+              let index = navigator.publication.readingOrder.firstIndexWithHREF(href) else {
+            notice = "This chapter could not be opened."
+            return
+        }
+        let link = navigator.publication.readingOrder[index]
+        await browse(in: navigator, failure: "This chapter could not be opened.") {
+            await navigator.go(to: link)
+        }?.value
+    }
+
+    private func browse(in reader: EPUBNavigatorViewController, failure: String? = nil,
+                        move: @escaping @MainActor () async -> Bool) -> Task<Void, Never>? {
+        guard navigator === reader, ready, !changingChapter, !savingPlace else { return nil }
         changingChapter = true
-        defer { changingChapter = false }
-        if let href = AnyURL(string: chapter.href),
-           let index = navigator.publication.readingOrder.firstIndexWithHREF(href),
-           await navigator.go(to: navigator.publication.readingOrder[index]) { return }
-        notice = "This chapter could not be opened."
+        let previous = follow.detach()
+        return Task {
+            defer { if navigator === reader { changingChapter = false } }
+            await previous?.value
+            guard navigator === reader else { return }
+            if !(await move()), let failure, navigator === reader { notice = failure }
+        }
+    }
+
+    func turnPage(_ direction: UIAccessibilityScrollDirection, in reader: EPUBNavigatorViewController) -> Bool {
+        browse(in: reader) {
+            let moved: Bool
+            switch direction {
+            case .left: moved = await reader.goRight(options: .none)
+            case .right: moved = await reader.goLeft(options: .none)
+            case .next, .down: moved = await reader.goForward(options: .none)
+            case .previous, .up: moved = await reader.goBackward(options: .none)
+            @unknown default: return false
+            }
+            guard moved, self.navigator === reader else { return false }
+            let place = await reader.firstVisibleElementLocator()
+            if self.navigator === reader {
+                UIAccessibility.post(notification: .pageScrolled, argument: place?.title)
+            }
+            return true
+        } != nil
     }
 
     func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
                            privateLockScreen: Bool = true) async {
-        guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
+        guard let reader = navigator, ready, !changingChapter, !savingPlace, !follow.jumpingChapter else { return }
+        follow.detach()
         savingPlace = true
         defer { if navigator === reader { savingPlace = false } }
         do {
@@ -267,6 +364,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 player?.play()
             }
             let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
+            if action == .listen, player?.isPlaying == true { followAudio() }
             _ = try? await page.evaluateJavaScript(mark)
             if action == .read && navigator === reader {
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
@@ -280,8 +378,21 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private enum PlaceError: Error { case unavailable }
 
+    func followAudio() {
+        guard let navigator, let player else { return }
+        follow.update(in: navigator, player: player, reattach: true)
+    }
+
+    func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
+        guard let reader = self.navigator, reader === navigator else { return false }
+        _ = browse(in: reader, failure: "This link could not be opened.") { await reader.go(to: link) }
+        return false
+    }
+
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
-        guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
+        guard let reader = self.navigator, reader === navigator else { return }
+        if ready { follow.locationChanged(in: reader); return }
+        guard restoration == nil else { return }
         guard let anchor = openingAnchor else { ready = true; return }
         restoration = Task { [weak self] in
             let restored = (try? await SavedPassage.restore(anchor, in: reader)) == true

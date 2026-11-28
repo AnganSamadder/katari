@@ -22,7 +22,7 @@ enum SavedPassage {
     }
 
     static func script(for anchor: BookAnchor, visibleIn viewport: VisiblePassage.Viewport? = nil,
-                       highlight: Bool = true) throws -> String {
+                       highlight: Bool = true, keepingInBand: Bool = false) throws -> String {
         let data = try JSONEncoder().encode(anchor)
         let frame = try JSONEncoder().encode(viewport)
         return #"""
@@ -67,7 +67,10 @@ enum SavedPassage {
             const vertical = /^(vertical|sideways)/.test(rootStyle.writingMode);
             const target = vertical ? (rect.left + rect.right - innerWidth) / 2
                                     : (rect.top + rect.bottom - innerHeight) / 2;
-            window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+            const extent = vertical ? innerWidth : innerHeight;
+            if (!\#(keepingInBand ? "true" : "false") || !intersects(rect) || Math.abs(target) > extent * 0.2) {
+              window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+            }
             const visible = first.getClientRects()[0];
             if (!visible || !intersects(visible)) return false;
           }

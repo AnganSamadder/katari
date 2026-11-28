@@ -1,0 +1,166 @@
+import ReadiumNavigator
+import UIKit
+import WebKit
+
+/// Moves the visible page to the player's position without seeking the player.
+@MainActor @Observable
+final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
+    private(set) var active = false
+    private(set) var jumpingChapter = false
+    private(set) var message: String?
+    @ObservationIgnored private var attachment = 0
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var rendering: Task<Void, Never>?
+    @ObservationIgnored private var pending: Request?
+    @ObservationIgnored private weak var lastPage: WKWebView?
+    @ObservationIgnored private var lastViewport: [Double]?
+    @ObservationIgnored private var movementCheck: Task<Void, Never>?
+
+    private struct Request {
+        let reader: EPUBNavigatorViewController
+        let player: PlaybackCoordinator
+        let index: Int
+        let recenter: Bool
+        let attachment: Int
+        let revision: Int
+    }
+
+    func observeBrowsing(in reader: EPUBNavigatorViewController) {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(didPan))
+        pan.maximumNumberOfTouches = 1
+        pan.allowedScrollTypesMask = .all
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        reader.view.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func didPan(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began { detach() }
+    }
+
+    @discardableResult func detach() -> Task<Void, Never>? {
+        active = false
+        message = nil
+        revision += 1
+        attachment += 1
+        pending = nil
+        movementCheck?.cancel()
+        movementCheck = nil
+        lastPage = nil
+        lastViewport = nil
+        return rendering
+    }
+
+    func locationChanged(in reader: EPUBNavigatorViewController) {
+        guard active else { return }
+        movementCheck?.cancel()
+        movementCheck = Task {
+            // Readium also reports page turns made by keyboard and accessibility actions.
+            // Compare the settled viewport after any move we issued has recorded its result.
+            await rendering?.value
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, active, rendering == nil, let lastPage, let lastViewport else { return }
+                guard let page = VisiblePassage.settledPage(in: reader.view) else { continue }
+                let observedRevision = revision
+                let current = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double]
+                guard !Task.isCancelled, revision == observedRevision, let current else { return }
+                if page !== lastPage || (current != lastViewport && current.suffix(2) == lastViewport.suffix(2)) {
+                    detach()
+                }
+                return
+            }
+        }
+    }
+
+    @discardableResult
+    func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) -> Task<Void, Never>? {
+        guard active || reattach else { return nil }
+        if reattach {
+            attachment += 1
+            active = true
+            message = nil
+            lastPage = nil
+            lastViewport = nil
+        }
+        revision += 1
+        pending = Request(reader: reader, player: player, index: player.position,
+                          recenter: lastViewport == nil, attachment: attachment, revision: revision)
+        if let rendering { return rendering }
+        rendering = Task {
+            // Readium chapter jumps can suspend. Finish one before starting the newest request.
+            while let request = pending {
+                pending = nil
+                await render(request)
+            }
+            rendering = nil
+        }
+        return rendering
+    }
+
+    private func render(_ request: Request) async {
+        let reader = request.reader
+        let edition = request.player.edition
+        guard let chapter = ReaderBook.startingChapter(in: reader.publication, edition: edition, position: request.index)
+        else { fail(request); return }
+        let anchor = edition.passages[request.index].anchor
+        var jumped = false
+        for _ in 0..<80 {
+            guard request.revision == revision, request.player.position == request.index else { return }
+            if let page = VisiblePassage.settledPage(in: reader.view) {
+                let viewportJS = "[scrollX, scrollY, innerWidth, innerHeight]"
+                // A keyboard or accessibility scroll can move the page without starting a pan.
+                if let lastViewport, !request.recenter, !jumped {
+                    let current = try? await page.evaluateJavaScript(viewportJS) as? [Double]
+                    guard request.revision == revision else { return }
+                    if page !== lastPage || (current != lastViewport && current?.suffix(2) == lastViewport.suffix(2)) {
+                        detach()
+                        return
+                    }
+                }
+                let href = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String
+                guard request.revision == revision, request.player.position == request.index else { return }
+                if href == anchor.href {
+                    if let script = try? SavedPassage.script(for: anchor, keepingInBand: !request.recenter) {
+                        // Check the viewport in the same WebKit turn that may move it.
+                        let expected = lastViewport?.description ?? "null"
+                        let move = """
+                        (() => {
+                          const expected = \(expected), now = \(viewportJS);
+                          if (expected && expected[2] === now[2] && expected[3] === now[3] &&
+                              (expected[0] !== now[0] || expected[1] !== now[1])) return "browsing";
+                          return (\(script)) ? \(viewportJS) : null;
+                        })()
+                        """
+                        let result = try? await page.evaluateJavaScript(move)
+                        guard request.attachment == attachment else { return }
+                        if result as? String == "browsing" { detach(); return }
+                        if let result = result as? [Double], result.count == 4 {
+                            // Even a superseded spoken index may have moved this page.
+                            lastPage = page
+                            lastViewport = result
+                            return
+                        }
+                    }
+                } else if href != nil, !jumped {
+                    lastPage = nil
+                    lastViewport = nil
+                    jumpingChapter = true
+                    jumped = await reader.go(to: chapter)
+                    jumpingChapter = false
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        fail(request)
+    }
+
+    private func fail(_ request: Request) {
+        guard request.revision == revision else { return }
+        detach()
+        message = "The reader couldn’t locate the narrated sentence. Try Follow audio again."
+    }
+}
