@@ -9,10 +9,12 @@ enum EPUBContent {
 final class EPUBElement {
     let name: String
     let attributes: [String: String]
+    let declaredEPUBType: String?
     var children: [EPUBContent] = []
-    init(_ name: String, _ attributes: [String: String] = [:]) {
+    init(_ name: String, _ attributes: [String: String] = [:], declaredEPUBType: String? = nil) {
         self.name = name
         self.attributes = attributes
+        self.declaredEPUBType = declaredEPUBType
     }
 
     var elements: [EPUBElement] {
@@ -36,6 +38,7 @@ final class EPUBElement {
 private final class MarkupParser: NSObject, XMLParserDelegate {
     let document = EPUBElement("")
     var stack: [EPUBElement] = []
+    var epubPrefixes: [Set<String>] = []
     var nodes = 0
     var exceeded = false
 
@@ -47,12 +50,21 @@ private final class MarkupParser: NSObject, XMLParserDelegate {
             parser.abortParsing()
             return
         }
-        let node = EPUBElement(String(elementName.split(separator: ":").last ?? "").lowercased(), attributes)
+        var prefixes = epubPrefixes.last ?? []
+        for (key, value) in attributes where key.hasPrefix("xmlns:") {
+            let prefix = String(key.dropFirst(6))
+            if value == "http://www.idpf.org/2007/ops" { prefixes.insert(prefix) }
+            else { prefixes.remove(prefix) }
+        }
+        epubPrefixes.append(prefixes)
+        let type = prefixes.lazy.compactMap { attributes[$0 + ":type"] }.first
+        let node = EPUBElement(String(elementName.split(separator: ":").last ?? "").lowercased(), attributes, declaredEPUBType: type)
         (stack.last ?? document).children.append(.element(node))
         stack.append(node)
     }
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         _ = stack.popLast()
+        _ = epubPrefixes.popLast()
     }
     func parser(_ parser: XMLParser, foundCharacters string: String) { stack.last?.children.append(.text(string)) }
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {

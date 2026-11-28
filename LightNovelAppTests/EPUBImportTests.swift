@@ -247,6 +247,64 @@ extension EPUBImportTests {
         }
     }
 
+    func testPublisherContentsKeepNestedAndImageOnlyTargetsInTheLocalRendition() async throws {
+        let nav = """
+            <html xmlns:ops="http://www.idpf.org/2007/ops"><body><nav ops:type="toc"><ol>
+            <li><a href="ch1.xhtml">Beginning</a><ol><li><span>Part two</span><ol>
+            <li><a href="ch1.xhtml#%E6%B8%AF">At the port</a></li><li><a href="ch2.xhtml#plate"><img src="../Images/landing.jpg" alt="Map"/></a></li>
+            <li><a href="ch1.xhtml#missing">Missing</a></li><li><a href="ch1.xhtml#duplicate">Ambiguous</a></li>
+            <li><a href="ch1.xhtml#%E6%A1">Bad fragment</a></li><li><a href="ch1.xhtml#%C3%A9">Wrong spelling</a></li>
+            <li><a href="ch1.xhtml#e%CC%81">Exact spelling</a></li>
+            <li><a href="ch1.xhtml#removed">Hidden</a></li><li><a href="https://example.org/">External</a></li>
+            </ol></li></ol></li></ol></nav></body></html>
+            """
+        let text = """
+            <html><body><p>First sentence.</p><p id="港">Last sentence.</p><p id="duplicate">One.</p>
+            <p id="duplicate">Two.</p><p id="e\u{301}">Accent.</p><p id="removed" hidden="hidden">Hidden.</p></body></html>
+            """
+        let figure = #"<html><body><figure id="plate"><img src="../Images/landing.jpg" alt="Landing"/></figure></body></html>"#
+        let source = try await variation(["OEBPS/Text/nav.xhtml": Data(nav.utf8), "OEBPS/Text/ch1.xhtml": Data(text.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(figure.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        let root = publication.manifest.tableOfContents
+        XCTAssertEqual(root.map(\.title), ["Beginning"])
+        let group = try XCTUnwrap(root.first?.children.first)
+        XCTAssertEqual(group.title, "Part two")
+        XCTAssertEqual(group.href, "#")
+        XCTAssertEqual(group.children.map(\.title), ["At the port", "Map", "Exact spelling"])
+        XCTAssertEqual(group.children.first.flatMap { URLComponents(string: $0.href)?.fragment }, "港")
+        XCTAssertEqual(group.children.first { $0.title == "Map" }?.href, edition.chapters[1].href + "#plate")
+        XCTAssertNil(edition.spokenStart(for: edition.chapters[1]))
+    }
+
+    func testContentsWithNoUsableEntriesFallsBackToSpine() async throws {
+        let nav = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+            <li><a href="ch1.xhtml#missing">Missing</a></li></ol></nav></body></html>
+            """
+        let directory = try staging()
+        let source = try await variation(["OEBPS/Text/nav.xhtml": Data(nav.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        XCTAssertEqual(publication.manifest.tableOfContents.map(\.href), edition.chapters.map(\.href))
+    }
+
+    func testMissingSupplementaryNCXStillOpensWithSpineContents() async throws {
+        let bundled = try await EPUBArchive(url: fixture("LanternFerry"))
+        let opf = try await String(decoding: bundled.read("OEBPS/content.opf"), as: UTF8.self)
+            .replacingOccurrences(of: "<manifest>", with: """
+                <manifest><item id="old-nav" href="missing.ncx" media-type="application/x-dtbncx+xml"/>
+                """)
+        let landmarks = #"<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"/></body></html>"#
+        let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/nav.xhtml": Data(landmarks.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        XCTAssertEqual(publication.manifest.tableOfContents.map(\.href), edition.chapters.map(\.href))
+    }
+
     func testEPUB2NCXOrderAndRelativePaths() async throws {
         let opf = """
             <package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -258,7 +316,8 @@ extension EPUBImportTests {
             """
         let ncx = """
             <ncx><navMap><navPoint><navLabel><text>Return</text></navLabel><content src="ch2.xhtml"/></navPoint>
-            <navPoint><navLabel><text>Departure</text></navLabel><content src="At%20the%20dock.xhtml"/></navPoint></navMap></ncx>
+            <navPoint><navLabel><text>Departure</text></navLabel><content src="At%20the%20dock.xhtml"/>
+              <navPoint><navLabel><text>Ticket</text></navLabel><content src="At%20the%20dock.xhtml#ticket"/></navPoint></navPoint></navMap></ncx>
             """
         let chapter = Data("""
             <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
@@ -274,11 +333,24 @@ extension EPUBImportTests {
         let rendered = try await parseEPUBXML(archive.read(edition.chapters[1].href))
         XCTAssertEqual(rendered.descendants("p").first?.attributes["title"], "Ticket & fare — paid")
         XCTAssertEqual(edition.chapters.map(\.title), ["Return", "Departure"])
+        let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        let contents = publication.manifest.tableOfContents
+        XCTAssertEqual(contents.map(\.title), ["Return", "Departure"])
+        XCTAssertEqual(contents.last?.children.first?.href, edition.chapters[1].href + "#ticket")
         let ticket = try XCTUnwrap(edition.passages.first { $0.anchor.selector == "#ticket" })
         XCTAssertEqual(ticket.anchor.href, edition.chapters[1].href)
         XCTAssertEqual(ticket.anchor.spineIndex, 1)
         XCTAssertEqual(ticket.anchor.quote, "A ticket—and a bell…")
         XCTAssertTrue(edition.passages.contains { $0.anchor.quote == "Keep &mdash; literal." })
+
+        // Some older packages point the toc attribute at a chapter despite listing a usable NCX.
+        let mistyped = opf.replacingOccurrences(of: #"toc="nav""#, with: #"toc="one""#)
+        let other = try await variation(["OEBPS/content.opf": Data(mistyped.utf8), "OEBPS/Text/toc.ncx": Data(ncx.utf8),
+                                         "OEBPS/Text/At the dock.xhtml": chapter])
+        let secondDirectory = try staging()
+        let recovered = try await EPUBImporter().prepare(source: other, in: secondDirectory)
+        let reopened = try await EPUBImporter.openRendition(EditionFiles(directory: secondDirectory).rendition, chapters: recovered.chapters)
+        XCTAssertEqual(reopened.manifest.tableOfContents, contents)
     }
 
     func testMarkupDepthLimitAndUnplacedFinalFigure() async throws {

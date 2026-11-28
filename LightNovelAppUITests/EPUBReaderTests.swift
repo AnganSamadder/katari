@@ -818,9 +818,49 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    @MainActor func testPublisherContentsOpensNestedFragmentWhileKeepingNarrationPosition() async throws {
+        let app = try await openMarkerReader(nestedContents: true)
+        let options = app.buttons["reader.chapters"]
+        let read = app.buttons["reader.readHere"]
+        let listen = app.buttons["reader.listenHere"]
+        let toggle = app.buttons["reader.toggle"]
+        func contents() {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons["Contents"].tap()
+            XCTAssertTrue(app.navigationBars["Contents"].waitForExistence(timeout: 10))
+        }
+        func selectPier() {
+            contents()
+            app.buttons["Expand Morning"].tap()
+            app.buttons["Expand Harbor"].tap()
+            app.buttons["Pier"].tap()
+        }
+
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let paused = try XCTUnwrap(toggle.value as? String)
+        let pier = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 70 stands")).firstMatch
+        selectPier()
+        XCTAssertTrue(pier.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
+        contents()
+        app.buttons["Morning"].tap()
+        let chart = app.webViews.images.matching(NSPredicate(format: "label CONTAINS %@", "Harbor chart")).firstMatch
+        XCTAssertTrue(chart.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        selectPier()
+        XCTAssertTrue(pier.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(read.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertEqual(toggle.value as? String, paused)
+    }
+
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
-                                            vertical: Bool = false, fixedParagraphSize: Bool = false) async throws -> XCUIApplication {
+                                            vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -849,9 +889,19 @@ final class EPUBReaderTests: XCTestCase {
                 return "<p>Marker \(index) " + String(repeating: "船が岸辺に戻るのを待つ", count: 12) + "。</p>"
             }
             let extra = longFirstMarker && index == 1 ? String(repeating: " and watch the tide", count: 35) : ""
-            return "<p>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
+            let id = nestedContents && index == 70 ? " id=\"桟橋\"" : ""
+            return "<p\(id)>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
         }
         try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: lines.joined())
+        if nestedContents {
+            try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs:
+                #"<figure id="plate"><img src="../Images/landing.jpg" alt="Harbor chart"/></figure>"#)
+            try await replaceChapter("OEBPS/Text/nav.xhtml", paragraphs: """
+                <nav xmlns:ops="http://www.idpf.org/2007/ops" ops:type="toc"><ol>
+                <li><a href="ch2.xhtml#plate">Morning</a><ol><li><span>Harbor</span><ol>
+                <li><a href="ch1.xhtml#%E6%A1%9F%E6%A9%8B">Pier</a></li></ol></li></ol></li></ol></nav>
+                """)
+        }
         if let secondChapterOpening {
             try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs: "<p>\(secondChapterOpening)</p><p>The boat landed.</p>")
         }
