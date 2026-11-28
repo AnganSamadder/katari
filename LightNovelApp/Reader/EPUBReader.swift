@@ -457,20 +457,20 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 let viewport = "[scrollX, scrollY, innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
                 // WebKit can report the target offset before UIKit commits the new content size.
                 // Confirm both remain settled across consecutive observations of the placed character.
-                var confirmed: [Double]?
+                var confirmed: (viewport: [Double], contentSize: CGSize)?
                 for _ in 0..<12 {
                     guard navigator === reader, !Task.isCancelled else { return }
                     let placed = try? await page.evaluateJavaScript("(\(script)) ? \(viewport) : null") as? [Double]
                     let contentSize = page.scrollView.contentSize
                     try? await Task.sleep(for: .milliseconds(60))
-                    guard let placed, VisiblePassage.settledPage(in: reader.view) === page,
-                          page.scrollView.contentSize == contentSize,
-                          (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed else {
+                    guard let placed, (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed,
+                          VisiblePassage.settledPage(in: reader.view) === page,
+                          page.scrollView.contentSize == contentSize else {
                         confirmed = nil
                         continue
                     }
-                    if confirmed == placed { break }
-                    confirmed = placed
+                    if confirmed?.viewport == placed, confirmed?.contentSize == contentSize { break }
+                    confirmed = (placed, contentSize)
                 }
             }
         }
