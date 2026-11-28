@@ -18,7 +18,7 @@ struct EPUBReader: View {
             Group {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
-                        .allowsHitTesting(book.ready && !book.savingPlace)
+                        .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
                                 VStack {

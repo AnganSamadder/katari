@@ -501,13 +501,19 @@ extension EPUBImportTests {
         while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
         XCTAssertTrue(book.ready)
         _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
-        let visible = try await reader.evaluateJavaScript("""
-            Array.from(document.querySelectorAll('p[id]')).filter(p => {
-              const box = p.getBoundingClientRect();
-              return box.left >= 0 && box.right <= innerWidth;
-            }).map(p => "#" + p.id)
-            """).get() as? [String] ?? []
-        XCTAssertFalse(visible.isEmpty)
+        var visible: [String] = []
+        let scrollDeadline = ContinuousClock.now + .seconds(8)
+        repeat {
+            visible = try await reader.evaluateJavaScript("""
+                Array.from(document.querySelectorAll('p[id]')).filter(p => {
+                  const box = p.getBoundingClientRect();
+                  return box.left >= 0 && box.right <= innerWidth && box.bottom > 0 && box.top < innerHeight;
+                }).map(p => "#" + p.id)
+                """).get() as? [String] ?? []
+            if visible.contains("#mark-52") && !visible.contains("#mark-1") { break }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < scrollDeadline
+        XCTAssertTrue(visible.contains("#mark-52"), "Expected the browsed marker, saw \(visible)")
         XCTAssertFalse(visible.contains("#mark-1"))
         XCTAssertEqual(store.position(in: edition), 0)
         await book.readHere(in: edition, store: store)
@@ -541,6 +547,9 @@ extension EPUBImportTests {
         XCTAssertNotNil(book.notice)
         XCTAssertEqual(store.position(in: edition), saved)
         pager.setContentOffset(origin, animated: false)
+        pager.isScrollEnabled = false
+        XCTAssertNil(VisiblePassage.settledPage(in: reader.view), "A chapter jump can cover an aligned web view")
+        pager.isScrollEnabled = true
         book.notice = nil
 
         await book.go(to: edition.chapters[1])

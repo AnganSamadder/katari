@@ -26,7 +26,10 @@ struct VisiblePassage: Decodable {
             return false
         }
         func search(_ view: UIView) -> WKWebView? {
-            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            guard !view.isHidden, view.isUserInteractionEnabled, view.alpha >= 0.99 else { return nil }
+            // During an internal link jump, Readium can cover the incoming web view
+            // with the previous chapter's snapshot even at an aligned page offset.
+            if let pager = view as? UIScrollView, pager.isPagingEnabled && !pager.isScrollEnabled { return nil }
             if let scroll = view as? UIScrollView, moving(scroll) { return nil }
             if let web = view as? WKWebView {
                 let box = web.convert(web.bounds, to: root)
