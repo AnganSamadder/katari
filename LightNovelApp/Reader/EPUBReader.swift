@@ -24,6 +24,7 @@ struct EPUBReader: View {
     @AppStorage("reading.scale") private var fontScale = 1.0
     @AppStorage("reading.theme") private var theme = ReaderTheme.system
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("reading.margin") private var pageMargins = 20.0
     @AppStorage("reading.leading") private var lineSpacing = 1.5
     @State private var editingText: ReaderTextSetting?
     @State private var followingBeforeEditing = false
@@ -176,13 +177,14 @@ struct EPUBReader: View {
                 if followingBeforeEditing && !book.follow.active { book.followAudio() }
                 followingBeforeEditing = false
             }) { setting in
-                let current = setting == .size ? fontScale : lineSpacing
-                ReaderTextSheet(setting: setting, tenths: setting.tenths(for: current)) { value in
-                    guard value != current else { return }
-                    switch setting {
-                    case .size: fontScale = value
-                    case .lineSpacing: lineSpacing = value
-                    }
+                let preference: Binding<Double> = switch setting {
+                case .size: $fontScale
+                case .lineSpacing: $lineSpacing
+                case .pageMargins: $pageMargins
+                }
+                ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
+                    guard value != preference.wrappedValue else { return }
+                    preference.wrappedValue = value
                     await book.applyTextSetting(setting, value: value, in: edition)
                 }
             }
@@ -201,7 +203,8 @@ struct EPUBReader: View {
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing)
+                                         position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing,
+                                         pageMargins: pageMargins)
             if opened { store.markOpened(edition) }
         }
         .onChange(of: theme, initial: true) { _, value in
@@ -256,23 +259,74 @@ struct EPUBReader: View {
 }
 
 enum ReaderTextSetting: CaseIterable, Identifiable {
-    case size, lineSpacing
+    case size, lineSpacing, pageMargins
     var id: Self { self }
-    var title: String { self == .size ? "Text size" : "Line spacing" }
-    var symbol: String { self == .size ? "textformat.size" : "line.3.horizontal.decrease" }
-    var range: ClosedRange<Int> { self == .size ? 8...26 : 12...22 }
-    var defaultTenths: Int { self == .size ? 10 : 15 }
 
-    func tenths(for value: Double) -> Int {
-        guard value.isFinite else { return defaultTenths }
-        let bounded = min(Double(range.upperBound) / 10, max(Double(range.lowerBound) / 10, value))
-        return Int((bounded * 10).rounded())
+    var title: String {
+        switch self {
+        case .size: "Text size"
+        case .lineSpacing: "Line spacing"
+        case .pageMargins: "Page margins"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .size: "textformat.size"
+        case .lineSpacing: "line.3.horizontal.decrease"
+        case .pageMargins: "arrow.left.and.right"
+        }
+    }
+
+    var valueIdentifier: String {
+        switch self {
+        case .size: "reader.text-size"
+        case .lineSpacing: "reader.line-spacing"
+        case .pageMargins: "reader.page-margins"
+        }
+    }
+
+    var range: ClosedRange<Int> {
+        switch self {
+        case .size: 8...26
+        case .lineSpacing: 12...22
+        case .pageMargins: 2...12
+        }
+    }
+
+    var defaultStep: Int {
+        switch self {
+        case .size: 10
+        case .lineSpacing: 15
+        case .pageMargins: 5
+        }
+    }
+
+    func step(for value: Double) -> Int {
+        guard value.isFinite else { return defaultStep }
+        let step = self == .pageMargins ? value / 4 : value * 10
+        return Int(min(Double(range.upperBound), max(Double(range.lowerBound), step)).rounded())
+    }
+
+    func value(at step: Int) -> Double {
+        self == .pageMargins ? Double(step * 4) : Double(step) / 10
+    }
+
+    func normalized(_ value: Double) -> Double { self.value(at: step(for: value)) }
+
+    func formattedValue(at step: Int) -> String {
+        let value = value(at: step)
+        switch self {
+        case .size: return value.formatted(.percent)
+        case .lineSpacing: return value.formatted(.number.precision(.fractionLength(1))) + "×"
+        case .pageMargins: return "\(Int(value)) pt"
+        }
     }
 }
 
 private struct ReaderTextSheet: View {
     let setting: ReaderTextSetting
-    @State var tenths: Int
+    @State var step: Int
     let apply: (Double) async -> Void
     @State private var applying = false
     @Environment(\.dismiss) private var dismiss
@@ -281,20 +335,19 @@ private struct ReaderTextSheet: View {
         NavigationStack {
             Form {
                 HStack {
-                    Text(setting == .size ? (Double(tenths) / 10).formatted(.percent)
-                         : (Double(tenths) / 10).formatted(.number.precision(.fractionLength(1))) + "×")
+                    Text(setting.formattedValue(at: step))
                         .monospacedDigit()
-                        .accessibilityIdentifier(setting == .size ? "reader.text-size" : "reader.line-spacing")
+                        .accessibilityIdentifier(setting.valueIdentifier)
                     Spacer()
-                    Button("Decrease \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.smaller" : "minus") { tenths -= 1 }
-                        .disabled(tenths <= setting.range.lowerBound)
-                    Button("Increase \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.larger" : "plus") { tenths += 1 }
-                        .disabled(tenths >= setting.range.upperBound)
+                    Button("Decrease \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.smaller" : "minus") { step -= 1 }
+                        .disabled(step <= setting.range.lowerBound)
+                    Button("Increase \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.larger" : "plus") { step += 1 }
+                        .disabled(step >= setting.range.upperBound)
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.bordered)
                 .controlSize(.large)
-                Button("Reset \(setting.title.lowercased())") { tenths = setting.defaultTenths }
+                Button("Reset \(setting.title.lowercased())") { step = setting.defaultStep }
             }
             .navigationTitle(setting.title)
             .toolbar {
@@ -305,7 +358,7 @@ private struct ReaderTextSheet: View {
                     Button("Apply") {
                         applying = true
                         Task {
-                            await apply(Double(tenths) / 10)
+                            await apply(setting.value(at: step))
                             dismiss()
                         }
                     }
@@ -403,6 +456,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         notice = nil
     }
 
+    private static let pageGutter = 20.0
     private var preferences = EPUBPreferences(columnCount: .one, fontSize: 1, scroll: true, spread: .never)
 
     func applyTheme(_ theme: ReaderTheme, darkSystem: Bool) {
@@ -443,6 +497,10 @@ final class ReaderBook: EPUBNavigatorDelegate {
             preferences.lineHeight = value
             cssProperty = "--USER__lineHeight"
             expected = value
+        case .pageMargins:
+            expected = value / Self.pageGutter
+            preferences.pageMargins = expected
+            cssProperty = "--USER__pageMargins"
         }
         reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
@@ -478,7 +536,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0,
-              lineSpacing: Double = 1.5) async -> Bool {
+              lineSpacing: Double = 1.5, pageMargins: Double = 20) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
@@ -502,13 +560,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
             var templates = HTMLDecorationTemplate.defaultTemplates()
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
-            preferences.fontSize = Double(ReaderTextSetting.size.tenths(for: fontScale)) / 10
-            preferences.lineHeight = Double(ReaderTextSetting.lineSpacing.tenths(for: lineSpacing)) / 10
+            preferences.fontSize = ReaderTextSetting.size.normalized(fontScale)
+            preferences.lineHeight = ReaderTextSetting.lineSpacing.normalized(lineSpacing)
+            preferences.pageMargins = ReaderTextSetting.pageMargins.normalized(pageMargins) / Self.pageGutter
             let configuration = EPUBNavigatorViewController.Configuration(
                 preferences: preferences,
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 decorationTemplates: templates,
-                readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
+                readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(Self.pageGutter))
             )
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions

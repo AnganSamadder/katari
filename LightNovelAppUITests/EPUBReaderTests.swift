@@ -179,10 +179,15 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testLineSpacingKeepsActiveFollowAndPersistsAfterBrowsing() async throws {
-        try await checkTextReflow(option: "Line spacing")
+        try await checkTextReflow(option: "Line spacing", persisted: ("reader.line-spacing", "1.6×", "1.5×"))
     }
 
-    @MainActor private func checkTextReflow(option: String) async throws {
+    @MainActor func testPageMarginsKeepActiveFollowAndPersistAfterBrowsing() async throws {
+        try await checkTextReflow(option: "Page margins", persisted: ("reader.page-margins", "24 pt", "20 pt"))
+    }
+
+    @MainActor private func checkTextReflow(option: String,
+                                            persisted: (identifier: String, edited: String, reset: String)? = nil) async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let menu = app.buttons["reader.chapters"]
         let toggle = app.buttons["reader.toggle"]
@@ -231,7 +236,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, saved)
         XCTAssertTrue(follow.isEnabled)
         XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
-        if option == "Line spacing" {
+        if let persisted {
             edit(reset: false)
             app.terminate()
             app.launch()
@@ -239,15 +244,15 @@ final class EPUBReaderTests: XCTestCase {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
             app.buttons[option].tap()
-            let spacing = app.staticTexts["reader.line-spacing"]
-            XCTAssertTrue(spacing.waitForExistence(timeout: 10))
-            XCTAssertEqual(spacing.label, "1.6×")
+            let value = app.staticTexts[persisted.identifier]
+            XCTAssertTrue(value.waitForExistence(timeout: 10))
+            XCTAssertEqual(value.label, persisted.edited)
             resetButton.tap()
-            XCTAssertEqual(spacing.label, "1.5×")
+            XCTAssertEqual(value.label, persisted.reset)
             app.buttons["Cancel"].tap()
             menu.tap()
             app.buttons[option].tap()
-            XCTAssertEqual(spacing.label, "1.6×")
+            XCTAssertEqual(value.label, persisted.edited)
             resetButton.tap()
             app.buttons["Apply"].tap()
             XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))

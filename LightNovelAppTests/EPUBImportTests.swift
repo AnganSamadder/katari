@@ -405,11 +405,14 @@ extension EPUBImportTests {
         let defaults = UserDefaults.standard
         let savedTheme = defaults.object(forKey: "reading.theme")
         let savedSize = defaults.object(forKey: "reading.scale")
+        let savedMargin = defaults.object(forKey: "reading.margin")
+        defaults.set(32, forKey: "reading.margin")
         defaults.set("system", forKey: "reading.theme")
         defaults.set(1.3, forKey: "reading.scale")
         defer {
             defaults.set(savedTheme, forKey: "reading.theme")
             defaults.set(savedSize, forKey: "reading.scale")
+            defaults.set(savedMargin, forKey: "reading.margin")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -420,7 +423,7 @@ extension EPUBImportTests {
         defer { window.isHidden = true; window.rootViewController = nil }
 
         func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-            let expected = [surface, ink, "underline", "130%"]
+            let expected = [surface, ink, "underline", "130%", "32px", "32px"]
             var rendered: [String]?
             let deadline = ContinuousClock.now + .seconds(12)
             repeat {
@@ -429,7 +432,8 @@ extension EPUBImportTests {
                         [getComputedStyle(document.documentElement).backgroundColor,
                          getComputedStyle(document.querySelector("p")).color,
                          getComputedStyle(document.querySelector("a[href]")).textDecorationLine,
-                         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")) + "%"]
+                         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")) + "%",
+                         getComputedStyle(document.body).paddingLeft, getComputedStyle(document.body).paddingRight]
                         """) as? [String]
                     if rendered == expected { return }
                 }
@@ -575,6 +579,40 @@ extension EPUBImportTests {
             let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
             let visible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) at line spacing \(spacing)")
+        }
+        func textEdges() async throws -> [Double] {
+            let edges = try await page.evaluateJavaScript("""
+                (() => {
+                  const box = document.querySelector("#prose").getBoundingClientRect();
+                  return \(vertical ? "[box.top, innerHeight - box.bottom]" : "[box.left, innerWidth - box.right]");
+                })()
+                """)
+            return try XCTUnwrap(edges as? [Double])
+        }
+
+        let initialEdges = try await textEdges()
+        for margin in [8.0, 48.0, 20.0] {
+            let before = try await settledSample()
+            let character = try XCTUnwrap(before.characterAnchor(in: edition))
+            await book.applyTextSetting(.pageMargins, value: margin, in: edition)
+            let edges = try await textEdges()
+            for (edge, initial) in zip(edges, initialEdges) {
+                XCTAssertEqual(edge - initial, margin - 20, accuracy: 1.0, "Text edge at \(margin) pt")
+            }
+            let rendering = try await page.evaluateJavaScript("""
+                (() => {
+                  const body = getComputedStyle(document.body), root = getComputedStyle(document.documentElement);
+                  return [\(vertical ? "body.paddingTop, body.paddingBottom" : "body.paddingLeft, body.paddingRight"),
+                          root.backgroundColor, String(parseFloat(root.getPropertyValue("--USER__fontSize"))),
+                          String(parseFloat(root.getPropertyValue("--USER__lineHeight")))];
+                })()
+                """)
+            let padding = "\(Int(margin))px"
+            XCTAssertEqual(rendering as? [String], [padding, padding, "rgb(241, 227, 203)", "130", "1.5"])
+            let after = try await settledSample()
+            let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) with \(margin) pt margins")
         }
     }
 
