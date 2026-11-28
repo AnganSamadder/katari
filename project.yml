@@ -29,7 +29,7 @@ targets:
     type: application
     platform: iOS
     sources: [LightNovelApp]
-    postBuildScripts:
+    postBuildScripts: &bundleDemoBooks
       - name: Bundle original demo books
         script: |
           /usr/bin/python3 "$SRCROOT/Fixtures/books/build.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
@@ -49,6 +49,12 @@ targets:
         CFBundleDisplayName: $(APP_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB Book
+            LSHandlerRank: Alternate
+            CFBundleTypeRole: Viewer
+            LSItemContentTypes: [org.idpf.epub-container]
+        LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
@@ -79,6 +85,7 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources: [LightNovelAppUITests]
+    postBuildScripts: *bundleDemoBooks
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.uitests
