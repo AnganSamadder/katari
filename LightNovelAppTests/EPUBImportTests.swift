@@ -77,6 +77,24 @@ extension EPUBImportTests {
         XCTAssertEqual(opf.descendants("spine").first?.attributes["page-progression-direction"], "rtl")
     }
 
+    func testGroupedRubyPairsEachBaseWithItsReading() async throws {
+        let chapter = """
+            <html lang="ja"><body>
+            <p id="city">🚉<ruby><rb>東</rb><rb>京</rb><rt>とう</rt><rt>きょう</rt></ruby>へ行く。</p>
+            <p id="missing"><ruby><rb>東</rb><rb>京</rb><rt>とう</rt></ruby>へ。</p>
+            <p id="segments"><ruby><rb>東</rb><rt>ひがし</rt><rb>山</rb><rt>やま</rt></ruby>へ。</p>
+            <p id="empty"><ruby><rb>東</rb><rb>京</rb><rt></rt><rt>きょう</rt><rt>extra</rt></ruby>へ。</p>
+            </body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        let passages = edition.passages.filter { $0.anchor.spineIndex == 0 }
+        XCTAssertEqual(passages.map(\.spokenText), ["🚉とうきょうへ行く。", "とう京へ。", "ひがしやまへ。", "東きょうへ。"])
+        let quotes = ["🚉東京へ行く。", "東京へ。", "東山へ。", "東京へ。"]
+        XCTAssertEqual(passages.map(\.anchor.quote), quotes)
+        XCTAssertEqual(passages.map(\.anchor.length), quotes.map { $0.utf16.count })
+    }
+
     func testSanitizedLinksStylesImagesAndNestedSourceText() async throws {
         let body = """
             <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title>

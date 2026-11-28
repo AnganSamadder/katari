@@ -21,6 +21,32 @@ final class EPUBTimeline {
         var range: NSRange
         var pronunciation: String
     }
+    /// Consecutive rb elements are separate bases. Adjacent unwrapped text forms one base.
+    private struct RubySegment {
+        private var bases: [NSRange] = []
+        private var nextAnnotation = 0
+        private var endsWithImplicitBase = false
+
+        mutating func addBase(_ range: NSRange, explicit: Bool) {
+            if nextAnnotation > 0 {
+                bases.removeAll(keepingCapacity: true)
+                nextAnnotation = 0
+                endsWithImplicitBase = false
+            }
+            if !explicit, endsWithImplicitBase {
+                bases[bases.count - 1] = NSUnionRange(bases[bases.count - 1], range)
+            } else {
+                bases.append(range)
+            }
+            endsWithImplicitBase = !explicit
+        }
+
+        mutating func takeBase() -> NSRange? {
+            defer { nextAnnotation += 1 }
+            return bases.indices.contains(nextAnnotation) ? bases[nextAnnotation] : nil
+        }
+    }
+
     private static let blocks = Set("body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre li dt dd caption td th".split(separator: " ").map(String.init))
 
     func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
@@ -125,21 +151,31 @@ final class EPUBTimeline {
             }
             if block.selector != parent.selector || !visible || node.name == "br" { try flush() }
             var names: [String: Int] = [:]
-            var rubyStart = current?.selector == block.selector ? runLength : 0
+            var ruby = RubySegment()
             for child in node.children {
+                let start = position
                 switch child {
-                case let .text(text): try append(text, block: block, speak: visible)
+                case let .text(text):
+                    try append(text, block: block, speak: visible)
+                    if node.name == "ruby", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ruby.addBase(NSRange(location: start, length: position - start), explicit: false)
+                    }
                 case let .element(element):
                     if node.name == "ruby", element.name == "rt" {
-                        if visible, runLength > rubyStart, !element.trimmedText.isEmpty {
-                            readings.append(Reading(range: NSRange(location: rubyStart, length: runLength - rubyStart),
-                                                    pronunciation: element.trimmedText))
+                        if let base = ruby.takeBase(), visible, base.length > 0,
+                           base.location >= runStart, NSMaxRange(base) <= runStart + runLength,
+                           !element.trimmedText.isEmpty {
+                            let range = NSRange(location: base.location - runStart, length: base.length)
+                            readings.append(Reading(range: range, pronunciation: element.trimmedText))
                         }
-                        rubyStart = runLength
+                        continue
                     }
                     names[element.name, default: 0] += 1
                     try visit(element, selector: "\(selector) > \(element.name):nth-of-type(\(names[element.name]!))",
                               block: block, speak: visible, figure: isFigure, excluded: omitArt)
+                    if node.name == "ruby", element.name == "rb" || position > start {
+                        ruby.addBase(NSRange(location: start, length: position - start), explicit: element.name == "rb")
+                    }
                 }
             }
             if block.selector != parent.selector || !visible { try flush() }
