@@ -280,29 +280,52 @@ final class EPUBReaderTests: XCTestCase {
         let exit = app.buttons["Exit nightstand"]
         XCTAssertTrue(exit.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["player.chapters"].isHittable)
+        app.swipeDown()
+        XCTAssertTrue(exit.isHittable)
         XCTAssertEqual(toggle.label, "Pause")
         toggle.tap()
         XCTAssertEqual(toggle.label, "Play")
-        XCTAssertEqual(timer.label, "Sleep timer · 15 min")
+        XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
 
-        defer { XCUIDevice.shared.orientation = .portrait }
+        func waitForOrientation(landscape: Bool) {
+            let expected = NSPredicate { _, _ in
+                landscape ? app.frame.width > app.frame.height && app.frame.height <= 466
+                          : app.frame.height > app.frame.width
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: nil)],
+                                          timeout: 8), .completed)
+        }
+        func revealBelow(_ element: XCUIElement) {
+            for _ in 0..<4 where !element.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            XCTAssertTrue(element.isHittable)
+        }
+
+        addTeardownBlock {
+            await MainActor.run { XCUIDevice.shared.orientation = .portrait }
+        }
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        waitForOrientation(landscape: true)
+        revealBelow(timer)
         timer.tap()
-        app.buttons["5 minutes"].tap()
-        XCTAssertEqual(timer.label, "Sleep timer · 5 min")
-        let countdown = app.staticTexts["Sleep timer remaining"]
-        XCTAssertTrue(countdown.exists)
-        XCTAssertTrue(try XCTUnwrap(countdown.value as? String).contains("minute"))
-        XCTAssertFalse(app.buttons["5 minutes"].exists)
+        let fiveMinutes = app.buttons["5 minutes"]
+        revealBelow(fiveMinutes)
+        fiveMinutes.tap()
+        XCTAssertNotNil(try XCTUnwrap(timer.value as? String).range(of: #"\b[45] minutes?\b"#, options: .regularExpression))
+        XCTAssertFalse(fiveMinutes.exists)
+        timer.tap()
+        let off = app.buttons["Turn off timer"]
+        revealBelow(off)
+        off.tap()
+        XCTAssertEqual(timer.label, "Sleep timer")
+        XCTAssertTrue((timer.value as? String ?? "").isEmpty)
         timer.tap()
         let chapterEnd = app.buttons["End of chapter"]
-        if !chapterEnd.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        revealBelow(chapterEnd)
         chapterEnd.tap()
-        XCTAssertFalse(countdown.exists)
-        if !exit.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        revealBelow(exit)
         exit.tap()
         XCUIDevice.shared.orientation = .portrait
+        waitForOrientation(landscape: false)
         XCTAssertTrue(app.buttons["player.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(timer.label, "Sleep at chapter end")
         XCTAssertEqual(toggle.label, "Play")

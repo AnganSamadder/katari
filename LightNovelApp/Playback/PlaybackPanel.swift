@@ -5,11 +5,12 @@ import SwiftUI
 struct PlaybackPanel: View {
     let edition: Edition
     let store: LibraryStore
-    let continueReading: (Int) -> Void
     @AppStorage("audio.private") private var privateLockScreen = true
-    @State private var player: PlaybackCoordinator?
+    @Binding var player: PlaybackCoordinator?
+    let continueReading: (Int) -> Void
     @State private var choosingVoice = false
     @State private var showingNightstand = false
+    @AccessibilityFocusState private var nightstandButtonFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -39,7 +40,15 @@ struct PlaybackPanel: View {
                             HStack(spacing: 20) { playbackOptions(for: player) }
                             VStack { playbackOptions(for: player) }
                         }
-                        SleepCountdown(player: player)
+                        if case .minutes = player.sleepTimer {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
+                                Text(remaining.formatted(.time(pattern: .minuteSecond)))
+                                    .monospacedDigit()
+                                    .accessibilityLabel("Sleep timer remaining")
+                                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
+                            }
+                        }
                         transport(for: player)
                     }
                     .padding(.vertical, 8)
@@ -53,6 +62,7 @@ struct PlaybackPanel: View {
                 if let player {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Nightstand", systemImage: "moon.fill") { showingNightstand = true }
+                            .accessibilityFocused($nightstandButtonFocused)
                     }
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("Chapters", systemImage: "list.bullet") {
@@ -72,11 +82,6 @@ struct PlaybackPanel: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .navigationDestination(isPresented: $showingNightstand) {
-                if let player {
-                    nightstand(for: player)
-                }
-            }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {
                     VoiceSelection(player: player, selection: store.voice(in: edition)) { id in
@@ -91,6 +96,10 @@ struct PlaybackPanel: View {
                 }
             }
         }
+        .accessibilityHidden(showingNightstand)
+        .fullScreenCover(isPresented: $showingNightstand, onDismiss: { nightstandButtonFocused = true }) {
+            if let player { nightstand(for: player) }
+        }
         .onAppear {
             guard player == nil else { return }
             let session = PlaybackCoordinator(edition: edition, store: store)
@@ -100,10 +109,6 @@ struct PlaybackPanel: View {
             session.play()
         }
         .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
-        .onDisappear {
-            player?.close()
-            player = nil
-        }
         .onPlaybackInterruption { player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             if player?.previewVoiceID != nil { player?.pause() }
@@ -129,12 +134,14 @@ struct PlaybackPanel: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.white)
                     .foregroundStyle(.black)
-                VStack {
-                    SleepTimerMenu(player: player, inline: true)
-                    SleepCountdown(player: player)
+                SleepTimerMenu(player: player, inline: true)
+                Button {
+                    showingNightstand = false
+                } label: {
+                    Text("Exit nightstand")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                Button("Exit nightstand") { showingNightstand = false }
-                    .frame(minHeight: 44)
             }
             .padding(32)
             .frame(maxWidth: .infinity)
@@ -142,7 +149,7 @@ struct PlaybackPanel: View {
         .background(Color.black.ignoresSafeArea())
         .tint(.white)
         .preferredColorScheme(.dark)
-        .toolbar(.hidden, for: .navigationBar)
+        .interactiveDismissDisabled()
     }
 
     private func playButton(for player: PlaybackCoordinator) -> some View {
@@ -283,22 +290,6 @@ struct NarrationSpeedMenu: View {
     }
 }
 
-private struct SleepCountdown: View {
-    let player: PlaybackCoordinator
-
-    var body: some View {
-        if case .minutes = player.sleepTimer {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
-                Text(remaining.formatted(.time(pattern: .minuteSecond)))
-                    .monospacedDigit()
-                    .accessibilityLabel("Sleep timer remaining")
-                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
-            }
-        }
-    }
-}
-
 struct SleepTimerMenu: View {
     let player: PlaybackCoordinator
 
@@ -315,19 +306,33 @@ struct SleepTimerMenu: View {
 
     var body: some View {
         if inline {
-            Button {
-                expanded.toggle()
-            } label: {
-                Label(title, systemImage: expanded ? "chevron.up" : "chevron.down")
-                    .frame(minHeight: 44)
+            if case .minutes = player.sleepTimer {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let duration = Duration.seconds(player.sleepSecondsRemaining ?? 0)
+                    inlineTrigger("Sleep in \(duration.formatted(.time(pattern: .minuteSecond)))")
+                        .accessibilityLabel("Sleep timer")
+                        .accessibilityValue(duration.formatted(.units(width: .wide)))
+                }
+            } else {
+                inlineTrigger(title)
             }
-            .accessibilityIdentifier("player.sleep")
-            .accessibilityHint(expanded ? "Hides timer options" : "Shows timer options")
             if expanded { choices }
         } else {
             Menu(title) { choices }
                 .accessibilityIdentifier("player.sleep")
         }
+    }
+
+    private func inlineTrigger(_ title: String) -> some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            Label(title, systemImage: expanded ? "chevron.up" : "chevron.down")
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("player.sleep")
+        .accessibilityHint(expanded ? "Hides timer options" : "Shows timer options")
     }
 
     @ViewBuilder private var choices: some View {
@@ -344,7 +349,8 @@ struct SleepTimerMenu: View {
             expanded = false
         } label: {
             Text(title)
-                .frame(minHeight: inline ? 44 : nil)
+                .frame(minWidth: inline ? 44 : nil, minHeight: inline ? 44 : nil)
+                .contentShape(Rectangle())
         }
     }
 }
