@@ -1226,13 +1226,13 @@ extension EPUBImportTests {
 extension EPUBImportTests {
     func testUnsupportedSVGIllustrationsKeepTheirPlaceWithoutChangingNarration() async throws {
         let chapter = """
-            <html><body><p>Before.<svg id="map" role="img" title="Ending"><path/></svg> After.</p>
+            <html><body><p>Before.<svg id="map" role="img presentation" title="Ending"><path/></svg> After.</p>
             <figure><svg id="plan"><desc>The secret destination.</desc></svg>
             <svg id="key" aria-describedby="legend"><image href="missing.jpg"/></svg>
             <span hidden="hidden" id="legend">Hidden details.</span>
             <svg role="presentation"><desc>Decoration.</desc></svg>
             <span aria-hidden="true"><svg role="img"/></span><svg><path/></svg>
-            <svg alt="" aria-label="Station"><path/></svg></figure></body></html>
+            <div role="presentation"><svg alt="" aria-label="Station"><path/></svg></div></figure></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
                                           "OEBPS/Text/ch2.xhtml": Data("<html><body><p>Home.</p></body></html>".utf8)])
@@ -1255,5 +1255,24 @@ extension EPUBImportTests {
         previousCopy.renditionVersion = 2
         XCTAssertTrue(previousCopy.needsRenditionUpdate)
         XCTAssertFalse(edition.needsRenditionUpdate)
+    }
+
+    func testNestedSVGTitlesSurviveInTextFallbackAndRenderedArtwork() async throws {
+        let chapter = """
+            <html><body><p>At the harbor.</p>
+            <figure><svg><g><title>Ferry routes</title><path/></g></svg></figure>
+            <figure><svg><image href="../Images/landing.jpg"><title>The dock</title></image></svg></figure>
+            <p>We boarded.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let document = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        XCTAssertEqual(document.descendants("figure").first?.trimmedText, "Ferry routes")
+        XCTAssertEqual(document.descendants("img").first?.attributes["alt"], "The dock")
+        let plate = try XCTUnwrap(edition.artwork.first)
+        XCTAssertEqual(plate.alt, "The dock")
+        XCTAssertTrue(plate.narrative)
     }
 }

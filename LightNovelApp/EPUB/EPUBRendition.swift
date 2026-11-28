@@ -108,7 +108,7 @@ final class EPUBRendition {
     private static let allowed = Set("body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre code q em strong b i u s small sup sub cite abbr bdi bdo span ruby rb rt rp rtc br wbr hr ol ul li dl dt dd a table caption thead tbody tfoot tr th td".split(separator: " ").map(String.init))
     private static let removed = Set("script style head template noscript iframe frame frameset object embed audio video canvas form input button textarea select link base meta math foreignobject".split(separator: " ").map(String.init))
 
-    func sanitize(_ node: EPUBElement, at path: String, omitSVGFallback: Bool = false) async throws -> EPUBElement? {
+    func sanitize(_ node: EPUBElement, at path: String, ariaHiddenAncestor: Bool = false) async throws -> EPUBElement? {
         try Task.checkCancellation()
         guard !Self.removed.contains(node.name), node.attributes["hidden"] == nil else { return nil }
         var attrs = node.attributes.filter { ["id","class","lang","xml:lang","dir","title","epub:type","role","colspan","rowspan","start","aria-label","aria-hidden"].contains($0.key) }
@@ -116,26 +116,27 @@ final class EPUBRendition {
             let safe = EPUBStyles.declarations(raw)
             if !safe.isEmpty { attrs["style"] = safe }
         }
-        let roles = (node.attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
-        let omitFallback = omitSVGFallback || node.attributes["aria-hidden"]?.lowercased() == "true"
-            || roles.contains("presentation") || roles.contains("none")
+        let ariaHidden = ariaHiddenAncestor || node.attributes["aria-hidden"]?.lowercased() == "true"
         if node.name == "img" || node.name == "svg" {
             let ref = node.name == "img" ? node.attributes["src"] : node.descendants("image").first.flatMap { $0.attributes["href"] ?? $0.attributes["xlink:href"] }
             let alt: String
             if node.name == "svg" {
-                let title = node.elements.first { $0.name == "title" }?.trimmedText
-                alt = [node.attributes["aria-label"], title, node.attributes["alt"]]
-                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
+                // Publishers may name a nested image or group instead of the outer SVG.
+                alt = [node.attributes["alt"], node.attributes["aria-label"]]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+                    ?? node.descendants("title").lazy.map(\.trimmedText).first { !$0.isEmpty } ?? ""
             } else {
                 alt = node.attributes["alt"] ?? node.attributes["aria-label"] ?? node.descendants("title").first?.trimmedText ?? ""
             }
             guard let ref, let local = resolveEPUBPath(ref, from: path), let image = try await image(at: local) else {
                 if node.name == "svg" {
-                    guard !omitFallback else { return nil }
+                    let roles = (node.attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+                    let imageRole = roles.first { ["img", "presentation", "none"].contains($0) }
+                    guard !ariaHidden, imageRole != "presentation", imageRole != "none" else { return nil }
                     if alt.isEmpty {
                         let described = node.attributes["aria-describedby"]?.contains { !$0.isWhitespace } == true
                             || node.descendants("desc").contains { !$0.trimmedText.isEmpty }
-                        guard described || roles.contains("img") else { return nil }
+                        guard described || imageRole == "img" else { return nil }
                         // CSS displays the label without adding a text node to the passage offsets.
                         attrs["role"] = "img"
                         attrs["title"] = nil
@@ -162,7 +163,7 @@ final class EPUBRendition {
             switch child {
             case let .text(text): clean.children.append(.text(text))
             case let .element(element):
-                if let safe = try await sanitize(element, at: path, omitSVGFallback: omitFallback) { clean.children.append(.element(safe)) }
+                if let safe = try await sanitize(element, at: path, ariaHiddenAncestor: ariaHidden) { clean.children.append(.element(safe)) }
             }
         }
         return clean
