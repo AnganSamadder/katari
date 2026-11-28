@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class PlaybackTests: XCTestCase {
-    private final class Output: PlaybackOutput {
+    final class Output: PlaybackOutput {
         var active = false
         var failActivation = false
         var spoken: [String] = []
