@@ -39,8 +39,13 @@ enum SavedPassage {
           z-index: -1;
           top: var(--katari-ruby-top);
           left: var(--katari-ruby-left);
-          width: var(--katari-ruby-width);
-          height: var(--katari-ruby-height);
+          /* Publisher rules for ::before can otherwise move or constrain the paint. */
+          margin: 0 !important;
+          padding: 0 !important;
+          max-width: none !important;
+          max-height: none !important;
+          width: var(--katari-ruby-width) !important;
+          height: var(--katari-ruby-height) !important;
           background-image: var(--katari-ruby-images) !important;
           background-size: var(--katari-ruby-sizes) !important;
           background-position: var(--katari-ruby-positions) !important;

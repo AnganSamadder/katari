@@ -1460,7 +1460,8 @@ extension EPUBImportTests {
 extension EPUBImportTests {
     @MainActor func testSharedRubyHighlightFollowsTheIndexedPronunciation() async throws {
         let chapter = """
-            <html><body><p id="line">🚢<ruby>海だ。空<rt>  <span>マリ</span>ン。&#13;&#10;<em>スカ</em>イ  </rt>色<rt>いろ</rt></ruby>だ。後。</p>
+            <html><head><style>#line::before { margin: 40px; padding: 8px; width: 1px; max-height: 2px; }</style></head>
+            <body><p id="line">🚢<ruby>海だ。空<rt>  <span>マリ</span>ン。&#13;&#10;<em>スカ</em>イ  </rt>色<rt>いろ</rt></ruby>だ。後。</p>
             <p><ruby>夜だ。朝だ。<rt data-katari-reading-parts="0:3:0:2">よあけ。</rt></ruby></p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)], demo: "LanternFerryJA")
