@@ -78,7 +78,7 @@ struct PlaybackPanel: View {
             }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {
-                    VoiceSelection(language: edition.language, selection: store.voice(in: edition)) { id in
+                    VoiceSelection(player: player, selection: store.voice(in: edition)) { id in
                         let previous = store.voice(in: edition)
                         store.setVoice(id, in: edition)
                         guard store.voice(in: edition) == id else { return false }
@@ -104,6 +104,9 @@ struct PlaybackPanel: View {
             player = nil
         }
         .onPlaybackInterruption { player?.interrupt() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if player?.previewVoiceID != nil { player?.pause() }
+        }
     }
 
     @ViewBuilder private func playbackOptions(for player: PlaybackCoordinator) -> some View {
@@ -137,7 +140,8 @@ struct PlaybackPanel: View {
 }
 
 private struct VoiceSelection: View {
-    let language: String
+    let player: PlaybackCoordinator
+    private var language: String { player.edition.language }
     @State var selection: String?
     let applyVoice: (String?) -> Bool
     let continueReading: () -> Void
@@ -154,14 +158,35 @@ private struct VoiceSelection: View {
             } else {
                 choice("Device default", id: nil)
                 ForEach(voices, id: \.identifier) { voice in
-                    choice("\(voice.name) · \(voice.language)", id: voice.identifier)
+                    let previewing = player.previewVoiceID == voice.identifier
+                    HStack {
+                        choice("\(voice.name) · \(voice.language)", id: voice.identifier)
+                        Spacer()
+                        Button {
+                            if previewing { player.stopVoicePreview() }
+                            else { player.previewVoice(voice.identifier) }
+                        } label: {
+                            Label(previewing ? "Stop preview" : "Preview \(voice.name)",
+                                  systemImage: previewing ? "stop.circle" : "play.circle")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityIdentifier("voice.preview." + voice.identifier)
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
             if saveFailed { Text("Your voice choice could not be saved. Please try again.") }
+            if let message = player.message, !player.needsDeviceVoice { Text(message) }
         }
         .navigationTitle("Device voice")
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    player.stopVoicePreview()
+                    dismiss()
+                }
+            }
             if !voices.isEmpty {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
@@ -191,6 +216,9 @@ private struct VoiceSelection: View {
         voices = PlaybackCoordinator.compatibleVoices(language: language).sorted {
             if ($0.identifier == preferred) != ($1.identifier == preferred) { return $0.identifier == preferred }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        if let id = player.previewVoiceID, !voices.contains(where: { $0.identifier == id }) {
+            player.stopVoicePreview()
         }
     }
 

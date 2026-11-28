@@ -4,7 +4,7 @@ import AVFoundation
 final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
-    private var speechFinished: (@MainActor (Bool) -> Void)?
+    private var speechFinished: (@MainActor (SpeechResult) -> Void)?
     private var activated = false
 
     func activate() throws {
@@ -33,8 +33,8 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         synthesizer?.stopSpeaking(at: .immediate)
     }
 
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(false); return }
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
+        guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(.unavailable); return }
         let line = AVSpeechUtterance(string: text)
         line.voice = voice
         line.rate = min(AVSpeechUtteranceMaximumSpeechRate,
@@ -45,20 +45,20 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        finishSpeech(utterance, success: true)
+        finishSpeech(utterance, result: .completed)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        finishSpeech(utterance, success: false)
+        finishSpeech(utterance, result: .cancelled)
     }
 
-    private nonisolated func finishSpeech(_ completed: AVSpeechUtterance, success: Bool) {
+    private nonisolated func finishSpeech(_ completed: AVSpeechUtterance, result: SpeechResult) {
         Task { @MainActor [weak self] in
             guard let self, self.utterance === completed else { return }
             let finished = self.speechFinished
             self.utterance = nil
             self.speechFinished = nil
-            finished?(success)
+            finished?(result)
         }
     }
 }

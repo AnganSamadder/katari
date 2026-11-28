@@ -10,7 +10,7 @@ final class PlaybackTests: XCTestCase {
         var spoken: [String] = []
         var rates: [Double] = []
         var voices: [String] = []
-        var finished: (@MainActor @Sendable (Bool) -> Void)?
+        var finished: (@MainActor @Sendable (SpeechResult) -> Void)?
 
         func activate() throws {
             if failActivation { throw CocoaError(.featureUnsupported) }
@@ -18,7 +18,7 @@ final class PlaybackTests: XCTestCase {
         }
         func deactivate() { active = false }
         func stop() { finished = nil }
-        func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+        func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
             XCTAssertTrue(active)
             voices.append(voiceID)
             spoken.append(text)
@@ -46,27 +46,149 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(output.spoken, ["きょう。"])
         let interrupted = try XCTUnwrap(output.finished)
         player.interrupt()
-        interrupted(true)
+        interrupted(.completed)
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(output.active)
         XCTAssertEqual(player.position, 1)
         player.play()
         let beforeSeek = try XCTUnwrap(output.finished)
         player.seek(to: 0)
-        beforeSeek(true)
+        beforeSeek(.completed)
         XCTAssertEqual(player.position, 0)
         XCTAssertEqual(output.spoken.last, "ひがし。")
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertEqual(player.position, 1)
         XCTAssertEqual(output.spoken.last, "きょう。")
         player.pause()
         player.seek(to: 2)
         XCTAssertFalse(output.active)
         player.play()
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertEqual(player.message, "End of book")
         XCTAssertFalse(output.active)
         XCTAssertEqual(saved, [0, 1, 2])
+    }
+
+    func testReplacingStoppingAndApplyingVoicePreviewsPreserveBookPosition() throws {
+        let output = Output()
+        var preferred = "book"
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { preferred }, savePosition: { saved.append($0) })
+        player.play()
+        player.sleepAtChapterEnd()
+        let story = try XCTUnwrap(output.finished)
+        output.failActivation = true // Swapping between samples and the book reuses the active session.
+        player.previewVoice("first")
+        let first = try XCTUnwrap(output.finished)
+        player.previewVoice("second")
+        let second = try XCTUnwrap(output.finished)
+        story(.completed)
+        first(.cancelled)
+        XCTAssertEqual(player.previewVoiceID, "second")
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(output.voices, ["book", "first", "second"])
+        XCTAssertEqual(output.spoken.last, "静かな朝、窓から柔らかな光が差し込みました。")
+        second(.completed)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(output.voices.last, "book")
+        XCTAssertEqual(output.spoken.last, "きょう。")
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(3))
+        player.previewVoice("third")
+        let third = try XCTUnwrap(output.finished)
+        preferred = "chosen"
+        player.didApplyVoice(preferenceChanged: true)
+        third(.completed)
+        XCTAssertEqual(output.voices.last, "chosen")
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(saved.isEmpty)
+        player.pause()
+        output.failActivation = false
+        player.previewVoice("first")
+        player.stopVoicePreview()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(output.active)
+        player.close()
+    }
+
+    func testPreviewUsesTheCurrentSpokenPassageForOtherLanguages() {
+        let french = "À bientôt sur la rive."
+        let chinese = String(repeating: "月光落在海面上。", count: 30)
+        for (language, passage) in [("fr-CA", french), ("zh-Hant", chinese)] {
+            var book = edition
+            book.language = language
+            book.passages[1].spokenText = passage
+            let output = Output()
+            let player = PlaybackCoordinator(edition: book, position: 1, output: output,
+                                             selectVoice: { "book" }, savePosition: { _ in XCTFail("Preview moved the cursor") })
+            player.previewVoice("sample")
+            XCTAssertEqual(output.spoken, [String(passage.prefix(120))])
+            XCTAssertEqual(output.voices, ["sample"])
+            output.finished?(.completed)
+            XCTAssertEqual(player.position, 1)
+            XCTAssertFalse(player.isPlaying)
+        }
+    }
+
+    func testPreviewStopsOnDeadlineInterruptionRemotePauseAndClose() throws {
+        let output = Output()
+        var now = ContinuousClock.now
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output, now: { now },
+                                         selectVoice: { "book" }, savePosition: { _ in })
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        let system = try XCTUnwrap(player.system)
+        player.play()
+        player.setSleep(minutes: 5)
+        player.previewVoice("sample")
+        now = now.advanced(by: .seconds(301))
+        output.finished?(.completed)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertFalse(output.active)
+        player.play()
+        player.previewVoice("sample")
+        let interrupted = try XCTUnwrap(output.finished)
+        player.interrupt()
+        interrupted(.completed)
+        XCTAssertFalse(output.active)
+        XCTAssertFalse(player.isPlaying)
+        player.play()
+        player.previewVoice("sample")
+        XCTAssertEqual(system.perform(.toggle), .success)
+        XCTAssertFalse(output.active)
+        player.play()
+        player.previewVoice("sample")
+        let closed = try XCTUnwrap(output.finished)
+        player.close()
+        closed(.completed)
+        XCTAssertFalse(output.active)
+        XCTAssertNil(player.previewVoiceID)
+        XCTAssertEqual(player.position, 1)
+    }
+
+    func testUnavailablePreviewReturnsToTheBookAndNativeCancellationStopsAudio() {
+        var book = edition
+        book.language = "en"
+        let output = Output()
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output,
+                                         selectVoice: { "book" }, savePosition: { _ in })
+        player.play()
+        player.previewVoice("removed")
+        XCTAssertEqual(output.spoken.last, "On a quiet morning, soft light came through the window.")
+        output.finished?(.unavailable)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(output.voices.last, "book")
+        XCTAssertEqual(player.message, "This voice could not be previewed.")
+        player.previewVoice("available")
+        output.finished?(.cancelled)
+        XCTAssertFalse(output.active)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.previewVoiceID)
+        player.stopVoicePreview()
+        XCTAssertFalse(output.active)
+        XCTAssertEqual(player.position, 0)
     }
 
     func testChangingVoiceKeepsPassageTimerAndPlaybackIntent() throws {
@@ -81,7 +203,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(output.voices, ["first"])
         preferred = "second"
         player.didApplyVoice(preferenceChanged: true)
-        stale(true)
+        stale(.completed)
         XCTAssertEqual(output.voices, ["first", "second"])
         XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
         XCTAssertEqual(player.position, 1)
@@ -121,8 +243,8 @@ final class PlaybackTests: XCTestCase {
         player.play()
         let old = try XCTUnwrap(output.finished)
         player.setRate(3)
-        old(true)
-        old(false)
+        old(.completed)
+        old(.cancelled)
         player.setRate(2)
         player.setRate(.infinity)
         XCTAssertTrue(player.isPlaying)
@@ -131,7 +253,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(output.rates, [0.5, 2])
         XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 2)
         XCTAssertTrue(saved.isEmpty)
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertEqual(output.rates.last, 2)
         XCTAssertEqual(saved, [2])
         player.pause()
@@ -157,11 +279,11 @@ final class PlaybackTests: XCTestCase {
         player.play()
         player.setSleep(minutes: 15)
         player.sleepAtChapterEnd()
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertTrue(player.isPlaying)
         let final = try XCTUnwrap(output.finished)
-        final(true)
-        final(true)
+        final(.completed)
+        final(.completed)
         XCTAssertEqual(output.spoken, ["ひがし。", "きょう。"])
         XCTAssertFalse(output.active)
         XCTAssertNil(player.sleepTimer)
@@ -177,7 +299,7 @@ final class PlaybackTests: XCTestCase {
         player.seek(to: 2)
         player.sleepAtChapterEnd()
         player.play()
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertFalse(player.isPlaying)
         XCTAssertNil(player.sleepTimer)
         XCTAssertEqual(player.position, 2)
@@ -202,7 +324,7 @@ final class PlaybackTests: XCTestCase {
         instant = instant.advanced(by: .milliseconds(599_500))
         XCTAssertEqual(player.sleepSecondsRemaining, 1)
         instant = instant.advanced(by: .milliseconds(500))
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.position, 1)
         XCTAssertNil(player.sleepTimer)
@@ -240,7 +362,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertNil(player.sleepTimer)
         player.play()
-        old(true)
+        old(.completed)
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, 1)
         player.close()
@@ -263,10 +385,10 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
         let first = try XCTUnwrap(output.finished)
         XCTAssertEqual(system.perform(.next), .success)
-        first(true)
+        first(.completed)
         XCTAssertEqual(player.position, 1)
         XCTAssertTrue(remote.previousTrackCommand.isEnabled)
-        output.finished?(true)
+        output.finished?(.completed)
         XCTAssertFalse(remote.nextTrackCommand.isEnabled)
         XCTAssertEqual(system.perform(.next), .noSuchContent)
         XCTAssertEqual(system.perform(.toggle), .success)
@@ -282,7 +404,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(system.perform(.toggle), .success)
         let last = try XCTUnwrap(output.finished)
         player.close()
-        last(true)
+        last(.completed)
         XCTAssertFalse(output.active)
         XCTAssertNil(info.nowPlayingInfo)
         XCTAssertFalse(remote.togglePlayPauseCommand.isEnabled)
@@ -315,7 +437,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertFalse(player.needsDeviceVoice)
         output.failActivation = false
         player.play()
-        output.finished?(false)
+        output.finished?(.cancelled)
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(output.active)
         player.play()

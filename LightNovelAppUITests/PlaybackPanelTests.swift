@@ -22,6 +22,9 @@ final class PlaybackPanelTests: XCTestCase {
         listen.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
+        let passage = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Passage ")).firstMatch.label
+        app.buttons["player.speed"].tap()
+        app.buttons["0.5×"].tap()
         openVoiceSelection()
         let deviceDefault = app.buttons["voice.default"]
         XCTAssertTrue(deviceDefault.isSelected)
@@ -29,12 +32,26 @@ final class PlaybackPanelTests: XCTestCase {
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice.choice.")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         let choice = app.buttons[first.identifier]
+        let preview = app.buttons["voice.preview." + first.identifier.dropFirst("voice.choice.".count)]
+        let startLabel = preview.label
+        XCTAssertTrue(startLabel.hasPrefix("Preview "))
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        XCTAssertTrue(deviceDefault.isSelected)
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: startLabel, timeout: 5))
         choice.tap()
         XCTAssertTrue(choice.isSelected)
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
         app.buttons["Cancel"].tap()
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertTrue(app.staticTexts[passage].exists)
         openVoiceSelection()
         XCTAssertTrue(deviceDefault.isSelected)
         choice.tap()
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
         app.buttons["Apply"].tap()
         XCTAssertEqual(toggle.label, "Play")
         app.buttons["Done"].tap()
