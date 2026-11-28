@@ -9,6 +9,7 @@ final class PlaybackTests: XCTestCase {
         var failActivation = false
         var spoken: [String] = []
         var rates: [Double] = []
+        var voices: [String] = []
         var finished: (@MainActor @Sendable (Bool) -> Void)?
 
         func activate() throws {
@@ -19,7 +20,7 @@ final class PlaybackTests: XCTestCase {
         func stop() { finished = nil }
         func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
             XCTAssertTrue(active)
-            XCTAssertEqual(voiceID, "test-voice")
+            voices.append(voiceID)
             spoken.append(text)
             rates.append(rate)
             self.finished = finished
@@ -66,6 +67,40 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.message, "End of book")
         XCTAssertFalse(output.active)
         XCTAssertEqual(saved, [0, 1, 2])
+    }
+
+    func testChangingVoiceKeepsPassageTimerAndPlaybackIntent() throws {
+        let output = Output()
+        var preferred = "first"
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { preferred }, savePosition: { _ in })
+        player.play()
+        player.sleepAtChapterEnd()
+        let stale = try XCTUnwrap(output.finished)
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertEqual(output.voices, ["first"])
+        preferred = "second"
+        player.didApplyVoice(preferenceChanged: true)
+        stale(true)
+        XCTAssertEqual(output.voices, ["first", "second"])
+        XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(3))
+        player.pause()
+        preferred = "default"
+        player.didApplyVoice(preferenceChanged: true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(output.voices.count, 2)
+        player.play()
+        XCTAssertEqual(output.voices.last, "default")
+        // The stored preference is unchanged, but its voice has become available again.
+        preferred = "restored"
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertEqual(output.voices, ["first", "second", "default", "restored"])
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(player.isPlaying)
+        player.close()
     }
 
     func testSpeedChangeRestartsOnlyActiveSpeechAndPublishesTheRate() throws {
@@ -271,6 +306,9 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(player.needsDeviceVoice)
         player.seek(to: 2)
         voice = "test-voice"
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertFalse(player.needsDeviceVoice)
+        XCTAssertFalse(player.isPlaying)
         output.failActivation = true
         player.play()
         XCTAssertTrue(player.message?.contains("Audio output") == true)

@@ -31,6 +31,7 @@ final class PlaybackCoordinator {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private(set) var system: PlaybackSystem?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var activeVoiceID: String?
 
     init(edition: Edition, position: Int, output: any PlaybackOutput, now: @escaping () -> ContinuousClock.Instant = { .now },
          selectVoice: @escaping @MainActor () -> String?, savePosition: @escaping (Int) -> Void) {
@@ -45,10 +46,7 @@ final class PlaybackCoordinator {
     convenience init(edition: Edition, store: LibraryStore) {
         self.init(edition: edition, position: store.position(in: edition), output: NativePlaybackOutput()) {
             let language = edition.language.replacingOccurrences(of: "_", with: "-")
-            let code = language.lowercased().split(separator: "-").first
-            let voices = AVSpeechSynthesisVoice.speechVoices().filter {
-                $0.language.lowercased().split(separator: "-").first == code
-            }
+            let voices = Self.compatibleVoices(language: language)
             let preferred = store.voice(in: edition) ?? AVSpeechSynthesisVoice(language: language)?.identifier
             return (voices.first { $0.identifier == preferred }
                     ?? voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
@@ -56,6 +54,23 @@ final class PlaybackCoordinator {
         } savePosition: { store.setPosition($0, in: edition) }
         if let preferredRate = UserDefaults.standard.object(forKey: "audio.rate") as? Double {
             setRate(preferredRate)
+        }
+    }
+
+    static func compatibleVoices(language: String) -> [AVSpeechSynthesisVoice] {
+        let code = language.replacingOccurrences(of: "_", with: "-").lowercased().split(separator: "-").first
+        return AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().split(separator: "-").first == code
+        }
+    }
+
+    func didApplyVoice(preferenceChanged: Bool) {
+        guard preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
+        needsDeviceVoice = false
+        message = nil
+        if isPlaying {
+            pause()
+            play()
         }
     }
 
@@ -84,6 +99,7 @@ final class PlaybackCoordinator {
             message = "Audio output is unavailable. Play to try again."
             return
         }
+        activeVoiceID = voiceID
         isPlaying = true
         message = nil
         speak(voiceID: voiceID)
@@ -114,6 +130,7 @@ final class PlaybackCoordinator {
 
     func pause() {
         generation += 1
+        activeVoiceID = nil
         isPlaying = false
         output.stop()
         output.deactivate()

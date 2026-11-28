@@ -8,6 +8,7 @@ struct PlaybackPanel: View {
     let continueReading: (Int) -> Void
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var player: PlaybackCoordinator?
+    @State private var choosingVoice = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -75,6 +76,19 @@ struct PlaybackPanel: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .navigationDestination(isPresented: $choosingVoice) {
+                if let player {
+                    VoiceSelection(language: edition.language, selection: store.voice(in: edition)) { id in
+                        let previous = store.voice(in: edition)
+                        store.setVoice(id, in: edition)
+                        guard store.voice(in: edition) == id else { return false }
+                        player.didApplyVoice(preferenceChanged: previous != id)
+                        return true
+                    } continueReading: {
+                        continueReading(player.position)
+                    }
+                }
+            }
         }
         .onAppear {
             guard player == nil else { return }
@@ -95,6 +109,8 @@ struct PlaybackPanel: View {
     @ViewBuilder private func playbackOptions(for player: PlaybackCoordinator) -> some View {
         NarrationSpeedMenu(player: player).frame(minHeight: 44)
         SleepTimerMenu(player: player).frame(minHeight: 44)
+        Button("Device voice") { choosingVoice = true }
+            .frame(minHeight: 44)
     }
 
     private func transport(for player: PlaybackCoordinator) -> some View {
@@ -117,6 +133,76 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
+    }
+}
+
+private struct VoiceSelection: View {
+    let language: String
+    @State var selection: String?
+    let applyVoice: (String?) -> Bool
+    let continueReading: () -> Void
+    @State private var voices: [AVSpeechSynthesisVoice] = []
+    @State private var saveFailed = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            if voices.isEmpty {
+                Text("No compatible voices are installed for \(language).")
+                Text("To install a voice, open Settings → Accessibility → Read & Speak → Voices.")
+                Button("Continue reading", action: continueReading)
+            } else {
+                choice("Device default", id: nil)
+                ForEach(voices, id: \.identifier) { voice in
+                    choice("\(voice.name) · \(voice.language)", id: voice.identifier)
+                }
+            }
+            if saveFailed { Text("Your voice choice could not be saved. Please try again.") }
+        }
+        .navigationTitle("Device voice")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            if !voices.isEmpty {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        refreshVoices()
+                        guard !voices.isEmpty, selectionAvailable else { return }
+                        if applyVoice(selection) { dismiss() }
+                        else { saveFailed = true }
+                    }
+                    .disabled(!selectionAvailable)
+                }
+            }
+        }
+        .navigationBarBackButtonHidden(true)
+        .onAppear(perform: refreshVoices)
+        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)
+            .receive(on: RunLoop.main)) { _ in
+            refreshVoices()
+        }
+    }
+
+    private var selectionAvailable: Bool {
+        selection == nil || voices.contains { $0.identifier == selection }
+    }
+
+    private func refreshVoices() {
+        let preferred = AVSpeechSynthesisVoice(language: language.replacingOccurrences(of: "_", with: "-"))?.identifier
+        voices = PlaybackCoordinator.compatibleVoices(language: language).sorted {
+            if ($0.identifier == preferred) != ($1.identifier == preferred) { return $0.identifier == preferred }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private func choice(_ title: String, id: String?) -> some View {
+        Button {
+            selection = id
+            saveFailed = false
+        } label: {
+            Label(title, systemImage: selection == id ? "checkmark.circle.fill" : "circle")
+        }
+        .accessibilityAddTraits(selection == id ? .isSelected : [])
+        .accessibilityIdentifier(id.map { "voice.choice." + $0 } ?? "voice.default")
     }
 }
 

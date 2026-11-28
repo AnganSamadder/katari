@@ -2,6 +2,54 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class PlaybackPanelTests: XCTestCase {
+    @MainActor func testDeviceVoiceAppliesOnlyConfirmedChoicesAndRestoresThem() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+        let listen = app.buttons["shelf.listen"]
+        let toggle = app.buttons["player.toggle"]
+        func openVoiceSelection() {
+            let voice = app.buttons["Device voice"]
+            XCTAssertTrue(voice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            voice.tap()
+            XCTAssertTrue(app.navigationBars["Device voice"].waitForExistence(timeout: 10))
+        }
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        openVoiceSelection()
+        let deviceDefault = app.buttons["voice.default"]
+        XCTAssertTrue(deviceDefault.isSelected)
+        XCTAssertFalse(toggle.isHittable)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice.choice.")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let choice = app.buttons[first.identifier]
+        choice.tap()
+        XCTAssertTrue(choice.isSelected)
+        app.buttons["Cancel"].tap()
+        openVoiceSelection()
+        XCTAssertTrue(deviceDefault.isSelected)
+        choice.tap()
+        app.buttons["Apply"].tap()
+        XCTAssertEqual(toggle.label, "Play")
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        listen.tap()
+        openVoiceSelection()
+        XCTAssertTrue(choice.isSelected)
+        deviceDefault.tap()
+        app.buttons["Apply"].tap()
+        openVoiceSelection()
+        XCTAssertTrue(deviceDefault.isSelected)
+    }
+
     @MainActor func testMissingVoiceCanContinueReadingAtTheSelectedPassage() async throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -72,6 +120,12 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
         listen.tap()
         XCTAssertTrue(app.staticTexts[target].waitForExistence(timeout: 10))
+        app.buttons["Device voice"].tap()
+        XCTAssertTrue(app.staticTexts["No compatible voices are installed for qaa."].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Apply"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Continue reading").count, 1)
+        app.buttons["Continue reading"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 20))
         app.buttons["Done"].tap()
         XCTAssertTrue(listen.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
