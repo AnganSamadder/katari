@@ -20,6 +20,7 @@ struct EPUBReader: View {
     @State private var selection: (PassageList, Int, ReaderPlaceAction)?
     @State private var attempt = 0
     @State private var dismissAfterSave = false
+    @State private var controlsHidden = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -49,7 +50,7 @@ struct EPUBReader: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let player = book.player {
+                if !controlsHidden, let player = book.player {
                     HStack {
                         Text(edition.passages[player.position].anchor.quote)
                             .font(.subheadline)
@@ -118,6 +119,7 @@ struct EPUBReader: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
+                        Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
@@ -131,6 +133,23 @@ struct EPUBReader: View {
                     }
                     .disabled(!book.ready || book.changingChapter || book.savingPlace)
                     .accessibilityIdentifier("reader.chapters")
+                }
+            }
+            .toolbarVisibility(controlsHidden ? .hidden : .automatic, for: .navigationBar, .bottomBar)
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if controlsHidden {
+                    Button {
+                        controlsHidden = false
+                    } label: {
+                        Label("Show controls", systemImage: "ellipsis.circle")
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("reader.show-controls")
+                    .padding(.trailing)
                 }
             }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
