@@ -1,0 +1,149 @@
+import Foundation
+import NaturalLanguage
+
+/// Index the exact text nodes emitted in the script-free XHTML. Ancestor offsets
+/// include nested block text and whitespace. Ruby readings have no display width here.
+final class EPUBTimeline {
+    let editionID: String
+    private(set) var passages: [Passage] = []
+    private(set) var artwork: [ArtOccurrence] = []
+    private var pendingArt: [(index: Int, sourceOffset: Int)] = []
+    private var nextPendingArt = 0
+    private var indexedLength = 0
+
+    init(editionID: String) { self.editionID = editionID }
+
+    private struct Block {
+        var selector: String
+        var start: Int
+    }
+    private struct Reading {
+        var range: NSRange
+        var pronunciation: String
+    }
+    private static let blocks = Set("body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre li dt dd caption td th".split(separator: " ").map(String.init))
+
+    func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
+               front: Bool, coverFiles: Set<String>) throws {
+        var ids: [String: Int] = [:]
+        func countIDs(_ node: EPUBElement) {
+            if let id = node.attributes["id"] { ids[id, default: 0] += 1 }
+            for child in node.elements { countIDs(child) }
+        }
+        countIDs(body)
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.setLanguage(NLLanguage(rawValue: String(language.split(separator: "-").first ?? "und")))
+        var position = 0
+        var run = ""
+        var runStart = 0
+        var runLength = 0
+        var current: Block?
+        var readings: [Reading] = []
+        var chapterHasProse = false
+        let chapterStart = indexedLength
+
+        func flush() throws {
+            defer { run = ""; current = nil; readings.removeAll(keepingCapacity: true); runLength = 0 }
+            guard let block = current, !run.isEmpty else { return }
+            let source = run as NSString
+            tokenizer.string = run
+            var ranges = tokenizer.tokens(for: run.startIndex..<run.endIndex).map { NSRange($0, in: run) }
+            if ranges.isEmpty { ranges = [NSRange(location: 0, length: source.length)] }
+            var readingIndex = 0
+            for range in ranges {
+                let raw = source.substring(with: range)
+                let quote = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !quote.isEmpty else { continue }
+                let trimmed = (raw as NSString).range(of: quote, options: .literal)
+                let display = NSRange(location: range.location + trimmed.location, length: trimmed.length)
+                var cursor = display.location
+                var spoken = ""
+                while readingIndex < readings.count, readings[readingIndex].range.location < NSMaxRange(display) {
+                    let reading = readings[readingIndex]
+                    readingIndex += 1
+                    guard reading.range.location >= cursor, NSMaxRange(reading.range) <= NSMaxRange(display) else { continue }
+                    spoken += source.substring(with: NSRange(location: cursor, length: reading.range.location - cursor))
+                    spoken += reading.pronunciation
+                    cursor = NSMaxRange(reading.range)
+                }
+                spoken += source.substring(with: NSRange(location: cursor, length: NSMaxRange(display) - cursor))
+                let sentenceStart = chapterStart + runStart + display.location
+                while nextPendingArt < pendingArt.count, pendingArt[nextPendingArt].sourceOffset <= sentenceStart {
+                    artwork[pendingArt[nextPendingArt].index].reachedAt = passages.count
+                    nextPendingArt += 1
+                }
+                let anchor = BookAnchor(editionID: editionID, href: href, spineIndex: spineIndex, selector: block.selector,
+                                        offset: runStart - block.start + display.location, length: display.length, quote: quote)
+                passages.append(Passage(anchor: anchor, spokenText: spoken))
+                chapterHasProse = true
+                guard passages.count <= 200_000 else { throw EPUBImportError.oversized }
+            }
+        }
+
+        func append(_ text: String, block: Block, speak: Bool) throws {
+            let width = text.utf16.count
+            if speak {
+                if current?.selector != block.selector { try flush(); current = block; runStart = position }
+                run += text
+                runLength += width
+            }
+            position += width
+            indexedLength += width
+            guard indexedLength <= 24_000_000 else { throw EPUBImportError.oversized }
+        }
+
+        func visit(_ node: EPUBElement, selector path: String, block parent: Block,
+                   speak: Bool, figure: Bool, excluded: Bool) throws {
+            if ["rt","rtc","rp"].contains(node.name) { return }
+            let selector: String
+            if let id = node.attributes["id"], ids[id] == 1, id.utf8.count <= 128,
+               id.range(of: #"^[A-Za-z_][A-Za-z0-9_-]*$"#, options: .regularExpression) != nil {
+                selector = "#" + id
+            } else { selector = path }
+            let block = Self.blocks.contains(node.name) ? Block(selector: selector, start: position) : parent
+            let isTitle = ["h1","h2"].contains(node.name) && node.trimmedText == title
+            let visible = speak && !isTitle && node.attributes["aria-hidden"] != "true"
+            let types = Set((node.attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+            let classes = Set((node.attributes["class"] ?? "").lowercased().split { !$0.isLetter })
+            let isFigure = figure || node.name == "figure" || types.contains("z3998:illustration")
+                || !classes.isDisjoint(with: ["illustration", "plate", "figure"])
+            let omitArt = excluded || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
+                || !types.isDisjoint(with: ["cover","frontmatter","titlepage","toc","loi","backmatter","copyright-page"])
+                || ["presentation","none"].contains(node.attributes["role"]) || !visible || node.name == "nav"
+            if node.name == "img" {
+                let filename = String((node.attributes["src"] ?? "").dropFirst("../Assets/".count))
+                let alt = node.attributes["alt"] ?? ""
+                let narrative = isFigure && !omitArt && !coverFiles.contains(filename) && !alt.isEmpty
+                    && (chapterHasProse || (!passages.isEmpty && spineIndex > 0))
+                guard artwork.count < 25_000 else { throw EPUBImportError.oversized }
+                artwork.append(ArtOccurrence(id: "\(editionID):\(spineIndex):\(artwork.count)", editionID: editionID,
+                                             reachedAt: nil, resourcePath: filename, alt: alt, narrative: narrative))
+                if narrative { pendingArt.append((artwork.count - 1, chapterStart + position)) }
+                return
+            }
+            if block.selector != parent.selector || !visible || node.name == "br" { try flush() }
+            var names: [String: Int] = [:]
+            var rubyStart = current?.selector == block.selector ? runLength : 0
+            for child in node.children {
+                switch child {
+                case let .text(text): try append(text, block: block, speak: visible)
+                case let .element(element):
+                    if node.name == "ruby", element.name == "rt" {
+                        if visible, runLength > rubyStart, !element.trimmedText.isEmpty {
+                            readings.append(Reading(range: NSRange(location: rubyStart, length: runLength - rubyStart),
+                                                    pronunciation: element.trimmedText))
+                        }
+                        rubyStart = runLength
+                    }
+                    names[element.name, default: 0] += 1
+                    try visit(element, selector: "\(selector) > \(element.name):nth-of-type(\(names[element.name]!))",
+                              block: block, speak: visible, figure: isFigure, excluded: omitArt)
+                }
+            }
+            if block.selector != parent.selector || !visible { try flush() }
+        }
+
+        try visit(body, selector: "body", block: Block(selector: "body", start: 0), speak: true, figure: false, excluded: front)
+        try flush()
+    }
+}

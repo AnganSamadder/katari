@@ -1,0 +1,151 @@
+import Foundation
+import ImageIO
+import ReadiumZIPFoundation
+import UniformTypeIdentifiers
+
+struct RenditionAsset {
+    let filename: String
+    let mime: String
+}
+
+final class EPUBRendition {
+    let archive: EPUBArchive
+    let output: Archive
+    let files: EditionFiles
+    let package: EPUBPackage
+    let links: [String: String]
+    var images: [String: RenditionAsset] = [:]
+    var fonts: [String: String] = [:]
+    var assets: [RenditionAsset] = []
+    private var missingImages: Set<String> = []
+    private var styleCache: [String: String] = [:]
+    private var bytesWritten = 0
+
+    init(archive: EPUBArchive, output: Archive, files: EditionFiles, package: EPUBPackage) {
+        self.archive = archive
+        self.output = output
+        self.files = files
+        self.package = package
+        links = Dictionary(uniqueKeysWithValues: package.spine.enumerated().map { ($1.path, "Text/ch-\($0 + 1).xhtml") })
+    }
+
+    private func writeAsset(_ asset: RenditionAsset, data: Data) async throws {
+        bytesWritten += data.count
+        guard bytesWritten <= 384 * 1024 * 1024 else { throw EPUBImportError.oversized }
+        try await output.writeEPUBMember("Assets/" + asset.filename, data, compress: false)
+        assets.append(asset)
+    }
+
+    func prepareFonts() async throws {
+        for item in package.items.values.sorted(by: { $0.path < $1.path })
+            where item.isFont && !package.obfuscated.contains(item.path) && archive.entries[item.path] != nil {
+            let data = try await archive.read(item.path, limit: 12 * 1024 * 1024)
+            let ext: String
+            switch Array(data.prefix(4)) {
+            case [0x00, 0x01, 0x00, 0x00]: ext = "ttf"
+            case Array("OTTO".utf8): ext = "otf"
+            case Array("wOFF".utf8): ext = "woff"
+            case Array("wOF2".utf8): ext = "woff2"
+            default: continue
+            }
+            let asset = RenditionAsset(filename: "font-\(fonts.count + 1).\(ext)", mime: "font/\(ext)")
+            try await writeAsset(asset, data: data)
+            fonts[item.path] = asset.filename
+        }
+    }
+
+    func image(at path: String) async throws -> RenditionAsset? {
+        if let image = images[path] { return image }
+        guard !missingImages.contains(path), let item = package.items[path], item.mediaType.hasPrefix("image/"),
+              item.mediaType != "image/svg+xml", archive.entries[path] != nil else { return nil }
+        let data = try await archive.read(path, limit: 32 * 1024 * 1024)
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source) as String?, ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp"].contains(type),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = properties[kCGImagePropertyPixelWidth] as? Int, let h = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1...32768).contains(w), (1...32768).contains(h), w * h <= 40_000_000,
+              let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 3072
+              ] as CFDictionary) else { missingImages.insert(path); return nil }
+        // Re-encode a single bounded frame and discard arbitrary embedded metadata.
+        let jpeg = type == UTType.jpeg.identifier
+        let asset = RenditionAsset(filename: "plate-\(images.count + 1).\(jpeg ? "jpg" : "png")", mime: jpeg ? "image/jpeg" : "image/png")
+        let encoded = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(encoded, (jpeg ? UTType.jpeg : UTType.png).identifier as CFString, 1, nil)
+        else { throw EPUBImportError.malformed }
+        CGImageDestinationAddImage(dest, pixels, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { missingImages.insert(path); return nil }
+        try await writeAsset(asset, data: encoded as Data)
+        try (encoded as Data).write(to: files.resources.appendingPathComponent(asset.filename))
+        images[path] = asset
+        return asset
+    }
+
+    func styles(for root: EPUBElement, at path: String) async throws -> String {
+        var css = ""
+        for node in root.elements.first(where: { $0.name == "head" })?.elements ?? [] {
+            if node.name == "style" { css += EPUBStyles.sheet(node.text, at: path, fonts: fonts) }
+            if node.name == "link", (node.attributes["rel"] ?? "").lowercased().split(separator: " ").contains("stylesheet"),
+               let ref = node.attributes["href"], let local = resolveEPUBPath(ref, from: path),
+               package.items[local]?.mediaType == "text/css", archive.entries[local] != nil {
+                if styleCache[local] == nil {
+                    let data = try await archive.read(local, limit: 512 * 1024)
+                    styleCache[local] = EPUBStyles.sheet(String(decoding: data, as: UTF8.self), at: local, fonts: fonts)
+                }
+                css += styleCache[local] ?? ""
+            }
+            guard css.utf8.count <= 1024 * 1024 else { throw EPUBImportError.oversized }
+        }
+        return css + "\nimg { max-width: 100%; height: auto; }"
+    }
+
+    private static let allowed = Set("body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre code q em strong b i u s small sup sub cite abbr bdi bdo span ruby rb rt rp rtc br wbr hr ol ul li dl dt dd a table caption thead tbody tfoot tr th td".split(separator: " ").map(String.init))
+    private static let removed = Set("script style head template noscript iframe frame frameset object embed audio video canvas form input button textarea select link base meta math foreignobject".split(separator: " ").map(String.init))
+
+    func sanitize(_ node: EPUBElement, at path: String) async throws -> EPUBElement? {
+        try Task.checkCancellation()
+        guard !Self.removed.contains(node.name), node.attributes["hidden"] == nil else { return nil }
+        var attrs = node.attributes.filter { ["id","class","lang","xml:lang","dir","title","epub:type","role","colspan","rowspan","start","aria-label","aria-hidden"].contains($0.key) }
+        if let raw = node.attributes["style"] {
+            let safe = EPUBStyles.declarations(raw)
+            if !safe.isEmpty { attrs["style"] = safe }
+        }
+        if node.name == "img" || node.name == "svg" {
+            let ref = node.name == "img" ? node.attributes["src"] : node.descendants("image").first.flatMap { $0.attributes["href"] ?? $0.attributes["xlink:href"] }
+            let alt = node.attributes["alt"] ?? node.attributes["aria-label"] ?? node.descendants("title").first?.trimmedText ?? ""
+            guard let ref, let local = resolveEPUBPath(ref, from: path), let image = try await image(at: local) else {
+                guard !alt.isEmpty else { return nil }
+                let replacement = EPUBElement("span", attrs)
+                replacement.children = [.text(alt)]
+                return replacement
+            }
+            attrs["src"] = "../Assets/" + image.filename
+            attrs["alt"] = alt
+            return EPUBElement("img", attrs)
+        }
+        if node.name == "a", let ref = node.attributes["href"], let local = resolveEPUBPath(ref, from: path),
+           let target = links[local], let components = URLComponents(string: ref) {
+            attrs["href"] = String(target.dropFirst("Text/".count)) + (components.percentEncodedFragment.map { "#" + $0 } ?? "")
+        }
+        let clean = EPUBElement(Self.allowed.contains(node.name) ? node.name : "span", attrs)
+        for child in node.children {
+            switch child {
+            case let .text(text): clean.children.append(.text(text))
+            case let .element(element):
+                if let safe = try await sanitize(element, at: path) { clean.children.append(.element(safe)) }
+            }
+        }
+        return clean
+    }
+}
+
+func renderEPUBElement(_ node: EPUBElement) -> String {
+    let attrs = node.attributes.keys.sorted().map { " \($0)=\"\(xmlEscape(node.attributes[$0]!))\"" }.joined()
+    if ["img","br","hr","wbr"].contains(node.name) { return "<\(node.name)\(attrs)/>" }
+    let children = node.children.map { child in
+        switch child { case let .text(text): return xmlEscape(text); case let .element(e): return renderEPUBElement(e) }
+    }.joined()
+    return "<\(node.name)\(attrs)>\(children)</\(node.name)>"
+}

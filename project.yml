@@ -29,6 +29,16 @@ targets:
     type: application
     platform: iOS
     sources: [LightNovelApp]
+    postBuildScripts:
+      - name: Bundle original demo books
+        script: |
+          /usr/bin/python3 "$SRCROOT/Fixtures/books/build.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+        inputFiles:
+          - $(SRCROOT)/Fixtures/books/build.py
+          - $(SRCROOT)/Fixtures/books/lantern-landing.jpg
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerry.epub
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerryJA.epub
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig

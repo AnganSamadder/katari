@@ -1,0 +1,85 @@
+import Foundation
+
+enum EPUBContent {
+    case text(String)
+    case element(EPUBElement)
+}
+
+final class EPUBElement {
+    let name: String
+    let attributes: [String: String]
+    var children: [EPUBContent] = []
+    init(_ name: String, _ attributes: [String: String] = [:]) {
+        self.name = name
+        self.attributes = attributes
+    }
+
+    var elements: [EPUBElement] {
+        children.compactMap { if case let .element(node) = $0 { return node }; return nil }
+    }
+    func descendants(_ name: String) -> [EPUBElement] {
+        var result: [EPUBElement] = []
+        func visit(_ node: EPUBElement) {
+            if node.name == name { result.append(node) }
+            for child in node.elements { visit(child) }
+        }
+        visit(self)
+        return result
+    }
+    var text: String {
+        children.map { switch $0 { case let .text(s): return s; case let .element(e): return e.text } }.joined()
+    }
+    var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+private final class MarkupParser: NSObject, XMLParserDelegate {
+    let document = EPUBElement("")
+    var stack: [EPUBElement] = []
+    var nodes = 0
+    var exceeded = false
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes: [String: String]) {
+        nodes += 1
+        guard stack.count < 72, nodes < 100_000, attributes.count <= 96 else {
+            exceeded = true
+            parser.abortParsing()
+            return
+        }
+        let node = EPUBElement(String(elementName.split(separator: ":").last ?? "").lowercased(), attributes)
+        (stack.last ?? document).children.append(.element(node))
+        stack.append(node)
+    }
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        _ = stack.popLast()
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) { stack.last?.children.append(.text(string)) }
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        if let text = String(data: CDATABlock, encoding: .utf8) { stack.last?.children.append(.text(text)) }
+    }
+}
+
+func parseEPUBXML(_ data: Data) throws -> EPUBElement {
+    // Decode before checking declarations, including UTF-16 publications. Never load a publisher DTD.
+    let encoding: String.Encoding = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) ? .utf16 : .utf8
+    guard var text = String(data: data, encoding: encoding), !text.contains("\0"),
+          text.range(of: "<!ENTITY", options: .caseInsensitive) == nil else { throw EPUBImportError.malformed }
+    text = text.replacingOccurrences(of: #"^\uFEFF?\s*<\?xml\s+[^?]*\?>"#, with: "", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"<!DOCTYPE\s+[^<>\[\]]*>"#, with: "", options: [.regularExpression, .caseInsensitive])
+    guard text.range(of: "<!DOCTYPE", options: .caseInsensitive) == nil else { throw EPUBImportError.malformed }
+    text = text.replacingOccurrences(of: "&nbsp;", with: "&#160;")
+    let parser = XMLParser(data: Data(text.utf8))
+    let delegate = MarkupParser()
+    parser.delegate = delegate
+    parser.shouldResolveExternalEntities = false
+    parser.externalEntityResolvingPolicy = .never
+    guard parser.parse(), parser.parserError == nil, let root = delegate.document.elements.first else {
+        throw delegate.exceeded ? EPUBImportError.oversized : EPUBImportError.malformed
+    }
+    return root
+}
+
+func xmlEscape(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+}
