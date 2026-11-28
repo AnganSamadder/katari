@@ -14,8 +14,10 @@ final class PlaybackPanelTests: XCTestCase {
         let listen = app.buttons["shelf.listen"]
         let toggle = app.buttons["player.toggle"]
         func openVoiceSelection() {
-            app.buttons["Playback options"].tap()
-            app.buttons["Device voice"].tap()
+            let voice = app.buttons["Device voice"]
+            XCTAssertTrue(voice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            voice.tap()
+            XCTAssertTrue(app.navigationBars["Device voice"].waitForExistence(timeout: 10))
         }
         listen.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
@@ -118,7 +120,6 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
         listen.tap()
         XCTAssertTrue(app.staticTexts[target].waitForExistence(timeout: 10))
-        app.buttons["Playback options"].tap()
         app.buttons["Device voice"].tap()
         XCTAssertTrue(app.staticTexts["No compatible voices are installed for qaa."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Apply"].exists)

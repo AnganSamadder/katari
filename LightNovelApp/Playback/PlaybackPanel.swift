@@ -72,7 +72,6 @@ struct PlaybackPanel: View {
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu("Playback options", systemImage: "ellipsis.circle") {
-                        Button("Device voice") { choosingVoice = true }
                         Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
                     }
                 }
@@ -118,6 +117,8 @@ struct PlaybackPanel: View {
     @ViewBuilder private func playbackOptions(for player: PlaybackCoordinator) -> some View {
         NarrationSpeedMenu(player: player).frame(minHeight: 44)
         SleepTimerMenu(player: player).frame(minHeight: 44)
+        Button("Device voice") { choosingVoice = true }
+            .frame(minHeight: 44)
     }
 
     private func transport(for player: PlaybackCoordinator) -> some View {
