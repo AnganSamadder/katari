@@ -1368,3 +1368,73 @@ extension EPUBImportTests {
         player.close()
     }
 }
+
+extension EPUBImportTests {
+    @MainActor func testRubyHighlightPaintsTheSelectedGlyphsAndPreservesSelection() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 420))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>\(SavedPassage.stylesheet)
+            #line { margin: 24px; font: 32px serif; } body { margin: 0; }
+            </style><p id="line">前<ruby>夜朝<rt>よあけ</rt></ruby>後</p>
+            """, baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.evaluateJavaScript("""
+            window.readium = {link:{href:'Text/ch-1.xhtml'}};
+            window.line = document.querySelector('#line');
+            window.base = line.querySelector('ruby').firstChild;
+            window.original = line.innerHTML;
+            window.glyphBoxes = () => [
+              [base,0,1], [base,1,2], [line.querySelector('rt').firstChild,0,3]
+            ].map(([node,start,end]) => {
+              const r = new Range(); r.setStart(node,start); r.setEnd(node,end);
+              const b = r.getBoundingClientRect(); return [b.x,b.y,b.width,b.height];
+            });
+            true
+            """)
+        func mark(_ text: String, at offset: Int) async throws {
+            let anchor = BookAnchor(editionID: "book", href: "Text/ch-1.xhtml", spineIndex: 0, selector: "#line",
+                                    offset: offset, length: text.utf16.count, quote: text)
+            let success = try await web.evaluateJavaScript(SavedPassage.script(for: anchor))
+            XCTAssertEqual(success as? Bool, true)
+        }
+        func pixels() async throws -> [Data] {
+            let boxes = try await web.evaluateJavaScript("glyphBoxes()")
+            var images: [Data] = []
+            for box in try XCTUnwrap(boxes as? [[CGFloat]]) {
+                let config = WKSnapshotConfiguration()
+                config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).integral
+                let image = try await web.takeSnapshot(configuration: config)
+                images.append(try XCTUnwrap(image.pngData()))
+            }
+            return images
+        }
+        for mode in ["horizontal-tb", "vertical-rl"] {
+            _ = try await web.evaluateJavaScript("line.style.writingMode = '\(mode)'")
+            try await mark("後", at: 3)
+            let plain = try await pixels()
+            try await mark("夜朝", at: 1)
+            let whole = try await pixels()
+            XCTAssertNotEqual(whole[0], plain[0], mode)
+            XCTAssertNotEqual(whole[1], plain[1], mode)
+            XCTAssertNotEqual(whole[2], plain[2], mode)
+            try await mark("朝", at: 2)
+            let partial = try await pixels()
+            XCTAssertEqual(partial[0], plain[0], mode)
+            XCTAssertNotEqual(partial[1], plain[1], mode)
+            XCTAssertEqual(partial[2], plain[2], mode)
+            _ = try await web.evaluateJavaScript("getSelection().setBaseAndExtent(line.lastChild, 1, base, 1)")
+            try await mark("後", at: 3)
+            try await mark("朝", at: 2)
+            try await mark("後", at: 3)
+            let preserved = try await web.evaluateJavaScript("""
+                getSelection().anchorNode === line.lastChild && getSelection().anchorOffset === 1 &&
+                getSelection().focusNode === base && getSelection().focusOffset === 1 && line.innerHTML === original
+                """)
+            XCTAssertEqual(preserved as? Bool, true, mode)
+            _ = try await web.evaluateJavaScript("getSelection().removeAllRanges()")
+        }
+    }
+}

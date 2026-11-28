@@ -24,6 +24,11 @@ enum SavedPassage {
         /* Custom text ink also colors links. Keep local navigation visible against every palette. */
         :root[style*="--USER__textColor"] a[href] { text-decoration-line: underline !important; }
         ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }
+        :root:root ruby[data-katari-ruby-current], :root:root ruby[data-katari-ruby-current] * {
+          color: HighlightText !important;
+          background-color: Highlight !important;
+        }
+        katari-ruby-base { all: unset !important; }
         """
 
     @MainActor
@@ -96,6 +101,7 @@ enum SavedPassage {
             }
           }
           if (!\#(highlight ? "true" : "false")) return true;
+          \#(paintRuby)
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);
@@ -103,4 +109,78 @@ enum SavedPassage {
         })()
         """#
     }
+    // WebKit skips custom highlights on text directly inside ruby. Paint a whole ruby group
+    // with its reading, or give just the active raw base an inline parent for a partial range.
+    private static let paintRuby = """
+        const state = window.katariRubyFocus ??= {whole: new Set(), parents: new Map()};
+        const whole = new Set(), partial = new Set(), touched = new Set();
+        for (const range of ranges) {
+          let ruby = range.startContainer.parentElement.closest("ruby");
+          while (ruby) {
+            touched.add(ruby);
+            ruby = ruby.parentElement?.closest("ruby");
+          }
+        }
+        if (touched.size) {
+          const passage = ranges[0].cloneRange();
+          const last = ranges[ranges.length - 1];
+          passage.setEnd(last.endContainer, last.endOffset);
+          for (const ruby of touched) {
+            const text = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
+            let node, complete = true;
+            while ((node = text.nextNode())) {
+              if (!node.length || node.parentElement.closest("rt,rp,rtc")) continue;
+              if (!passage.isPointInRange(node, 0) || !passage.isPointInRange(node, node.length)) {
+                complete = false;
+                break;
+              }
+            }
+            if (complete) whole.add(ruby);
+          }
+          for (const range of ranges) {
+            const node = range.startContainer;
+            const parent = state.parents.get(node)?.parentElement ?? node.parentElement;
+            if (parent.localName === "ruby" && !whole.has(parent)) partial.add(node);
+          }
+        }
+        for (const ruby of state.whole) {
+          if (!whole.has(ruby)) ruby.removeAttribute("data-katari-ruby-current");
+        }
+        for (const ruby of whole) {
+          if (!state.whole.has(ruby)) ruby.setAttribute("data-katari-ruby-current", "");
+        }
+        state.whole = whole;
+
+        const remove = [...state.parents.keys()].filter(node => !partial.has(node));
+        const add = [...partial].filter(node => !state.parents.has(node));
+        if (add.length || remove.length) {
+          // Moving a Text node relocates live Range and selection endpoints to its old parent.
+          const pieces = ranges.map(r => [r.startContainer, r.startOffset, r.endOffset]);
+          const selection = getSelection();
+          const endpoint = (node, offset) => node.localName === "katari-ruby-base"
+            ? [node.firstChild, offset ? node.firstChild.length : 0] : [node, offset];
+          const saved = selection.rangeCount && [
+            ...endpoint(selection.anchorNode, selection.anchorOffset), ...endpoint(selection.focusNode, selection.focusOffset)
+          ];
+          for (const node of remove) {
+            state.parents.get(node).replaceWith(node);
+            state.parents.delete(node);
+          }
+          for (const node of add) {
+            const parent = document.createElementNS(document.documentElement.namespaceURI, "katari-ruby-base");
+            node.replaceWith(parent);
+            parent.appendChild(node);
+            state.parents.set(node, parent);
+          }
+          pieces.forEach(([node, start, end], i) => {
+            ranges[i].setStart(node, start);
+            ranges[i].setEnd(node, end);
+          });
+          if (saved && (selection.anchorNode !== saved[0] || selection.anchorOffset !== saved[1] ||
+                        selection.focusNode !== saved[2] || selection.focusOffset !== saved[3])) {
+            selection.setBaseAndExtent(...saved);
+          }
+        }
+        """
+
 }
