@@ -717,6 +717,71 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: returned, object: caption)], timeout: 10), .completed)
     }
 
+    @MainActor func testAutomaticFollowPreferenceSurvivesRelaunchAndExplicitFollowRestoresIt() async throws {
+        let spoken = "The last ferry crossed the bay" + String(repeating: " beneath the clouds", count: 30) + "."
+        let app = try await openMarkerReader(markerCount: 2, longFirstMarker: true, secondChapterOpening: spoken)
+        let options = app.buttons["reader.chapters"]
+        let follow = app.buttons["reader.follow"]
+        let transport = app.buttons["reader.toggle"]
+        let listen = app.buttons["reader.listenHere"]
+        let secondChapter = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The last ferry crossed")).firstMatch
+        func changePreference() {
+            options.tap()
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Automatically follow audio")).firstMatch.tap()
+        }
+
+        // Start on a known long sentence so changing the setting happens during playback.
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("Marker 1 stands\n")
+        let first = app.buttons["find.passage.0"]
+        first.press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        changePreference()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
+        XCTAssertEqual(transport.label, "Pause")
+        XCTAssertTrue((transport.value as? String)?.hasPrefix("Marker 1 stands") == true)
+        transport.tap()
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        // Choose the short last sentence in chapter one and let speech advance into chapter two.
+        options.tap()
+        app.buttons["Find in book"].tap()
+        field.tap()
+        field.typeText("Marker 2 stands\n")
+        app.buttons["find.passage.1"].press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
+        let reachedChapter = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", spoken), object: transport)
+        XCTAssertEqual(XCTWaiter.wait(for: [reachedChapter], timeout: 45), .completed)
+        transport.tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        XCTAssertTrue(follow.isEnabled)
+        XCTAssertFalse(secondChapter.isHittable)
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 2 stands") })
+
+        follow.tap()
+        XCTAssertTrue(secondChapter.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(transport.label, "Resume")
+        XCTAssertEqual(transport.value as? String, spoken)
+        options.tap()
+        app.buttons["The last crossing"].tap()
+        XCTAssertTrue(follow.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertFalse(secondChapter.isHittable)
+        // Browsing detached just this page. The setting is still on, including after reopening.
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+    }
+
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
         let quote = "As the fog lifted, Mira waited on the quay for the last ferry to cross the bay and return with her brother."
         let markup = quote.replacingOccurrences(of: "quay", with: "<ruby>quay<rt>key</rt></ruby>")
