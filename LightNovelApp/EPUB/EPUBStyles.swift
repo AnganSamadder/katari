@@ -25,6 +25,22 @@ enum EPUBStyles {
         }.joined(separator: "; ")
     }
 
+    /// Unquoted URL tokens can contain literal brackets and comment markers.
+    private static func unquotedURLEnd(in source: String, after opening: String.Index) -> String.Index? {
+        var index = opening
+        while index < source.endIndex && source[index].isWhitespace {
+            source.formIndex(after: &index)
+        }
+        guard index < source.endIndex, source[index] != "\"", source[index] != "'" else { return nil }
+        while index < source.endIndex {
+            let char = source[index]
+            source.formIndex(after: &index)
+            if char == ")" { break }
+            if char == "\\", index < source.endIndex { source.formIndex(after: &index) }
+        }
+        return index
+    }
+
     /// Return complete, flat CSS blocks. Statement at-rules and nested blocks
     /// are discarded as units so their contents cannot become top-level rules.
     private static func flatRules(in source: String) -> [(String, String)] {
@@ -33,8 +49,7 @@ enum EPUBStyles {
         var selector = ""
         var braces = 0
         var nested = false
-        var parentheses = 0
-        var brackets = 0
+        var groups = 0
         var quote: Character?
         var index = source.startIndex
         while index < source.endIndex {
@@ -56,31 +71,30 @@ enum EPUBStyles {
                 source.formIndex(after: &index)
                 guard let end = source[index...].range(of: "*/") else { break }
                 index = end.upperBound
-            } else if char == "(" {
-                parentheses += 1
+            } else if char == "(", token.suffix(3).lowercased() == "url",
+                      let end = unquotedURLEnd(in: source, after: index) {
                 token.append(char)
-            } else if char == ")" {
-                parentheses = max(0, parentheses - 1)
+                token += source[index..<end]
+                index = end
+            } else if char == "(" || char == "[" {
+                groups += 1
                 token.append(char)
-            } else if parentheses == 0 && char == "[" {
-                brackets += 1
+            } else if char == ")" || char == "]" {
+                groups = max(0, groups - 1)
                 token.append(char)
-            } else if parentheses == 0 && char == "]" {
-                brackets = max(0, brackets - 1)
-                token.append(char)
-            } else if parentheses == 0 && brackets == 0 && char == "{" {
+            } else if groups == 0 && char == "{" {
                 if braces == 0 { selector = token.trimmingCharacters(in: .whitespacesAndNewlines) }
                 else { nested = true }
                 braces += 1
                 token = ""
-            } else if parentheses == 0 && brackets == 0 && char == "}" {
+            } else if groups == 0 && char == "}" {
                 if braces == 1 {
                     if !nested { rules.append((selector, token)) }
                     nested = false
                 }
                 braces = max(0, braces - 1)
                 token = ""
-            } else if parentheses == 0 && brackets == 0 && braces == 0 && char == ";" {
+            } else if groups == 0 && braces == 0 && char == ";" {
                 token = ""
             } else {
                 token.append(char)

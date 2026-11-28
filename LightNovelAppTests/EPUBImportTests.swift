@@ -83,7 +83,7 @@ extension EPUBImportTests {
             @import url("publisher;styles.css");
             @import url(publisher.css?q=[);
             html { writing-mode: vertical-rl; }
-            p { background-image: url(publisher.png?q=[); text-indent: 1em; }
+            p { background-image: url(static/*/publisher.png?q=[); text-indent: 1em; }
             @media print { .first { margin: 2em; } .second { margin: 3em; } }
             /* a comment containing } and ; */ h1 { text-align: center; }
             """
