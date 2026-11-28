@@ -740,12 +740,23 @@ final class EPUBReaderTests: XCTestCase {
         let first = app.buttons["find.passage.0"]
         first.press(forDuration: 1)
         app.buttons["Listen from here"].tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        // An interrupted run may have left the shared preference off.
+        if follow.isEnabled { follow.tap() }
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         changePreference()
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
         XCTAssertEqual(transport.label, "Pause")
         XCTAssertTrue((transport.value as? String)?.hasPrefix("Marker 1 stands") == true)
         transport.tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let paused = try XCTUnwrap(transport.value as? String)
+        changePreference()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        XCTAssertEqual(transport.label, "Resume")
+        XCTAssertEqual(transport.value as? String, paused)
+        changePreference()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
         app.terminate()
         app.launch()
         app.buttons["shelf.read"].tap()
