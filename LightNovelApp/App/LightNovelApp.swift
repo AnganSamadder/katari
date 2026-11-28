@@ -8,6 +8,7 @@ struct LightNovelApp: App {
 private struct LibraryRoot: View {
     @State private var store: LibraryStore?
     @State private var openFailed = false
+    @State private var pendingDocuments: [URL] = []
     @State private var incomingMessages: [String] = []
 
     var body: some View {
@@ -43,8 +44,15 @@ private struct LibraryRoot: View {
             incomingMessages.append("Choose a reflowable EPUB file in Files.")
             return
         }
-        if store == nil { load() }
-        guard let store else { return }
+        if let store {
+            importDocument(url, into: store)
+        } else {
+            pendingDocuments.append(url)
+            load()
+        }
+    }
+
+    private func importDocument(_ url: URL, into store: LibraryStore) {
         Task {
             do {
                 let result = try await store.importBook(url)
@@ -73,6 +81,10 @@ private struct LibraryRoot: View {
             store = try LibraryStore()
             #endif
             openFailed = false
+            if let store {
+                for url in pendingDocuments { importDocument(url, into: store) }
+                pendingDocuments.removeAll()
+            }
         } catch {
             openFailed = true
         }
