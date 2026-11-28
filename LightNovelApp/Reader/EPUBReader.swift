@@ -10,6 +10,7 @@ struct EPUBReader: View {
 
     @State private var book = ReaderBook()
     @State private var attempt = 0
+    @State private var dismissAfterSave = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -41,9 +42,13 @@ struct EPUBReader: View {
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        if book.savingPlace { dismissAfterSave = true } else { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Read Here") { Task { await book.readHere(in: edition, store: store) } }
+                    Button(book.savingPlace ? "Saving…" : "Read Here") { Task { await book.readHere(in: edition, store: store) } }
                         .disabled(!book.ready || book.changingChapter || book.savingPlace)
                         .accessibilityHint("Save a sentence near the center of the page as your narration position.")
                         .accessibilityIdentifier("reader.readHere")
@@ -67,6 +72,13 @@ struct EPUBReader: View {
             let opened = await book.open(edition: edition, files: store.files(for: edition),
                                          position: store.position(in: edition))
             if opened { store.markOpened(edition) }
+        }
+        .interactiveDismissDisabled(book.savingPlace)
+        .onChange(of: book.savingPlace) { _, saving in
+            if !saving && dismissAfterSave {
+                dismissAfterSave = false
+                if book.notice == nil { dismiss() }
+            }
         }
         .onDisappear { book.close() }
     }
