@@ -7,6 +7,7 @@ final class LibraryBook {
     var editionData: Data
     var directoryID: UUID
     var opened: Date
+    // Frozen v1 offsets are read only when creating the v2 anchor record.
     var position: Int = 0
     var bookmarks: [Int] = []
     var voice: String?
@@ -41,10 +42,11 @@ enum LibrarySchema: VersionedSchema {
 }
 
 private enum LibraryError: LocalizedError {
-    case missingBook, incompleteImport, emptyCollection, importSave
+    case missingBook, incompleteImport, emptyCollection, importSave, staleRecovery
 
     var errorDescription: String? {
         switch self {
+        case .staleRecovery: "This saved location has changed. Open the recovery choices again."
         case .missingBook: "This book is no longer on the Shelf."
         case .incompleteImport: "The EPUB could not be prepared for offline reading."
         case .emptyCollection: "Enter a collection name."
@@ -66,6 +68,8 @@ final class LibraryStore {
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let prepare: @Sendable (URL, URL) async throws -> Edition
+    @ObservationIgnored private let saveContext: (ModelContext) throws -> Void
+    private var locations: [String: BookLocations] = [:]
     private var books: [String: LibraryBook] = [:]
 
     convenience init() throws {
@@ -82,22 +86,37 @@ final class LibraryStore {
         }
     }
 
-    init(root: URL, prepare: @escaping @Sendable (URL, URL) async throws -> Edition) throws {
+    init(root: URL, saveContext: @escaping (ModelContext) throws -> Void = { try $0.save() },
+         prepare: @escaping @Sendable (URL, URL) async throws -> Edition) throws {
+        self.saveContext = saveContext
         self.root = root
         self.prepare = prepare
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let schema = Schema(versionedSchema: LibrarySchema.self)
+        let schema = Schema(versionedSchema: LibrarySchemaV2.self)
         let configuration = ModelConfiguration(schema: schema, url: root.appendingPathComponent("Shelf.store"),
                                                cloudKitDatabase: .none)
-        let container = try ModelContainer(for: schema, configurations: configuration)
+        let container = try ModelContainer(for: schema, migrationPlan: LibraryMigration.self, configurations: configuration)
         context = ModelContext(container)
         context.autosaveEnabled = false
         let records = try context.fetch(FetchDescriptor<LibraryBook>())
         books = Dictionary(uniqueKeysWithValues: records.map { ($0.editionID, $0) })
-        editions = try records.sorted(by: Self.moreRecent).map {
-            try JSONDecoder().decode(Edition.self, from: $0.editionData)
+        let saved = try context.fetch(FetchDescriptor<ReaderLocations>())
+        let byEdition = Dictionary(uniqueKeysWithValues: saved.map { ($0.editionID, $0) })
+        for book in records.sorted(by: Self.moreRecent) {
+            let edition = try JSONDecoder().decode(Edition.self, from: book.editionData)
+            guard edition.id == book.editionID else { throw CocoaError(.fileReadCorruptFile) }
+            let record: ReaderLocations
+            if let existing = byEdition[edition.id] {
+                record = existing
+            } else {
+                record = try ReaderLocations(book: book, edition: edition)
+                context.insert(record)
+            }
+            locations[edition.id] = try BookLocations(record: record, edition: edition)
+            editions.append(edition)
         }
         collections = try context.fetch(FetchDescriptor<ShelfCollection>())
+        if context.hasChanges { try save() }
         sortCollections()
         recoverFiles()
     }
@@ -133,7 +152,7 @@ final class LibraryStore {
 
     private func save() throws {
         do {
-            try context.save()
+            try saveContext(context)
         } catch {
             context.rollback()
             throw error
@@ -151,22 +170,90 @@ final class LibraryStore {
             ?? root.appendingPathComponent("unavailable", isDirectory: true))
     }
 
-    func position(in edition: Edition) -> Int { books[edition.id]?.position ?? 0 }
-
-    func setPosition(_ index: Int, in edition: Edition) {
-        guard let book = books[edition.id], edition.passages.indices.contains(index),
-              index != book.position else { return }
-        change { book.position = index }
+    func positionRecovery(in edition: Edition) -> AnchorRecovery? {
+        guard let state = locations[edition.id] else { return nil }
+        return state.recovery(for: state.position, target: .position)
     }
 
-    func bookmarks(in edition: Edition) -> [Int] { books[edition.id]?.bookmarks ?? [] }
+    func bookmarkRecoveries(in edition: Edition) -> [AnchorRecovery] {
+        guard let state = locations[edition.id] else { return [] }
+        return state.bookmarks.map { state.recovery(for: $0, target: .bookmark) }
+    }
+
+    func recoveryChapters(in edition: Edition) -> [BookChapter] {
+        guard let state = locations[edition.id] else { return [] }
+        return state.edition.chapters.filter { state.verifiedStart(for: $0) != nil }
+    }
+
+    /// Legacy callers need an Int for display. An unresolved preview at zero
+    /// cannot overwrite the saved location through setPosition.
+    func position(in edition: Edition) -> Int { positionRecovery(in: edition)?.resolution.index ?? 0 }
+
+    @discardableResult
+    func setPosition(_ index: Int, in edition: Edition) -> Bool {
+        guard let state = locations[edition.id],
+              edition.passages.indices.contains(index), state.edition.passages.indices.contains(index),
+              edition.passages[index].anchor == state.edition.passages[index].anchor,
+              state.resolve(state.position) != .unresolved else { return false }
+        let next = SavedBookLocation.anchor(state.edition.passages[index].anchor)
+        if next == state.position { return true }
+        guard state.resolve(next) == .exact(index) else { return false }
+        do {
+            try savePosition(next, in: state)
+            return true
+        } catch {
+            message = "Your reading position could not be saved. Please try again."
+            return false
+        }
+    }
+
+    private func savePosition(_ next: SavedBookLocation, in state: BookLocations) throws {
+        state.record.positionData = try JSONEncoder().encode(next)
+        try save()
+        state.position = next
+    }
+
+    func bookmarks(in edition: Edition) -> [Int] {
+        Set(bookmarkRecoveries(in: edition).compactMap { $0.resolution.index }).sorted()
+    }
 
     func toggleBookmark(_ index: Int, in edition: Edition) {
-        guard let book = books[edition.id], edition.passages.indices.contains(index) else { return }
-        change {
-            if book.bookmarks.contains(index) { book.bookmarks.removeAll { $0 == index } }
-            else { book.bookmarks = (book.bookmarks + [index]).sorted() }
+        guard let state = locations[edition.id], edition.passages.indices.contains(index), state.edition.passages.indices.contains(index),
+              edition.passages[index].anchor == state.edition.passages[index].anchor else { return }
+        let location = SavedBookLocation.anchor(state.edition.passages[index].anchor)
+        guard state.resolve(location) == .exact(index) else { return }
+        var next = state.bookmarks.filter { state.resolve($0).index != index }
+        if next.count == state.bookmarks.count { next.append(location) }
+        do { try saveBookmarks(next, in: state) }
+        catch { message = "Your bookmarks could not be saved. Please try again." }
+    }
+
+    private func saveBookmarks(_ next: [SavedBookLocation], in state: BookLocations) throws {
+        state.record.bookmarkData = try JSONEncoder().encode(next)
+        try save()
+        state.bookmarks = next
+    }
+
+    /// Revalidates the selected chapter and the unresolved item at commit time.
+    /// Confirming a bookmark repairs that bookmark independently of progress.
+    @discardableResult
+    func confirmChapter(_ chapter: BookChapter, for recovery: AnchorRecovery, in edition: Edition) throws -> Int {
+        guard let state = locations[edition.id], recovery.editionID == edition.id,
+              recovery.resolution == .unresolved, state.resolve(recovery.location) == .unresolved,
+              state.edition.chapters.contains(chapter), let index = state.verifiedStart(for: chapter) else {
+            throw LibraryError.staleRecovery
         }
+        let anchor = SavedBookLocation.anchor(state.edition.passages[index].anchor)
+        switch recovery.target {
+        case .position:
+            guard state.position == recovery.location else { throw LibraryError.staleRecovery }
+            try savePosition(anchor, in: state)
+        case .bookmark:
+            guard state.bookmarks.contains(recovery.location) else { throw LibraryError.staleRecovery }
+            let others = state.bookmarks.filter { $0 != recovery.location && state.resolve($0).index != index }
+            try saveBookmarks(others + [anchor], in: state)
+        }
+        return index
     }
 
     func voice(in edition: Edition) -> String? { books[edition.id]?.voice }
@@ -243,8 +330,10 @@ final class LibraryStore {
             collection.editionIDs.removeAll { $0 == edition.id }
         }
         let bookDirectoryID = book.directoryID
+        if let state = locations[edition.id] { context.delete(state.record) }
         context.delete(book)
         try save()
+        locations.removeValue(forKey: edition.id)
         books.removeValue(forKey: edition.id)
         editions.removeAll { $0.id == edition.id }
         clearTemporaryFile(directory(bookDirectoryID))
@@ -277,11 +366,15 @@ final class LibraryStore {
             throw LibraryError.incompleteImport
         }
         let book = try LibraryBook(edition: edition, directoryID: id)
+        let record = try ReaderLocations(book: book, edition: edition)
+        let state = try BookLocations(record: record, edition: edition)
         try FileManager.default.moveItem(at: stage, to: destination)
         context.insert(book)
+        context.insert(record)
         do { try save() }
         catch { throw LibraryError.importSave }
         committed = true
+        locations[edition.id] = state
         books[edition.id] = book
         editions.insert(edition, at: 0)
         return (edition, false)

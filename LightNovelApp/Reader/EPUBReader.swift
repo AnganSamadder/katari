@@ -854,8 +854,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 throw PlaceError.unavailable
             }
             let previous = player?.position ?? store.position(in: edition)
-            store.setPosition(index, in: edition)
-            guard store.position(in: edition) == index else {
+            guard store.setPosition(index, in: edition) else {
                 notice = "Your reading position could not be saved."
                 return
             }
@@ -938,8 +937,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter)
         guard navigator === reader else { return }
         let previous = player?.position ?? store.position(in: edition)
-        if restored { store.setPosition(target, in: edition) }
-        guard restored, store.position(in: edition) == target else {
+        guard restored, store.setPosition(target, in: edition) else {
             if restored || changedChapter, let browsedLocation, follow.attachment == attachment {
                 await restoreBrowsePosition(browsedLocation, in: reader, attachment: attachment)
                 guard navigator === reader else { return }

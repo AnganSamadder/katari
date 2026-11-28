@@ -8,6 +8,8 @@ struct ShelfView: View {
     @State private var picking = false
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
+    @State private var recovery: ResumeRecovery?
+    @State private var confirmedRecovery: ResumeRecovery?
     @State private var listening: Edition?
     @State private var listenPlayer: PlaybackCoordinator?
     @State private var details: Edition?
@@ -61,6 +63,18 @@ struct ShelfView: View {
         }
         .fullScreenCover(item: $reading) { destination in
             EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position)
+        }
+        .sheet(item: $recovery, onDismiss: {
+            guard let request = confirmedRecovery else { return }
+            confirmedRecovery = nil
+            open(request.edition, listen: request.listen)
+        }) { request in
+            NavigationStack {
+                RecoverySheet(store: store, edition: request.edition, recovery: request.location) { _ in
+                    confirmedRecovery = request
+                    recovery = nil
+                }
+            }
         }
         .sheet(item: $listening, onDismiss: {
             listenPlayer?.close()
@@ -187,17 +201,27 @@ struct ShelfView: View {
             .accessibilityIdentifier("shelf.book-details")
             .accessibilityHint("Book details")
             Button("Read", systemImage: "book") {
-                reading = ReaderDestination(edition: edition, position: store.position(in: edition))
+                open(edition, listen: false)
             }
                 .accessibilityIdentifier("shelf.read")
                 .buttonStyle(.bordered)
             if !edition.passages.isEmpty {
-                Button("Listen", systemImage: "headphones") { listening = edition }
+                Button("Listen", systemImage: "headphones") { open(edition, listen: true) }
                     .accessibilityIdentifier("shelf.listen")
                     .buttonStyle(.bordered)
             }
         }
         .id(edition.id)
+    }
+
+    private func open(_ edition: Edition, listen: Bool) {
+        if let location = store.positionRecovery(in: edition), location.resolution == .unresolved {
+            recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
+        } else if listen {
+            listening = edition
+        } else {
+            reading = ReaderDestination(edition: edition, position: store.position(in: edition))
+        }
     }
 
     private var resultsSheet: some View {
