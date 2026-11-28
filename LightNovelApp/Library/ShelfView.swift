@@ -6,6 +6,7 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
+    @State private var reading: Edition?
     @State private var listening: Edition?
     @State private var details: Edition?
     @State private var collectionEditor: CollectionEditor?
@@ -56,6 +57,7 @@ struct ShelfView: View {
                 if !Self.isCancellation(failure) { error = "Files could not provide the selected EPUBs. Choose them again." }
             }
         }
+        .fullScreenCover(item: $reading) { edition in EPUBReader(edition: edition, store: store) }
         .sheet(item: $listening) { edition in PlaybackPanel(edition: edition, store: store) }
         .sheet(item: $details) { edition in
             BookDetails(store: store, edition: edition, remove: {
@@ -168,6 +170,9 @@ struct ShelfView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("shelf.book-details")
             .accessibilityHint("Book details")
+            Button("Read", systemImage: "book") { reading = edition }
+                .accessibilityIdentifier("shelf.read")
+                .buttonStyle(.bordered)
             if !edition.passages.isEmpty {
                 Button("Listen", systemImage: "headphones") { listening = edition }
                     .accessibilityIdentifier("shelf.listen")

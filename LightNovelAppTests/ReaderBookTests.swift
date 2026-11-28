@@ -1,0 +1,45 @@
+import UIKit
+import XCTest
+@testable import LightNovelApp
+
+@MainActor
+final class ReaderBookTests: XCTestCase {
+    func testRetryReadingCopyAndRestoreSavedChapter() async throws {
+        let source = try XCTUnwrap(Bundle.main.url(forResource: "LanternFerry", withExtension: "epub"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = EditionFiles(directory: directory)
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let saved = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote.contains("Mira unfolded") })
+        let misplaced = directory.appendingPathComponent("misplaced.epub")
+        try FileManager.default.moveItem(at: files.rendition, to: misplaced)
+        let reader = ReaderBook()
+        let failed = await reader.open(edition: edition, files: files, position: saved)
+        XCTAssertFalse(failed)
+        XCTAssertTrue(reader.openFailed)
+        XCTAssertNil(reader.navigator)
+
+        try FileManager.default.moveItem(at: misplaced, to: files.rendition)
+        try FileManager.default.removeItem(at: files.original)
+        let opened = await reader.open(edition: edition, files: files, position: saved)
+        XCTAssertTrue(opened)
+        XCTAssertFalse(reader.openFailed)
+        let navigator = try XCTUnwrap(reader.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = navigator
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < deadline {
+            let actual = try? await navigator.evaluateJavaScript("document.body.innerText").get() as? String
+            if actual?.contains(edition.passages[saved].anchor.quote) == true { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Readium did not display the chapter containing the saved passage")
+    }
+}
