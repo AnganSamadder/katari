@@ -65,7 +65,7 @@ actor EPUBImporter {
                               chapters: chapters, passages: timeline.passages, artwork: timeline.artwork)
         try await finish(edition, rendition: rendition)
         #if os(iOS)
-        try await validateReadium(files.rendition, chapters: chapters)
+        _ = try await Self.openRendition(files.rendition, chapters: chapters)
         #endif
         try Task.checkCancellation()
         return edition
@@ -108,16 +108,18 @@ actor EPUBImporter {
     }
 
     #if os(iOS)
-    private func validateReadium(_ url: URL, chapters: [BookChapter]) async throws {
+    static func openRendition(_ url: URL, chapters: [BookChapter]) async throws -> Publication {
         guard let file = FileURL(url: url) else { throw EPUBImportError.malformed }
         let client = DefaultHTTPClient()
         let retriever = AssetRetriever(httpClient: client)
         let parser = DefaultPublicationParser(httpClient: client, assetRetriever: retriever, pdfFactory: DefaultPDFDocumentFactory())
         let asset = try await retriever.retrieve(url: file).get()
         let publication = try await PublicationOpener(parser: parser).open(asset: asset, allowUserInteraction: false).get()
-        guard !publication.isRestricted, publication.readingOrder.map(\.href) == chapters.map(\.href) else {
+        guard publication.baseURL == nil, publication.metadata.layout != .fixed, !publication.isRestricted,
+              publication.readingOrder.map(\.href) == chapters.map(\.href) else {
             throw EPUBImportError.malformed
         }
+        return publication
     }
     #endif
 }
