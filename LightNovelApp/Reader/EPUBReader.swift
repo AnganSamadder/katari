@@ -41,6 +41,25 @@ struct EPUBReader: View {
                     ProgressView("Opening book…")
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let player = book.player {
+                    HStack {
+                        Text(edition.passages[player.position].anchor.quote)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
+                            .accessibilityIdentifier("reader.narrationPassage")
+                        Button(book.follow.active ? "Following audio" : "Follow audio") { book.followAudio() }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityIdentifier("reader.follow")
+                            .disabled(book.follow.active || book.changingChapter || book.savingPlace)
+                    }
+                    .padding(.horizontal)
+                    .frame(minHeight: 44)
+                    .background(.bar)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if let message = book.follow.message ?? book.player?.message {
                     Text(message).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
@@ -54,18 +73,6 @@ struct EPUBReader: View {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
                     }
                 }
-                if let player = book.player {
-                    ToolbarItem(placement: .principal) {
-                        VStack {
-                            Text(store.title(for: edition)).font(.headline)
-                            Text(edition.passages[player.position].anchor.quote)
-                                .font(.caption)
-                                .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
-                                .accessibilityIdentifier("reader.narrationPassage")
-                        }
-                        .lineLimit(1)
-                    }
-                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Read Here") { choose(.read) }
                         .accessibilityHint("Pause and save a sentence near the center of the page.")
@@ -73,12 +80,6 @@ struct EPUBReader: View {
                         .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                     Spacer()
                     if let player = book.player {
-                        Button("Follow audio", systemImage: "scope") { book.followAudio() }
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier("reader.follow")
-                            .accessibilityLabel(book.follow.active ? "Following audio" : "Follow audio")
-                            .disabled(book.follow.active || book.changingChapter || book.savingPlace)
-                        Spacer()
                         Button(player.isPlaying ? "Pause" : "Resume",
                                systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
                             if player.isPlaying { player.pause() } else { player.play() }
