@@ -1460,7 +1460,7 @@ extension EPUBImportTests {
 extension EPUBImportTests {
     @MainActor func testSharedRubyHighlightFollowsTheIndexedPronunciation() async throws {
         let chapter = """
-            <html><body><p id="line">🚢<ruby>海だ。空<rt>  <span>マリ</span>ン。 <em>スカ</em>イ  </rt>色<rt>いろ</rt></ruby>だ。後。</p>
+            <html><body><p id="line">🚢<ruby>海だ。空<rt>  <span>マリ</span>ン。&#13;&#10;<em>スカ</em>イ  </rt>色<rt>いろ</rt></ruby>だ。後。</p>
             <p><ruby>夜だ。朝だ。<rt data-katari-reading-parts="0:3:0:2">よあけ。</rt></ruby></p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)], demo: "LanternFerryJA")
@@ -1473,7 +1473,8 @@ extension EPUBImportTests {
         guard indexed.count == 3 else { return }
         let root = try parseEPUBXML(document)
         let annotations = root.descendants("rt")
-        XCTAssertEqual(annotations.compactMap { $0.attributes["data-katari-reading-parts"] }, ["0:5:2:4 5:4:7:3"])
+        XCTAssertEqual(annotations.first?.text, "  マリン。\r\nスカイ  ")
+        XCTAssertEqual(annotations.compactMap { $0.attributes["data-katari-reading-parts"] }, ["0:5:2:4 5:4:8:3"])
 
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
         let navigation = EPUBTestNavigation()
@@ -1503,8 +1504,13 @@ extension EPUBImportTests {
               const r = range.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
             })
             """
-        for mode in ["vertical-rl", "horizontal-tb"] {
-            _ = try await web.evaluateJavaScript("line.style.writingMode = '\(mode)'")
+        for (mode, indent) in [("vertical-rl", 0), ("horizontal-tb", 0), ("vertical-rl", 130), ("horizontal-tb", 130)] {
+            // A hanging first line can put visible ruby outside its paragraph’s background.
+            _ = try await web.evaluateJavaScript("""
+                line.style.writingMode = '\(mode)';
+                line.style.marginInlineStart = '\(indent + 10)px';
+                line.style.textIndent = '\(-indent)px';
+                """)
             try await mark(2)
             let inactive = try await glyphImages(in: web, boxes: boxes)
             guard inactive.count == 2 else { return XCTFail("Expected both parts of the publisher reading") }

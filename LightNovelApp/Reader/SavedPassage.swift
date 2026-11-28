@@ -29,6 +29,18 @@ enum SavedPassage {
           background-color: Highlight !important;
         }
         [data-katari-ruby-bands] {
+          position: relative !important;
+          isolation: isolate;
+        }
+        :root [data-katari-ruby-bands]::before {
+          content: "";
+          position: absolute;
+          pointer-events: none;
+          z-index: -1;
+          top: var(--katari-ruby-top);
+          left: var(--katari-ruby-left);
+          width: var(--katari-ruby-width);
+          height: var(--katari-ruby-height);
           background-image: var(--katari-ruby-images) !important;
           background-size: var(--katari-ruby-sizes) !important;
           background-position: var(--katari-ruby-positions) !important;
@@ -179,13 +191,25 @@ enum SavedPassage {
           }
           const block = matches[0];
           let observer, preferences;
+          const hadStyle = block.hasAttribute("style");
           function paintBands() {
             const box = block.getBoundingClientRect();
             const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            // A hanging line may extend outside the paragraph. The paint layer covers the actual ink.
+            let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+            for (const r of rects) {
+              left = Math.min(left, r.left); top = Math.min(top, r.top);
+              right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom);
+            }
+            if (!rects.length) left = right = top = bottom = 0;
+            block.style.setProperty("--katari-ruby-left", `${left - box.left - block.clientLeft + block.scrollLeft}px`);
+            block.style.setProperty("--katari-ruby-top", `${top - box.top - block.clientTop + block.scrollTop}px`);
+            block.style.setProperty("--katari-ruby-width", `${right - left}px`);
+            block.style.setProperty("--katari-ruby-height", `${bottom - top}px`);
             const tint = "color-mix(in srgb, Highlight 55%, transparent)";
             block.style.setProperty("--katari-ruby-images", rects.map(() => `linear-gradient(${tint}, ${tint})`).join(","));
             block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
-            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-box.left}px ${r.top-box.top}px`).join(","));
+            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-left}px ${r.top-top}px`).join(","));
           }
           if (partial.length) {
             block.setAttribute("data-katari-ruby-bands", "");
@@ -208,7 +232,10 @@ enum SavedPassage {
               window.removeEventListener("resize", paintBands);
               document.fonts.removeEventListener("loadingdone", paintBands);
               block.removeAttribute("data-katari-ruby-bands");
-              for (const property of ["images","sizes","positions"]) block.style.removeProperty("--katari-ruby-" + property);
+              for (const property of ["left","top","width","height","images","sizes","positions"]) {
+                block.style.removeProperty("--katari-ruby-" + property);
+              }
+              if (!hadStyle && !block.style.length) block.removeAttribute("style");
             }
             window.katariClearRubyPaint = null;
           };
