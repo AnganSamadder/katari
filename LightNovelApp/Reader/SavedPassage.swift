@@ -28,7 +28,13 @@ enum SavedPassage {
           color: HighlightText !important;
           background-color: Highlight !important;
         }
-        katari-ruby-base { all: unset !important; }
+        [data-katari-ruby-bands] {
+          background-image: var(--katari-ruby-images) !important;
+          background-size: var(--katari-ruby-sizes) !important;
+          background-position: var(--katari-ruby-positions) !important;
+          background-repeat: no-repeat !important;
+          background-origin: border-box !important;
+        }
         """
 
     @MainActor
@@ -109,11 +115,12 @@ enum SavedPassage {
         })()
         """#
     }
-    // WebKit skips custom highlights on text directly inside ruby. Paint a whole ruby group
-    // with its reading, or give just the active raw base an inline parent for a partial range.
+
+    // WebKit skips custom highlights on raw ruby bases. A complete group can take the
+    // system highlight colors. For a partial base, paint its range behind the original text.
     private static let paintRuby = """
-        const state = window.katariRubyFocus ??= {whole: new Set(), parents: new Map()};
-        const whole = new Set(), partial = new Set(), touched = new Set();
+        window.katariClearRubyPaint?.();
+        const touched = new Set();
         for (const range of ranges) {
           let ruby = range.startContainer.parentElement.closest("ruby");
           while (ruby) {
@@ -125,6 +132,7 @@ enum SavedPassage {
           const passage = ranges[0].cloneRange();
           const last = ranges[ranges.length - 1];
           passage.setEnd(last.endContainer, last.endOffset);
+          const whole = new Set();
           for (const ruby of touched) {
             const text = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
             let node, complete = true;
@@ -135,52 +143,50 @@ enum SavedPassage {
                 break;
               }
             }
-            if (complete) whole.add(ruby);
+            if (complete) {
+              whole.add(ruby);
+              ruby.setAttribute("data-katari-ruby-current", "");
+            }
           }
-          for (const range of ranges) {
-            const node = range.startContainer;
-            const parent = state.parents.get(node)?.parentElement ?? node.parentElement;
-            if (parent.localName === "ruby" && !whole.has(parent)) partial.add(node);
-          }
-        }
-        for (const ruby of state.whole) {
-          if (!whole.has(ruby)) ruby.removeAttribute("data-katari-ruby-current");
-        }
-        for (const ruby of whole) {
-          if (!state.whole.has(ruby)) ruby.setAttribute("data-katari-ruby-current", "");
-        }
-        state.whole = whole;
-
-        const remove = [...state.parents.keys()].filter(node => !partial.has(node));
-        const add = [...partial].filter(node => !state.parents.has(node));
-        if (add.length || remove.length) {
-          // Moving a Text node relocates live Range and selection endpoints to its old parent.
-          const pieces = ranges.map(r => [r.startContainer, r.startOffset, r.endOffset]);
-          const selection = getSelection();
-          const endpoint = (node, offset) => node.localName === "katari-ruby-base"
-            ? [node.firstChild, offset ? node.firstChild.length : 0] : [node, offset];
-          const saved = selection.rangeCount && [
-            ...endpoint(selection.anchorNode, selection.anchorOffset), ...endpoint(selection.focusNode, selection.focusOffset)
-          ];
-          for (const node of remove) {
-            state.parents.get(node).replaceWith(node);
-            state.parents.delete(node);
-          }
-          for (const node of add) {
-            const parent = document.createElementNS(document.documentElement.namespaceURI, "katari-ruby-base");
-            node.replaceWith(parent);
-            parent.appendChild(node);
-            state.parents.set(node, parent);
-          }
-          pieces.forEach(([node, start, end], i) => {
-            ranges[i].setStart(node, start);
-            ranges[i].setEnd(node, end);
+          const partial = ranges.filter(r => {
+            const ruby = r.startContainer.parentElement.closest("ruby");
+            return ruby && !whole.has(ruby);
           });
-          if (saved && (selection.anchorNode !== saved[0] || selection.anchorOffset !== saved[1] ||
-                        selection.focusNode !== saved[2] || selection.focusOffset !== saved[3])) {
-            selection.setBaseAndExtent(...saved);
+          const block = matches[0];
+          let observer, preferences;
+          function paintBands() {
+            const box = block.getBoundingClientRect();
+            const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            const tint = "color-mix(in srgb, Highlight 55%, transparent)";
+            block.style.setProperty("--katari-ruby-images", rects.map(() => `linear-gradient(${tint}, ${tint})`).join(","));
+            block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
+            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-box.left}px ${r.top-box.top}px`).join(","));
           }
+          if (partial.length) {
+            block.setAttribute("data-katari-ruby-bands", "");
+            paintBands();
+            observer = new ResizeObserver(paintBands);
+            observer.observe(block);
+            // Readium can change the glyphs inside a fixed-size block without resizing it.
+            preferences = new MutationObserver(paintBands);
+            preferences.observe(document.documentElement, {attributes: true, attributeFilter: ["class", "style"]});
+            block.addEventListener("load", paintBands, true);
+            window.addEventListener("resize", paintBands);
+            document.fonts.addEventListener("loadingdone", paintBands);
+          }
+          window.katariClearRubyPaint = () => {
+            for (const ruby of whole) ruby.removeAttribute("data-katari-ruby-current");
+            if (observer) {
+              observer.disconnect();
+              preferences.disconnect();
+              block.removeEventListener("load", paintBands, true);
+              window.removeEventListener("resize", paintBands);
+              document.fonts.removeEventListener("loadingdone", paintBands);
+              block.removeAttribute("data-katari-ruby-bands");
+              for (const property of ["images","sizes","positions"]) block.style.removeProperty("--katari-ruby-" + property);
+            }
+            window.katariClearRubyPaint = null;
+          };
         }
         """
-
 }

@@ -1377,7 +1377,9 @@ extension EPUBImportTests {
         web.loadHTMLString("""
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <style>\(SavedPassage.stylesheet)
-            #line { margin: 24px; font: 32px serif; } body { margin: 0; }
+            #line { margin: 24px; width: 230px; height: 230px; font: 32px serif; } body { margin: 0; }
+            :root.large #line { font-size: 40px; }
+            ruby > rt:only-child { font-size: 22px; }
             </style><p id="line">前<ruby>夜朝<rt>よあけ</rt></ruby>後</p>
             """, baseURL: nil)
         await fulfillment(of: [navigation.ready], timeout: 10)
@@ -1405,7 +1407,8 @@ extension EPUBImportTests {
             var images: [Data] = []
             for box in try XCTUnwrap(boxes as? [[CGFloat]]) {
                 let config = WKSnapshotConfiguration()
-                config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).integral
+                // Stay inside the glyph box; adjacent base and reading boxes can share a fractional edge.
+                config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1).integral
                 let image = try await web.takeSnapshot(configuration: config)
                 images.append(try XCTUnwrap(image.pngData()))
             }
@@ -1414,6 +1417,7 @@ extension EPUBImportTests {
         for mode in ["horizontal-tb", "vertical-rl"] {
             _ = try await web.evaluateJavaScript("line.style.writingMode = '\(mode)'")
             try await mark("後", at: 3)
+            let bounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
             let plain = try await pixels()
             try await mark("夜朝", at: 1)
             let whole = try await pixels()
@@ -1421,14 +1425,26 @@ extension EPUBImportTests {
             XCTAssertNotEqual(whole[1], plain[1], mode)
             XCTAssertNotEqual(whole[2], plain[2], mode)
             try await mark("朝", at: 2)
+            let partialBounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
+            XCTAssertEqual(partialBounds, bounds, mode)
             let partial = try await pixels()
             XCTAssertEqual(partial[0], plain[0], mode)
             XCTAssertNotEqual(partial[1], plain[1], mode)
             XCTAssertEqual(partial[2], plain[2], mode)
+            _ = try await web.evaluateJavaScript("document.documentElement.classList.add('large')")
+            let enlarged = try await pixels()
+            try await mark("後", at: 3)
+            let enlargedPlain = try await pixels()
+            XCTAssertEqual(enlarged[0], enlargedPlain[0], mode)
+            XCTAssertNotEqual(enlarged[1], enlargedPlain[1], mode)
+            XCTAssertEqual(enlarged[2], enlargedPlain[2], mode)
+            _ = try await web.evaluateJavaScript("document.documentElement.classList.remove('large')")
             _ = try await web.evaluateJavaScript("getSelection().setBaseAndExtent(line.lastChild, 1, base, 1)")
             try await mark("後", at: 3)
             try await mark("朝", at: 2)
             try await mark("後", at: 3)
+            let restoredBounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
+            XCTAssertEqual(restoredBounds, bounds, mode)
             let preserved = try await web.evaluateJavaScript("""
                 getSelection().anchorNode === line.lastChild && getSelection().anchorOffset === 1 &&
                 getSelection().focusNode === base && getSelection().focusOffset === 1 && line.innerHTML === original
