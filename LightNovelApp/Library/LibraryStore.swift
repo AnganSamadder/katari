@@ -250,9 +250,8 @@ final class LibraryStore {
             try savePosition(anchor, in: state)
         case .bookmark:
             guard state.bookmarks.contains(recovery.location) else { throw LibraryError.staleRecovery }
-            var next = state.bookmarks.filter { $0 != recovery.location }
-            if !next.contains(where: { state.resolve($0).index == index }) { next.append(anchor) }
-            try saveBookmarks(next, in: state)
+            let others = state.bookmarks.filter { $0 != recovery.location && state.resolve($0).index != index }
+            try saveBookmarks(others + [anchor], in: state)
         }
         return index
     }

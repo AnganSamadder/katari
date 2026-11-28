@@ -130,6 +130,30 @@ struct AnchorRecoveryTests {
         #expect(confirmed.bookmarks(in: changed) == [0, 1])
     }
 
+    @Test func confirmingBookmarkReplacesContextualMatchWithChosenAnchor() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeV1(position: 2, bookmarks: [1, 19])
+        _ = try open()
+        var changed = edition()
+        changed.passages.swapAt(0, 1)
+        changed.passages[0].anchor.selector = "#new-opening"
+        try replaceEditionIndex(changed)
+        do {
+            let store = try open()
+            let recoveries = store.bookmarkRecoveries(in: changed)
+            #expect(recoveries.contains { $0.resolution == .contextual(0) })
+            let lost = try #require(recoveries.first { $0.resolution == .unresolved })
+            try store.confirmChapter(changed.chapters[0], for: lost, in: changed)
+        }
+        var repeated = changed.passages[0]
+        repeated.anchor.selector = "#echo"
+        changed.passages.append(repeated)
+        try replaceEditionIndex(changed)
+        let reopened = try open()
+        #expect(reopened.bookmarkRecoveries(in: changed).map(\.resolution) == [.exact(0)])
+        #expect(reopened.position(in: changed) == 2)
+    }
+
     @Test func failedBackfillPreservesAllV1RowsAndCanRetry() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeV1(position: 2, bookmarks: [1], corruptSecondBook: true)
