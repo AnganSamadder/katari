@@ -176,7 +176,8 @@ private struct VoiceSelection: View {
         }
         .navigationBarBackButtonHidden(true)
         .onAppear(perform: refreshVoices)
-        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)
+            .receive(on: RunLoop.main)) { _ in
             refreshVoices()
         }
     }
