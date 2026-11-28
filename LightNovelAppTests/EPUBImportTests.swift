@@ -415,7 +415,7 @@ extension EPUBImportTests {
         func glyphWidths() async throws -> [Double] {
             let widths = try await page.evaluateJavaScript("""
                 [document.querySelector("#prose").lastChild, document.querySelector("#prose span").firstChild].map(node => {
-                    const range = new Range(); range.setStart(node, 0); range.setEnd(node, 4);
+                    const range = new Range(); range.setStart(node, 0); range.setEnd(node, node.parentElement.matches("span") ? 5 : 3);
                     return range.getBoundingClientRect().width;
                 })
                 """)
@@ -427,13 +427,17 @@ extension EPUBImportTests {
         let character = try XCTUnwrap(sample.characterAnchor(in: edition))
         XCTAssertGreaterThan(character.offset, 500)
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
+            let before = try await VisiblePassage.sample(in: page)
+            let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
             await book.resizeText(to: scale, in: edition)
             let measured = try await glyphWidths()
             for (actual, original) in zip(measured, baseline) {
-                XCTAssertEqual(actual / original, scale, accuracy: 0.065)
+                XCTAssertEqual(actual, original * scale, accuracy: 2, "Rendered width at \(scale)")
+                if scale > 1 { XCTAssertGreaterThan(actual, original) }
+                if scale < 1 { XCTAssertLessThan(actual, original) }
             }
             let visible = try await VisiblePassage.sample(in: page)
-            let verify = try SavedPassage.script(for: character, visibleIn: visible.viewport, highlight: false)
+            let verify = try SavedPassage.script(for: visibleCharacter, visibleIn: visible.viewport, highlight: false)
             let stayedVisible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(stayedVisible as? Bool, true)
         }

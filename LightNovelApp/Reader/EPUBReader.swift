@@ -372,7 +372,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
         let wasFollowing = follow.active
         if wasFollowing { await follow.detach()?.value }
         guard navigator === reader else { return }
-        let page = VisiblePassage.settledPage(in: reader.view)
+        // A just-finished scroll can leave the presentation layer moving for a few frames.
+        var page = VisiblePassage.settledPage(in: reader.view)
+        for _ in 0..<20 where page == nil {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard navigator === reader, !Task.isCancelled else { return }
+            page = VisiblePassage.settledPage(in: reader.view)
+        }
         var anchor: BookAnchor?
         if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page) {
             anchor = place.characterAnchor(in: edition)
