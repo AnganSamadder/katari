@@ -372,11 +372,19 @@ extension EPUBImportTests {
         let plate = "<html><body><figure><img alt=\"Ferry\" src=\"../Images/landing.jpg\"/></figure></body></html>"
         for index in 0...1 {
             let source = try await variation(["OEBPS/Text/ch\(index + 1).xhtml": Data(plate.utf8)])
-            let edition = try await EPUBImporter().prepare(source: source, in: staging())
+            let directory = try staging()
+            let edition = try await EPUBImporter().prepare(source: source, in: directory)
             let visual = edition.chapters[index]
             XCTAssertTrue(edition.passages.indices.contains(visual.firstPassage))
             XCTAssertNil(edition.spokenStart(for: visual))
-            XCTAssertEqual(edition.spokenStart(for: edition.chapters[1 - index]), 0)
+            let spoken = edition.chapters[1 - index]
+            XCTAssertEqual(edition.spokenStart(for: spoken), 0)
+            #if os(iOS)
+            let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition,
+                                                                  chapters: edition.chapters)
+            let start = await ReaderBook.startingChapter(in: publication, edition: edition, position: 0)
+            XCTAssertEqual(start?.href.string, spoken.href)
+            #endif
         }
     }
 }

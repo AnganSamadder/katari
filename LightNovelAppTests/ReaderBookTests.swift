@@ -25,6 +25,7 @@ final class ReaderBookTests: XCTestCase {
         let opened = await reader.open(edition: edition, files: files, position: saved)
         XCTAssertTrue(opened)
         XCTAssertFalse(reader.openFailed)
+        XCTAssertFalse(reader.ready)
         let navigator = try XCTUnwrap(reader.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -37,7 +38,7 @@ final class ReaderBookTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(12)
         while ContinuousClock.now < deadline {
             let actual = try? await navigator.evaluateJavaScript("document.body.innerText").get() as? String
-            if actual?.contains(edition.passages[saved].anchor.quote) == true { return }
+            if reader.ready, actual?.contains(edition.passages[saved].anchor.quote) == true { return }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTFail("Readium did not display the chapter containing the saved passage")

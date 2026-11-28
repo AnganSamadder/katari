@@ -17,6 +17,9 @@ struct EPUBReader: View {
             Group {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
+                        .overlay {
+                            if !book.ready { ProgressView("Opening book…") }
+                        }
                 } else if book.openFailed {
                     ContentUnavailableView {
                         Label("Couldn’t open the reading copy", systemImage: "book.closed")
@@ -37,7 +40,7 @@ struct EPUBReader: View {
                             Button(chapter.title) { Task { await book.go(to: chapter) } }
                         }
                     }
-                    .disabled(book.navigator == nil || book.changingChapter)
+                    .disabled(!book.ready || book.changingChapter)
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
@@ -64,6 +67,7 @@ private struct ReaderPage: UIViewControllerRepresentable {
 final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var navigator: EPUBNavigatorViewController?
     private(set) var openFailed = false
+    private(set) var ready = false
     private(set) var changingChapter = false
     var notice: String?
     private var rules: WKContentRuleList?
@@ -89,7 +93,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
             let reader = try EPUBNavigatorViewController(
-                publication: publication, initialLocation: Self.start(in: publication, edition: edition, position: position),
+                publication: publication, initialLocation: Self.startingChapter(in: publication, edition: edition, position: position),
                 config: configuration
             )
             rules = restrictions
@@ -102,27 +106,28 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    private static func start(in publication: Publication, edition: Edition, position: Int) -> Locator? {
-        // A new book can open on an illustrated chapter before its first spoken passage.
-        guard position > 0, edition.passages.indices.contains(position) else { return nil }
+    static func startingChapter(in publication: Publication, edition: Edition, position: Int) -> Locator? {
+        guard edition.passages.indices.contains(position) else { return nil }
         let anchor = edition.passages[position].anchor
         guard anchor.version == 1, anchor.editionID == edition.id, let href = AnyURL(string: anchor.href),
               publication.readingOrder.indices.contains(anchor.spineIndex) else { return nil }
         let link = publication.readingOrder[anchor.spineIndex]
         guard link.url().isEquivalentTo(href) else { return nil }
-        return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
-                       locations: .init(otherLocations: ["cssSelector": .string(anchor.selector)]),
-                       text: .init(highlight: anchor.quote))
+        return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml)
     }
 
     func go(to chapter: BookChapter) async {
-        guard let navigator, !changingChapter else { return }
+        guard let navigator, ready, !changingChapter else { return }
         changingChapter = true
         defer { changingChapter = false }
         if let href = AnyURL(string: chapter.href),
            let index = navigator.publication.readingOrder.firstIndexWithHREF(href),
            await navigator.go(to: navigator.publication.readingOrder[index]) { return }
         notice = "This chapter could not be opened."
+    }
+
+    func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        ready = true
     }
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts controller: WKUserContentController) {
