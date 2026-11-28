@@ -45,10 +45,7 @@ final class PlaybackCoordinator {
     convenience init(edition: Edition, store: LibraryStore) {
         self.init(edition: edition, position: store.position(in: edition), output: NativePlaybackOutput()) {
             let language = edition.language.replacingOccurrences(of: "_", with: "-")
-            let code = language.lowercased().split(separator: "-").first
-            let voices = AVSpeechSynthesisVoice.speechVoices().filter {
-                $0.language.lowercased().split(separator: "-").first == code
-            }
+            let voices = Self.compatibleVoices(language: language)
             let preferred = store.voice(in: edition) ?? AVSpeechSynthesisVoice(language: language)?.identifier
             return (voices.first { $0.identifier == preferred }
                     ?? voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
@@ -56,6 +53,22 @@ final class PlaybackCoordinator {
         } savePosition: { store.setPosition($0, in: edition) }
         if let preferredRate = UserDefaults.standard.object(forKey: "audio.rate") as? Double {
             setRate(preferredRate)
+        }
+    }
+
+    static func compatibleVoices(language: String) -> [AVSpeechSynthesisVoice] {
+        let code = language.replacingOccurrences(of: "_", with: "-").lowercased().split(separator: "-").first
+        return AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().split(separator: "-").first == code
+        }
+    }
+
+    func voicePreferenceDidChange() {
+        needsDeviceVoice = false
+        message = nil
+        if isPlaying {
+            pause()
+            play()
         }
     }
 

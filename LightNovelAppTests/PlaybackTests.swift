@@ -9,6 +9,7 @@ final class PlaybackTests: XCTestCase {
         var failActivation = false
         var spoken: [String] = []
         var rates: [Double] = []
+        var voices: [String] = []
         var finished: (@MainActor @Sendable (Bool) -> Void)?
 
         func activate() throws {
@@ -19,7 +20,7 @@ final class PlaybackTests: XCTestCase {
         func stop() { finished = nil }
         func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
             XCTAssertTrue(active)
-            XCTAssertEqual(voiceID, "test-voice")
+            voices.append(voiceID)
             spoken.append(text)
             rates.append(rate)
             self.finished = finished
@@ -66,6 +67,32 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.message, "End of book")
         XCTAssertFalse(output.active)
         XCTAssertEqual(saved, [0, 1, 2])
+    }
+
+    func testChangingVoiceKeepsPassageTimerAndPlaybackIntent() throws {
+        let output = Output()
+        var preferred = "first"
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { preferred }, savePosition: { _ in })
+        player.play()
+        player.sleepAtChapterEnd()
+        let stale = try XCTUnwrap(output.finished)
+        preferred = "second"
+        player.voicePreferenceDidChange()
+        stale(true)
+        XCTAssertEqual(output.voices, ["first", "second"])
+        XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(3))
+        player.pause()
+        preferred = "default"
+        player.voicePreferenceDidChange()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(output.voices.count, 2)
+        player.play()
+        XCTAssertEqual(output.voices.last, "default")
+        player.close()
     }
 
     func testSpeedChangeRestartsOnlyActiveSpeechAndPublishesTheRate() throws {
