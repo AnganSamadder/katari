@@ -1,0 +1,249 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct ShelfView: View {
+    @Bindable var store: LibraryStore
+
+    @State private var picking = false
+    @State private var details: Edition?
+    @State private var collectionEditor: CollectionEditor?
+    @State private var batch: [ImportResult] = []
+    @State private var showingResults = false
+    @State private var pendingDetails: Edition?
+    @State private var importing: String?
+    @State private var error: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                header
+                if store.editions.isEmpty && store.collections.isEmpty {
+                    emptyShelf
+                } else {
+                    organization
+                    if store.visibleEditions.isEmpty {
+                        if store.collectionID == nil && store.searchText.isEmpty {
+                            emptyShelf
+                        } else {
+                            ContentUnavailableView(
+                                store.searchText.isEmpty ? "Empty collection" : "No matching books",
+                                systemImage: store.searchText.isEmpty ? "books.vertical" : "magnifyingglass"
+                            )
+                        }
+                    }
+                    ForEach(store.visibleEditions) { edition in
+                        bookRow(edition)
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .scrollTargetLayout()
+        }
+        .navigationTitle("Shelf")
+        .scrollPosition(id: $store.shelfPosition)
+        .background(colorScheme == .dark
+            ? Color(red: 0.09, green: 0.11, blue: 0.15)
+            : Color(red: 0.96, green: 0.95, blue: 0.91))
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.epub], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): startImport(urls)
+            case .failure(let failure):
+                if !Self.isCancellation(failure) { error = "Files could not provide the selected EPUBs. Choose them again." }
+            }
+        }
+        .sheet(item: $details) { edition in
+            BookDetails(store: store, edition: edition, remove: {
+                try store.remove(edition)
+                details = nil
+            })
+        }
+        .sheet(item: $collectionEditor) { editor in
+            CollectionDetails(store: store, collection: editor.collection)
+        }
+        .sheet(isPresented: $showingResults, onDismiss: {
+            details = pendingDetails
+            pendingDetails = nil
+        }) { resultsSheet }
+        .alert("Library", isPresented: Binding(
+            get: { error != nil || store.message != nil },
+            set: { if !$0 { error = nil; store.dismissMessage() } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? store.message ?? "")
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button("Import EPUB", systemImage: "plus") { picking = true }
+                .buttonStyle(.bordered)
+                .disabled(importing != nil)
+                .accessibilityIdentifier("shelf.import")
+            if let importing {
+                ProgressView { Text("Importing \(importing)") }
+            }
+        }
+    }
+
+    private var emptyShelf: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("No books on your Shelf").font(.title2).fontDesign(.serif)
+            ForEach(["LanternFerry", "LanternFerryJA"], id: \.self) { name in
+                if let url = Bundle.main.url(forResource: name, withExtension: "epub") {
+                    Button(name == "LanternFerry" ? "Try the demo" : "Try the Japanese demo") {
+                        startImport([url])
+                    }
+                    .accessibilityIdentifier(name == "LanternFerry" ? "shelf.demo" : "shelf.demo.japanese")
+                    .disabled(importing != nil)
+                }
+            }
+        }
+    }
+
+    private var organization: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("Search your Shelf", text: $store.searchText)
+                    .textFieldStyle(.roundedBorder)
+                if !store.searchText.isEmpty {
+                    Button("Clear search", systemImage: "xmark.circle.fill") { store.searchText = "" }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack { collectionMenu; sortMenu }
+                VStack(alignment: .leading) { collectionMenu; sortMenu }
+            }
+        }
+    }
+
+    private var sortMenu: some View {
+        Picker("Sort", selection: $store.sort) {
+            ForEach(ShelfSort.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private var collectionMenu: some View {
+        Menu {
+            Button("All Books") { store.collectionID = nil }
+            ForEach(store.collections) { collection in
+                Button(collection.name) { store.collectionID = collection.id }
+            }
+            if let current = store.collections.first(where: { $0.id == store.collectionID }) {
+                Button("Edit Collection") { collectionEditor = CollectionEditor(collection: current) }
+            }
+            Button("New Collection") { collectionEditor = CollectionEditor(collection: nil) }
+        } label: {
+            Label(store.collections.first(where: { $0.id == store.collectionID })?.name ?? "All Books",
+                  systemImage: "books.vertical")
+        }
+    }
+
+    private func bookRow(_ edition: Edition) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Button {
+                details = edition
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(store.title(for: edition)).font(.title2).fontDesign(.serif)
+                        Text(store.author(for: edition)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("shelf.book-details")
+            .accessibilityHint("Book details")
+        }
+        .id(edition.id)
+    }
+
+    private var resultsSheet: some View {
+        NavigationStack {
+            List(batch) { result in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(result.url.lastPathComponent).font(.headline)
+                    Text(result.message).foregroundStyle(.secondary)
+                    if let edition = result.edition, result.duplicate {
+                        Button("View Existing Book") {
+                            pendingDetails = edition
+                            showingResults = false
+                        }
+                    }
+                }
+            }
+            .disabled(importing != nil)
+            .interactiveDismissDisabled(importing != nil)
+            .navigationTitle("Import Results")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingResults = false }.disabled(importing != nil)
+                }
+                if batch.contains(where: { $0.edition == nil }) {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Retry Failed Files") {
+                            let failed = batch.filter { $0.edition == nil }.map(\.url)
+                            startImport(failed, keeping: batch.filter { $0.edition != nil })
+                        }
+                        .disabled(importing != nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as NSError).domain == NSCocoaErrorDomain &&
+            (error as NSError).code == NSUserCancelledError
+    }
+
+    private func startImport(_ urls: [URL], keeping: [ImportResult] = []) {
+        guard let first = urls.first, importing == nil else { return }
+        importing = first.lastPathComponent
+        Task {
+            defer { importing = nil }
+            var results = keeping
+            for url in urls {
+                importing = url.lastPathComponent
+                do {
+                    let (edition, duplicate) = try await store.importBook(url)
+                    results.append(ImportResult(url: url, edition: edition, duplicate: duplicate,
+                                                message: duplicate ? "Already on your Shelf." : "Added to your Shelf."))
+                } catch where Self.isCancellation(error) {
+                    continue
+                } catch {
+                    let message = (error as? LocalizedError)?.errorDescription
+                        ?? "Could not import this EPUB. Check that the file is available and try again."
+                    results.append(ImportResult(url: url, message: message))
+                }
+            }
+            batch = results
+            showingResults = !results.isEmpty
+        }
+    }
+}
+
+private struct CollectionEditor: Identifiable {
+    let id = UUID()
+    let collection: ShelfCollection?
+}
+
+private struct ImportResult: Identifiable {
+    let id = UUID()
+    let url: URL
+    var edition: Edition?
+    var duplicate = false
+    let message: String
+}

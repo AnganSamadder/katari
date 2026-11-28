@@ -1,0 +1,136 @@
+import SwiftUI
+
+@MainActor
+struct BookDetails: View {
+    let store: LibraryStore
+    let edition: Edition
+    let remove: () throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var author = ""
+    @State private var series = ""
+    @State private var confirmRemoval = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Language", value: edition.language)
+                    LabeledContent("Edition", value: edition.id)
+                        .font(.footnote)
+                }
+                Section("Display Metadata") {
+                    TextField("Title", text: $title)
+                    TextField("Author", text: $author)
+                    TextField("Series", text: $series)
+                    Button("Save Metadata") {
+                        store.updateMetadata(for: edition, title: title, author: author, series: series)
+                    }
+                }
+                if !store.collections.isEmpty {
+                    Section("Collections") {
+                        ForEach(store.collections) { collection in
+                            Toggle(collection.name, isOn: Binding(
+                                get: { collection.editionIDs.contains(edition.id) },
+                                set: { _ in store.toggleMembership(edition, in: collection) }
+                            ))
+                        }
+                    }
+                }
+                Section {
+                    Button("Remove Book", role: .destructive) { confirmRemoval = true }
+                }
+            }
+            .navigationTitle(store.title(for: edition))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .onAppear {
+                title = store.title(for: edition)
+                author = store.author(for: edition)
+                series = store.series(for: edition)
+            }
+            .confirmationDialog("Remove \(store.title(for: edition))?", isPresented: $confirmRemoval,
+                                titleVisibility: .visible) {
+                Button("Remove Book", role: .destructive) {
+                    do { try remove() }
+                    catch { self.error = "The book could not be removed. Please try again." }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This deletes the imported EPUB, its reading position, bookmarks, local edits, voice override, and collection memberships. The source file in Files is kept.")
+            }
+            .alert("Library", isPresented: Binding(
+                get: { error != nil || store.message != nil },
+                set: { if !$0 { error = nil; store.dismissMessage() } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? store.message ?? "")
+            }
+        }
+    }
+}
+
+@MainActor
+struct CollectionDetails: View {
+    let store: LibraryStore
+    let collection: ShelfCollection?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var confirming = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $name)
+                if collection != nil {
+                    Button("Delete Collection", role: .destructive) { confirming = true }
+                }
+            }
+            .navigationTitle(collection == nil ? "New Collection" : "Edit Collection")
+            .onAppear { name = collection?.name ?? "" }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        do {
+                            try store.saveCollection(collection, name: name)
+                            dismiss()
+                        } catch {
+                            self.error = (error as? LocalizedError)?.errorDescription
+                                ?? "The collection could not be saved. Please try again."
+                        }
+                    }
+                }
+            }
+            .confirmationDialog("Delete Collection?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Delete Collection", role: .destructive) {
+                    if let collection {
+                        do {
+                            try store.deleteCollection(collection)
+                            dismiss()
+                        } catch {
+                            self.error = "The collection could not be deleted. Please try again."
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The books in this collection will stay on your Shelf.")
+            }
+            .alert("Collection", isPresented: Binding(
+                get: { error != nil },
+                set: { if !$0 { error = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? "")
+            }
+        }
+    }
+}

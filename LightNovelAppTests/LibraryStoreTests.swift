@@ -1,0 +1,169 @@
+import Foundation
+import XCTest
+@testable import LightNovelApp
+
+final class LibraryStoreTests: XCTestCase {
+    @MainActor
+    func testDuplicateAndRelaunchPreserveReaderDataAndOrder() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try await exerciseDuplicateImport(at: root)
+
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.editions.map(\.id), ["Ferry", "Harbor"])
+        XCTAssertEqual(reopened.bookmarks(in: original), [1])
+        XCTAssertEqual(reopened.position(in: original), 1)
+        XCTAssertEqual(reopened.voice(in: original), "local-voice")
+        XCTAssertEqual(reopened.title(for: original), "Lantern Ferry")
+        XCTAssertEqual(reopened.collections.first?.editionIDs, ["Ferry"])
+        XCTAssertEqual(try Data(contentsOf: reopened.files(for: original).original), Data("Ferry".utf8))
+    }
+
+    @MainActor
+    private func exerciseDuplicateImport(at root: URL) async throws -> Edition {
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        let original = try await store.importBook(source("Ferry")).edition
+        store.setPosition(1, in: original)
+        store.toggleBookmark(1, in: original)
+        store.setVoice("local-voice", in: original)
+        store.updateMetadata(for: original, title: "Lantern Ferry", author: "Smith", series: "Crossings")
+        try store.saveCollection(nil, name: "Favorites")
+        let collection = try XCTUnwrap(store.collections.first)
+        store.toggleMembership(original, in: collection)
+        _ = try await store.importBook(source("Harbor"))
+        let duplicate = try await store.importBook(source("Ferry"))
+        XCTAssertTrue(duplicate.duplicate)
+        XCTAssertEqual(duplicate.edition, original)
+        XCTAssertEqual(store.editions.map(\.id), ["Harbor", "Ferry"])
+        store.markOpened(original)
+        return original
+    }
+
+    @MainActor
+    func testFailedAndCanceledFilesDoNotUndoSuccessfulImports() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        for name in ["Ferry", "Broken", "Canceled", "Harbor"] {
+            do {
+                let result = try await store.importBook(source(name))
+                XCTAssertTrue(["Ferry", "Harbor"].contains(result.edition.id))
+            } catch is CancellationError {
+                XCTAssertEqual(name, "Canceled")
+            } catch {
+                XCTAssertEqual(name, "Broken")
+            }
+        }
+        XCTAssertEqual(store.editions.map(\.id), ["Harbor", "Ferry"])
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .contains { $0.hasPrefix("stage-") })
+    }
+
+    @MainActor
+    func testRetryAfterSourceIsRepairedKeepsEarlierImport() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root.appendingPathComponent("Library"), importer: EPUBImporter())
+        let english = try XCTUnwrap(Bundle.main.url(forResource: "LanternFerry", withExtension: "epub"))
+        let japanese = try XCTUnwrap(Bundle.main.url(forResource: "LanternFerryJA", withExtension: "epub"))
+        let retryURL = root.appendingPathComponent("Retry.epub")
+        try Data("Unreadable EPUB".utf8).write(to: retryURL)
+        let first = try await store.importBook(english)
+        do {
+            _ = try await store.importBook(retryURL)
+            XCTFail("Damaged EPUB unexpectedly imported")
+        } catch is EPUBImportError {}
+        XCTAssertEqual(store.editions, [first.edition])
+        try Data(contentsOf: japanese).write(to: retryURL)
+        let retried = try await store.importBook(retryURL)
+        XCTAssertFalse(retried.duplicate)
+        XCTAssertEqual(store.editions, [retried.edition, first.edition])
+        let duplicate = try await store.importBook(retryURL)
+        XCTAssertTrue(duplicate.duplicate)
+        XCTAssertEqual(store.editions.count, 2)
+    }
+
+    @MainActor
+    func testSearchSortCollectionDeletionAndBookRemoval() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        let original = try await store.importBook(source("Ferry")).edition
+        let other = try await store.importBook(source("Harbor")).edition
+        store.updateMetadata(for: original, title: "A Ferry", author: "Zed", series: "Crossings")
+        store.searchText = "crossings"
+        XCTAssertEqual(store.visibleEditions, [original])
+        store.searchText = ""
+        store.sort = .title
+        XCTAssertEqual(store.visibleEditions, [original, other])
+        store.sort = .author
+        XCTAssertEqual(store.visibleEditions, [other, original])
+
+        try store.saveCollection(nil, name: "Favorites")
+        let collection = try XCTUnwrap(store.collections.first)
+        store.toggleMembership(original, in: collection)
+        store.collectionID = collection.id
+        XCTAssertEqual(store.visibleEditions, [original])
+        try store.deleteCollection(collection)
+        XCTAssertNil(store.collectionID)
+        XCTAssertEqual(store.editions.count, 2)
+        let files = store.files(for: original)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files.original.path))
+        try store.saveCollection(nil, name: "In progress")
+        let remainingCollection = try XCTUnwrap(store.collections.first)
+        store.toggleMembership(original, in: remainingCollection)
+        try store.remove(original)
+        XCTAssertTrue(remainingCollection.editionIDs.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
+        XCTAssertEqual(store.editions, [other])
+    }
+
+    @MainActor
+    func testRelaunchRecoversInterruptedImportAndRemoval() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try await importOne(at: root)
+        let leftovers = try ["stage-", "input-", "book-"].map { prefix in
+            let url = root.appendingPathComponent(prefix + UUID().uuidString)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            return url
+        }
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.editions, [original])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reopened.files(for: original).original.path))
+        for leftover in leftovers {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: leftover.path))
+        }
+    }
+
+    @MainActor
+    private func importOne(at root: URL) async throws -> Edition {
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        return try await store.importBook(source("Ferry")).edition
+    }
+
+    private func testRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        return root
+    }
+
+    private func source(_ name: String) -> URL {
+        URL(fileURLWithPath: "/\(name).epub")
+    }
+
+    private static let prepare: @Sendable (URL, URL) async throws -> Edition = { source, stage in
+        let name = source.deletingPathExtension().lastPathComponent
+        let files = EditionFiles(directory: stage)
+        try Data(name.utf8).write(to: files.original)
+        if name == "Broken" { throw CocoaError(.fileReadCorruptFile) }
+        if name == "Canceled" { throw CancellationError() }
+        try Data(name.utf8).write(to: files.rendition)
+        let passages = (0..<2).map { index in
+            Passage(anchor: BookAnchor(editionID: name, href: "chapter.xhtml", spineIndex: 0,
+                                       selector: "#p", offset: index, length: 1, quote: "a"), spokenText: "a")
+        }
+        return Edition(id: name, title: name, author: "Author", language: "en",
+                       chapters: [], passages: passages, artwork: [])
+    }
+}
