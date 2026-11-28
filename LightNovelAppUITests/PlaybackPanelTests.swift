@@ -23,6 +23,7 @@ final class PlaybackPanelTests: XCTestCase {
         openVoiceSelection()
         let deviceDefault = app.buttons["voice.default"]
         XCTAssertTrue(deviceDefault.isSelected)
+        XCTAssertFalse(toggle.isHittable)
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice.choice.")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         let choice = app.buttons[first.identifier]
@@ -121,6 +122,7 @@ final class PlaybackPanelTests: XCTestCase {
         app.buttons["Device voice"].tap()
         XCTAssertTrue(app.staticTexts["No compatible voices are installed for qaa."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Apply"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Continue reading").count, 1)
         app.buttons["Continue reading"].tap()
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 20))
         app.buttons["Done"].tap()

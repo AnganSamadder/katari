@@ -79,6 +79,7 @@ struct PlaybackPanel: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .accessibilityHidden(choosingVoice)
         .sheet(isPresented: $choosingVoice, onDismiss: {
             if readAfterVoiceSelection, let player {
                 readAfterVoiceSelection = false
