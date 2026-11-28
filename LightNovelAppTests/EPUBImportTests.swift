@@ -1222,3 +1222,38 @@ extension EPUBImportTests {
         XCTAssertEqual(try Data(contentsOf: files.original), try Data(contentsOf: source))
     }
 }
+
+extension EPUBImportTests {
+    func testUnsupportedSVGIllustrationsKeepTheirPlaceWithoutChangingNarration() async throws {
+        let chapter = """
+            <html><body><p>Before.<svg id="map" role="img" title="Ending"><path/></svg> After.</p>
+            <figure><svg id="plan"><desc>The secret destination.</desc></svg>
+            <svg id="key" aria-describedby="legend"><image href="missing.jpg"/></svg>
+            <span hidden="hidden" id="legend">Hidden details.</span>
+            <svg role="presentation"><desc>Decoration.</desc></svg>
+            <span aria-hidden="true"><svg role="img"/></span><svg><path/></svg>
+            <svg alt="" aria-label="Station"><path/></svg></figure></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data("<html><body><p>Home.</p></body></html>".utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let chapterXML = try await archive.read(edition.chapters[0].href)
+        let document = try parseEPUBXML(chapterXML)
+        let markers = document.descendants("span").filter { $0.attributes["role"] == "img" }
+        XCTAssertEqual(markers.compactMap { $0.attributes["id"] }, ["map", "plan", "key"])
+        XCTAssertTrue(markers.allSatisfy { $0.attributes["aria-label"] == "Illustration unavailable" && $0.text.isEmpty })
+        XCTAssertTrue(markers.allSatisfy { $0.attributes["title"] == nil })
+        XCTAssertTrue(document.descendants("svg").isEmpty)
+        XCTAssertEqual(document.descendants("p").first?.text, "Before. After.")
+        XCTAssertEqual(document.descendants("figure").first?.trimmedText, "Station")
+        XCTAssertEqual(edition.passages.map(\.spokenText), ["Before.", "After.", "Station", "Home."])
+        XCTAssertEqual(edition.passages[1].anchor.offset, "Before. ".utf16.count)
+        XCTAssertTrue(edition.artwork.isEmpty)
+        var previousCopy = edition
+        previousCopy.renditionVersion = 2
+        XCTAssertTrue(previousCopy.needsRenditionUpdate)
+        XCTAssertFalse(edition.needsRenditionUpdate)
+    }
+}

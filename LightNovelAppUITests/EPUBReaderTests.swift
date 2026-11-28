@@ -858,9 +858,20 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, paused)
     }
 
+    @MainActor func testUnavailableIllustrationHasAVisibleLabelInTheReader() async throws {
+        let app = try await openMarkerReader(firstChapter: """
+            <p>Before the map.</p><figure><svg role="img"><desc>The secret destination.</desc></svg></figure>
+            <p>After the map.</p>
+            """)
+        let image = app.webViews.images["Illustration unavailable"].firstMatch
+        XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertTrue(app.webViews.staticTexts["After the map."].firstMatch.isHittable)
+    }
+
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
-                                            vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false) async throws -> XCUIApplication {
+                                            vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false,
+                                            firstChapter: String? = nil) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -892,7 +903,7 @@ final class EPUBReaderTests: XCTestCase {
             let id = nestedContents && index == 70 ? " id=\"桟橋\"" : ""
             return "<p\(id)>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
         }
-        try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: lines.joined())
+        try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: firstChapter ?? lines.joined())
         if nestedContents {
             try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs:
                 #"<figure id="plate"><img src="../Images/landing.jpg" alt="Harbor chart"/></figure>"#)
