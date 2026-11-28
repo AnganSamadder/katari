@@ -18,13 +18,20 @@ struct EPUBReader: View {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
                         .overlay {
-                            if !book.ready { ProgressView("Opening book…") }
+                            if !book.ready {
+                                VStack {
+                                    ProgressView("Opening book…")
+                                    Button("Try Again", action: retry)
+                                }
+                                .padding()
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            }
                         }
                 } else if book.openFailed {
                     ContentUnavailableView {
                         Label("Couldn’t open the reading copy", systemImage: "book.closed")
                     } actions: {
-                        Button("Try Again") { attempt += 1 }
+                        Button("Try Again", action: retry)
                     }
                 } else {
                     ProgressView("Opening book…")
@@ -55,6 +62,11 @@ struct EPUBReader: View {
             if opened { store.markOpened(edition) }
         }
     }
+
+    private func retry() {
+        book.close()
+        attempt += 1
+    }
 }
 
 private struct ReaderPage: UIViewControllerRepresentable {
@@ -71,6 +83,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var changingChapter = false
     var notice: String?
     private var rules: WKContentRuleList?
+    private var openingChapter: AnyURL?
+
+    func close() {
+        navigator?.delegate = nil
+        navigator = nil
+        ready = false
+        openFailed = false
+        notice = nil
+        openingChapter = nil
+    }
 
     func open(edition: Edition, files: EditionFiles, position: Int) async -> Bool {
         openFailed = false
@@ -92,10 +114,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
-            let reader = try EPUBNavigatorViewController(
-                publication: publication, initialLocation: Self.startingChapter(in: publication, edition: edition, position: position),
-                config: configuration
-            )
+            let start = Self.startingChapter(in: publication, edition: edition, position: position)
+            openingChapter = start?.href ?? publication.readingOrder.first?.url()
+            let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions
             reader.delegate = self
             navigator = reader
@@ -143,6 +164,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, didFailToLoadResourceAt href: RelativeURL, withError error: ReadError) {
-        notice = "A resource in this reading copy could not be loaded."
+        if !ready, openingChapter?.isEquivalentTo(href) == true {
+            close()
+            openFailed = true
+        } else {
+            notice = "A resource in this reading copy could not be loaded."
+        }
     }
 }
