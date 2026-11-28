@@ -158,6 +158,66 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(try visibleMarkers(in: app).contains(previous))
     }
 
+    @MainActor func testBookmarkUsesCommittedSentenceAndSurvivesRelaunch() async throws {
+        let app = try await openMarkerReader()
+        let chapters = app.buttons["reader.chapters"]
+        func openBookmarks() {
+            XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            chapters.tap()
+            app.buttons["Bookmarks"].tap()
+        }
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+                                                                    "In the morning, Mira unfolded the ticket.")).firstMatch
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        openBookmarks()
+        XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
+        let add = app.buttons["bookmarks.add"]
+        add.tap()
+        let first = app.buttons["bookmarks.passage.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.label.contains("Marker 1 "))
+        XCTAssertFalse(add.isEnabled)
+        app.navigationBars["Bookmarks"].buttons["Done"].tap()
+        app.buttons["reader.readHere"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        openBookmarks()
+        first.tap()
+        let back = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 1 ") })
+        XCTAssertFalse(app.buttons["reader.toggle"].exists)
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(morning.isHittable)
+
+        openBookmarks()
+        first.press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
+        let toggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue(app.staticTexts["reader.narrationPassage"].label.hasPrefix("Marker "))
+        toggle.tap()
+        openBookmarks()
+        first.swipeLeft()
+        app.buttons["Remove bookmark"].tap()
+        XCTAssertTrue(app.staticTexts["No bookmarks"].waitForExistence(timeout: 5))
+        app.navigationBars["Bookmarks"].buttons["Done"].tap()
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        openBookmarks()
+        XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
+    }
+
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
         let app = try await openMarkerReader(markerCount: 2)
         let listen = app.buttons["reader.listenHere"]
