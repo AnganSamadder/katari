@@ -32,10 +32,14 @@ struct PlaybackPanel: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if let player {
-                    transport(for: player)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
+                    VStack(spacing: 0) {
+                        NarrationSpeedMenu(player: player)
+                            .frame(minHeight: 44)
+                        transport(for: player)
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
                 }
             }
             .navigationTitle(store.title(for: edition))
@@ -85,6 +89,22 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
+    }
+}
+
+struct NarrationSpeedMenu: View {
+    let player: PlaybackCoordinator
+
+    var body: some View {
+        Menu("Speed · \(player.rate.formatted())×") {
+            Picker("Narration speed", selection: Binding(get: { player.rate }, set: player.setRate)) {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+                    Text("\(rate.formatted())×").tag(rate)
+                }
+            }
+            .pickerStyle(.inline)
+        }
+        .accessibilityIdentifier("player.speed")
     }
 }
 

@@ -33,10 +33,12 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         synthesizer?.stopSpeaking(at: .immediate)
     }
 
-    func speak(_ text: String, voiceID: String, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(false); return }
         let line = AVSpeechUtterance(string: text)
         line.voice = voice
+        line.rate = min(AVSpeechUtteranceMaximumSpeechRate,
+                        max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(rate)))
         utterance = line
         speechFinished = finished
         synthesizer.speak(line)

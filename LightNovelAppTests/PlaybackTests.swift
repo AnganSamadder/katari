@@ -8,6 +8,7 @@ final class PlaybackTests: XCTestCase {
         var active = false
         var failActivation = false
         var spoken: [String] = []
+        var rates: [Double] = []
         var finished: (@MainActor @Sendable (Bool) -> Void)?
 
         func activate() throws {
@@ -16,10 +17,11 @@ final class PlaybackTests: XCTestCase {
         }
         func deactivate() { active = false }
         func stop() { finished = nil }
-        func speak(_ text: String, voiceID: String, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+        func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
             XCTAssertTrue(active)
             XCTAssertEqual(voiceID, "test-voice")
             spoken.append(text)
+            rates.append(rate)
             self.finished = finished
         }
     }
@@ -64,6 +66,45 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.message, "End of book")
         XCTAssertFalse(output.active)
         XCTAssertEqual(saved, [0, 1, 2])
+    }
+
+    func testSpeedChangeRestartsOnlyActiveSpeechAndPublishesTheRate() throws {
+        let output = Output()
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        defer { player.close() }
+        let info = MPNowPlayingInfoCenter.default()
+        player.setRate(.nan)
+        XCTAssertEqual(player.rate, 1)
+        player.setRate(0.1)
+        XCTAssertFalse(output.active)
+        XCTAssertTrue(output.rates.isEmpty)
+        XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyDefaultPlaybackRate] as? Double, 0.5)
+        player.play()
+        let old = try XCTUnwrap(output.finished)
+        player.setRate(3)
+        old(true)
+        old(false)
+        player.setRate(2)
+        player.setRate(.infinity)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
+        XCTAssertEqual(output.rates, [0.5, 2])
+        XCTAssertEqual(info.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 2)
+        XCTAssertTrue(saved.isEmpty)
+        output.finished?(true)
+        XCTAssertEqual(output.rates.last, 2)
+        XCTAssertEqual(saved, [2])
+        player.pause()
+        player.setRate(1.25)
+        XCTAssertFalse(output.active)
+        player.play()
+        XCTAssertEqual(output.rates.last, 1.25)
+        XCTAssertEqual(player.position, 2)
     }
 
     func testSystemTransportPrivacyBoundariesAndDismissal() throws {

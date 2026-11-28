@@ -6,13 +6,14 @@ protocol PlaybackOutput: AnyObject {
     func activate() throws
     func deactivate()
     func stop()
-    func speak(_ text: String, voiceID: String, finished: @escaping @MainActor @Sendable (Bool) -> Void)
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (Bool) -> Void)
 }
 
 @MainActor @Observable
 final class PlaybackCoordinator {
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
+    private(set) var rate = 1.0
     private(set) var message: String?
     private(set) var needsDeviceVoice = false
 
@@ -44,6 +45,9 @@ final class PlaybackCoordinator {
                     ?? voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
                     ?? voices.first)?.identifier
         } savePosition: { store.setPosition($0, in: edition) }
+        if let preferredRate = UserDefaults.standard.object(forKey: "audio.rate") as? Double {
+            setRate(preferredRate)
+        }
     }
 
     func connectSystem(title: String, privateLockScreen: Bool) {
@@ -78,7 +82,7 @@ final class PlaybackCoordinator {
     private func speak(voiceID: String) {
         generation += 1
         let token = generation
-        output.speak(edition.passages[position].spokenText, voiceID: voiceID) { [weak self] success in
+        output.speak(edition.passages[position].spokenText, voiceID: voiceID, rate: rate) { [weak self] success in
             guard let self, self.generation == token else { return }
             let next = self.position + 1
             if success, self.edition.passages.indices.contains(next) {
@@ -107,6 +111,19 @@ final class PlaybackCoordinator {
         savePosition(index)
         message = nil
         if resume { play() }
+    }
+
+    func setRate(_ value: Double) {
+        guard value.isFinite else { return }
+        let newRate = min(2, max(0.5, value))
+        guard newRate != rate else { return }
+        rate = newRate
+        if isPlaying {
+            pause()
+            play()
+        } else {
+            system?.publish()
+        }
     }
 
     func interrupt() {
