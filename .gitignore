@@ -1,0 +1,6 @@
+.artifacts/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+Config/Local.xcconfig
+.DS_Store
