@@ -464,9 +464,10 @@ extension EPUBImportTests {
         let text = vertical ? "柳の木が並ぶ岸辺を船が通り過ぎていく" : "The ferry passed the willow trees along the shore "
         let prose = String(repeating: text, count: vertical ? 320 : 125) + (vertical ? "。" : ".")
         let small = vertical ? "小さな活字" : "Small print"
+        let block = vertical ? "figure" : "p"
         let html = """
-            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>p {font-size: 24px}</style></head>
-            <body><p id="prose"><span style="font-size: 12px">\(small)</span>\(prose)</p></body></html>
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>#prose {font-size: 24px; line-height: 80px}</style></head>
+            <body><\(block) id="prose"><span style="font-size: 12px">\(small)</span>\(prose)</\(block)></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: vertical ? "LanternFerryJA" : "LanternFerry")
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
@@ -482,7 +483,10 @@ extension EPUBImportTests {
         window.isHidden = false
         defer { book.close(); window.isHidden = true; window.rootViewController = nil }
         let deadline = ContinuousClock.now + .seconds(12)
-        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
+        while (!book.ready || VisiblePassage.settledPage(in: reader.view) == nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertTrue(book.ready)
         let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
         func glyphExtents() async throws -> [Double] {
             let extents = try await page.evaluateJavaScript("""
@@ -506,19 +510,28 @@ extension EPUBImportTests {
         let midpoint = vertical ? "window.scrollTo(-document.documentElement.scrollWidth / 2, 0)"
                                 : "window.scrollTo(0, document.documentElement.scrollHeight / 2)"
         let baseline = try await glyphExtents()
-        _ = try await page.evaluateJavaScript(midpoint)
-        let midpointDeadline = ContinuousClock.now + .seconds(4)
-        var start = try await settledSample()
-        while (start.characterAnchor(in: edition)?.offset ?? 0) < 2000 && ContinuousClock.now < midpointDeadline {
-            _ = try await page.evaluateJavaScript(midpoint)
-            try await Task.sleep(for: .milliseconds(60))
-            start = try await settledSample()
-        }
-        XCTAssertGreaterThan(try XCTUnwrap(start.characterAnchor(in: edition)).offset, 2000)
+        // UIKit can reconcile an opening scroll after WebKit first reports the midpoint.
+        // Begin the reflow only once the same deep character stays in the reading band.
+        let midpointDeadline = ContinuousClock.now + .seconds(5)
+        var lastOffset: Int?
+        var stableSamples = 0
+        repeat {
+            let sample = try await settledSample()
+            if let offset = sample.characterAnchor(in: edition)?.offset, offset > 2000 {
+                stableSamples = offset == lastOffset ? stableSamples + 1 : 1
+                lastOffset = offset
+            } else {
+                stableSamples = 0
+                lastOffset = nil
+                _ = try await page.evaluateJavaScript(midpoint)
+            }
+            try await Task.sleep(for: .milliseconds(80))
+        } while stableSamples < 4 && ContinuousClock.now < midpointDeadline
+        XCTAssertGreaterThanOrEqual(stableSamples, 4, "Expected a settled position deep in the test chapter")
         for scale in [1.1, 0.9, 2.6, 0.8, 1.0] {
             let before = try await settledSample()
             let visibleCharacter = try XCTUnwrap(before.characterAnchor(in: edition))
-            await book.resizeText(to: scale, in: edition)
+            await book.applyTextSetting(.size, value: scale, in: edition)
             let surface = try await page.evaluateJavaScript("getComputedStyle(document.documentElement).backgroundColor")
             XCTAssertEqual(surface as? String, "rgb(241, 227, 203)", "Resizing must preserve the chosen theme")
             let measured = try await glyphExtents()
@@ -531,6 +544,37 @@ extension EPUBImportTests {
             let verify = try SavedPassage.script(for: visibleCharacter, visibleIn: visible.viewport, highlight: false)
             let stayedVisible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(stayedVisible as? Bool, true, "Character \(visibleCharacter.offset) at scale \(scale)")
+        }
+        func lineAdvance() async throws -> Double {
+            let result = try await page.evaluateJavaScript("""
+                (() => {
+                  const range = new Range();
+                  range.selectNodeContents(document.querySelector("#prose").lastChild);
+                  const rects = range.getClientRects();
+                  return Math.abs(rects[3].\(vertical ? "left" : "top") - rects[2].\(vertical ? "left" : "top"));
+                })()
+                """)
+            return try XCTUnwrap(result as? Double)
+        }
+        // Measure real baseline-to-baseline (or column-to-column) distance at a nondefault font size.
+        await book.applyTextSetting(.size, value: 1.3, in: edition)
+        let initialAdvance = try await lineAdvance()
+        XCTAssertGreaterThan(initialAdvance, 20)
+        for spacing in [1.2, 2.2, 1.5] {
+            let before = try await settledSample()
+            let character = try XCTUnwrap(before.characterAnchor(in: edition))
+            await book.applyTextSetting(.lineSpacing, value: spacing, in: edition)
+            let advance = try await lineAdvance()
+            XCTAssertEqual(advance, initialAdvance * spacing / 1.5, accuracy: 1.5)
+            let paletteAndScale = try await page.evaluateJavaScript("""
+                [getComputedStyle(document.documentElement).backgroundColor,
+                 String(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")))]
+                """)
+            XCTAssertEqual(paletteAndScale as? [String], ["rgb(241, 227, 203)", "130"])
+            let after = try await settledSample()
+            let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) at line spacing \(spacing)")
         }
     }
 

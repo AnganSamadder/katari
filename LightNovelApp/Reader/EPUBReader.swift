@@ -24,8 +24,9 @@ struct EPUBReader: View {
     @AppStorage("reading.scale") private var fontScale = 1.0
     @AppStorage("reading.theme") private var theme = ReaderTheme.system
     @Environment(\.colorScheme) private var colorScheme
-    @State private var editingTextSize = false
-    @State private var followingBeforeTextSize = false
+    @AppStorage("reading.leading") private var lineSpacing = 1.5
+    @State private var editingText: ReaderTextSetting?
+    @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -132,9 +133,11 @@ struct EPUBReader: View {
                         } label: {
                             Label("Theme · \(theme.label)", systemImage: "circle.lefthalf.filled")
                         }
-                        Button("Text size", systemImage: "textformat.size") {
-                            followingBeforeTextSize = book.follow.active
-                            editingTextSize = true
+                        ForEach(ReaderTextSetting.allCases) { setting in
+                            Button(setting.title, systemImage: setting.symbol) {
+                                followingBeforeEditing = book.follow.active
+                                editingText = setting
+                            }
                         }
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
@@ -169,14 +172,18 @@ struct EPUBReader: View {
                     .padding(.trailing)
                 }
             }
-            .sheet(isPresented: $editingTextSize, onDismiss: {
-                if followingBeforeTextSize && !book.follow.active { book.followAudio() }
-                followingBeforeTextSize = false
-            }) {
-                ReaderTextSizeSheet(percent: Self.textSizePercent(fontScale)) { scale in
-                    guard scale != fontScale else { return }
-                    fontScale = scale
-                    await book.resizeText(to: scale, in: edition)
+            .sheet(item: $editingText, onDismiss: {
+                if followingBeforeEditing && !book.follow.active { book.followAudio() }
+                followingBeforeEditing = false
+            }) { setting in
+                let current = setting == .size ? fontScale : lineSpacing
+                ReaderTextSheet(setting: setting, tenths: setting.tenths(for: current)) { value in
+                    guard value != current else { return }
+                    switch setting {
+                    case .size: fontScale = value
+                    case .lineSpacing: lineSpacing = value
+                    }
+                    await book.applyTextSetting(setting, value: value, in: edition)
                 }
             }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
@@ -194,7 +201,7 @@ struct EPUBReader: View {
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: openingPosition, fontScale: Double(Self.textSizePercent(fontScale)) / 100)
+                                         position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing)
             if opened { store.markOpened(edition) }
         }
         .onChange(of: theme, initial: true) { _, value in
@@ -218,11 +225,6 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
-    }
-
-    private static func textSizePercent(_ scale: Double) -> Int {
-        guard scale.isFinite else { return 100 }
-        return Int((min(2.6, max(0.8, scale)) * 10).rounded()) * 10
     }
 
     private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {
@@ -253,8 +255,24 @@ struct EPUBReader: View {
     }
 }
 
-private struct ReaderTextSizeSheet: View {
-    @State var percent: Int
+enum ReaderTextSetting: CaseIterable, Identifiable {
+    case size, lineSpacing
+    var id: Self { self }
+    var title: String { self == .size ? "Text size" : "Line spacing" }
+    var symbol: String { self == .size ? "textformat.size" : "line.3.horizontal.decrease" }
+    var range: ClosedRange<Int> { self == .size ? 8...26 : 12...22 }
+    var defaultTenths: Int { self == .size ? 10 : 15 }
+
+    func tenths(for value: Double) -> Int {
+        guard value.isFinite else { return defaultTenths }
+        let bounded = min(Double(range.upperBound) / 10, max(Double(range.lowerBound) / 10, value))
+        return Int((bounded * 10).rounded())
+    }
+}
+
+private struct ReaderTextSheet: View {
+    let setting: ReaderTextSetting
+    @State var tenths: Int
     let apply: (Double) async -> Void
     @State private var applying = false
     @Environment(\.dismiss) private var dismiss
@@ -263,21 +281,22 @@ private struct ReaderTextSizeSheet: View {
         NavigationStack {
             Form {
                 HStack {
-                    Text(Double(percent) / 100, format: .percent)
+                    Text(setting == .size ? (Double(tenths) / 10).formatted(.percent)
+                         : (Double(tenths) / 10).formatted(.number.precision(.fractionLength(1))) + "×")
                         .monospacedDigit()
-                        .accessibilityIdentifier("reader.text-size")
+                        .accessibilityIdentifier(setting == .size ? "reader.text-size" : "reader.line-spacing")
                     Spacer()
-                    Button("Decrease text size", systemImage: "textformat.size.smaller") { percent -= 10 }
-                        .disabled(percent <= 80)
-                    Button("Increase text size", systemImage: "textformat.size.larger") { percent += 10 }
-                        .disabled(percent >= 260)
+                    Button("Decrease \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.smaller" : "minus") { tenths -= 1 }
+                        .disabled(tenths <= setting.range.lowerBound)
+                    Button("Increase \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.larger" : "plus") { tenths += 1 }
+                        .disabled(tenths >= setting.range.upperBound)
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.bordered)
                 .controlSize(.large)
-                Button("Reset text size") { percent = 100 }
+                Button("Reset \(setting.title.lowercased())") { tenths = setting.defaultTenths }
             }
-            .navigationTitle("Text size")
+            .navigationTitle(setting.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -286,7 +305,7 @@ private struct ReaderTextSizeSheet: View {
                     Button("Apply") {
                         applying = true
                         Task {
-                            await apply(Double(percent) / 100)
+                            await apply(Double(tenths) / 10)
                             dismiss()
                         }
                     }
@@ -396,7 +415,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         navigator?.submitPreferences(preferences)
     }
 
-    func resizeText(to scale: Double, in edition: Edition) async {
+    func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
         guard let reader = navigator else { return }
         let wasFollowing = follow.active
         if wasFollowing { await follow.detach()?.value }
@@ -413,33 +432,53 @@ final class ReaderBook: EPUBNavigatorDelegate {
             anchor = place.characterAnchor(in: edition)
         }
         guard navigator === reader else { return }
-        preferences.fontSize = scale
+        let cssProperty: String
+        let expected: Double
+        switch setting {
+        case .size:
+            preferences.fontSize = value
+            cssProperty = "--USER__fontSize"
+            expected = value * 100
+        case .lineSpacing:
+            preferences.lineHeight = value
+            cssProperty = "--USER__lineHeight"
+            expected = value
+        }
         reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
         if let page {
-            let percent = Int((scale * 100).rounded())
-            let applied = "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--USER__fontSize'))"
+            let applied = "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('\(cssProperty)'))"
             for _ in 0..<40 {
                 guard navigator === reader, !Task.isCancelled else { return }
-                if (try? await page.evaluateJavaScript(applied)) as? Int == percent { break }
+                if let actual = try? await page.evaluateJavaScript(applied) as? Double, abs(actual - expected) < 0.001 { break }
                 try? await Task.sleep(for: .milliseconds(25))
             }
             if let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true) {
-                let viewport = "[scrollX, scrollY, innerWidth, innerHeight]"
-                // UIKit can reconcile the old scroll offset after the CSS size change. Verify our move settled.
+                let viewport = "[scrollX, scrollY, innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
+                // WebKit can report the target offset before UIKit commits the new content size.
+                // Confirm both remain settled across consecutive observations of the placed character.
+                var confirmed: (viewport: [Double], contentSize: CGSize)?
                 for _ in 0..<12 {
                     guard navigator === reader, !Task.isCancelled else { return }
                     let placed = try? await page.evaluateJavaScript("(\(script)) ? \(viewport) : null") as? [Double]
+                    let contentSize = page.scrollView.contentSize
                     try? await Task.sleep(for: .milliseconds(60))
-                    if let placed, VisiblePassage.settledPage(in: reader.view) === page,
-                       (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed { break }
+                    guard let placed, (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed,
+                          VisiblePassage.settledPage(in: reader.view) === page,
+                          page.scrollView.contentSize == contentSize else {
+                        confirmed = nil
+                        continue
+                    }
+                    if confirmed?.viewport == placed, confirmed?.contentSize == contentSize { break }
+                    confirmed = (placed, contentSize)
                 }
             }
         }
         if navigator === reader, wasFollowing { followAudio() }
     }
 
-    func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0) async -> Bool {
+    func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0,
+              lineSpacing: Double = 1.5) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
@@ -463,7 +502,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
             var templates = HTMLDecorationTemplate.defaultTemplates()
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
-            preferences.fontSize = fontScale
+            preferences.fontSize = Double(ReaderTextSetting.size.tenths(for: fontScale)) / 10
+            preferences.lineHeight = Double(ReaderTextSetting.lineSpacing.tenths(for: lineSpacing)) / 10
             let configuration = EPUBNavigatorViewController.Configuration(
                 preferences: preferences,
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
