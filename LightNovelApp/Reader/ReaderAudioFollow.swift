@@ -2,20 +2,6 @@ import ReadiumNavigator
 import UIKit
 import WebKit
 
-final class ReaderNavigator: EPUBNavigatorViewController {
-    weak var audioFollow: ReaderAudioFollow?
-
-    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        let previous = audioFollow?.detach()
-        guard let previous else { return super.accessibilityScroll(direction) }
-        Task {
-            await previous.value
-            if viewIfLoaded?.window != nil { _ = super.accessibilityScroll(direction) }
-        }
-        return true
-    }
-}
-
 /// Moves the visible page to the player's position without seeking the player.
 @MainActor @Observable
 final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
@@ -28,6 +14,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     @ObservationIgnored private var pending: Request?
     @ObservationIgnored private weak var lastPage: WKWebView?
     @ObservationIgnored private var lastViewport: [Double]?
+
+    @ObservationIgnored private var movementCheck: Task<Void, Never>?
 
     private struct Request {
         let reader: EPUBNavigatorViewController
@@ -60,9 +48,32 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         revision += 1
         attachment += 1
         pending = nil
+        movementCheck?.cancel()
+        movementCheck = nil
         lastPage = nil
         lastViewport = nil
         return rendering
+    }
+
+    func locationChanged(in reader: EPUBNavigatorViewController) {
+        guard active else { return }
+        movementCheck?.cancel()
+        movementCheck = Task {
+            // Readium also reports page turns made by keyboard and accessibility actions.
+            // Compare the settled viewport after any move we issued has recorded its result.
+            await rendering?.value
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, active, rendering == nil, let lastPage, let lastViewport else { return }
+                guard let page = VisiblePassage.settledPage(in: reader.view) else { continue }
+                let current = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double]
+                guard !Task.isCancelled, rendering == nil, let current else { return }
+                if page !== lastPage || (current != lastViewport && current.suffix(2) == lastViewport.suffix(2)) {
+                    detach()
+                }
+                return
+            }
+        }
     }
 
     func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) {

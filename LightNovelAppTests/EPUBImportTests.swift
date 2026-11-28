@@ -622,8 +622,14 @@ extension EPUBImportTests {
         XCTAssertEqual(href, anchor.href)
         XCTAssertEqual(player.position, 0)
 
+        player.seek(to: repeated)
         book.follow.update(in: reader, player: player, reattach: true)
+        let settledDeadline = ContinuousClock.now + .seconds(8)
+        while !(try await reader.evaluateJavaScript("CSS.highlights.get('katari-current')?.values().next().value?.startOffset === \(anchor.offset)").get() as? Bool ?? false) &&
+                ContinuousClock.now < settledDeadline { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(reader.accessibilityScroll(.previous))
+        let turnDeadline = ContinuousClock.now + .seconds(8)
+        while book.follow.active && ContinuousClock.now < turnDeadline { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertFalse(book.follow.active, "An accessibility page turn must detach even while paused")
     }
 }

@@ -108,7 +108,8 @@ final class EPUBReaderTests: XCTestCase {
         listen.tap()
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 10))
         XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 45))
-        XCTAssertEqual(app.buttons["reader.follow"].value as? String, "Following")
+        XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["reader.follow"].isEnabled)
         app.buttons["Done"].tap()
     }
 

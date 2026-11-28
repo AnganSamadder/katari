@@ -76,7 +76,7 @@ struct EPUBReader: View {
                         Button("Follow audio", systemImage: "scope") { book.followAudio() }
                             .labelStyle(.iconOnly)
                             .accessibilityIdentifier("reader.follow")
-                            .accessibilityValue(book.follow.active ? "Following" : "Browsing")
+                            .accessibilityLabel(book.follow.active ? "Following audio" : "Follow audio")
                             .disabled(book.follow.active || book.changingChapter || book.savingPlace)
                         Spacer()
                         Button(player.isPlaying ? "Pause" : "Resume",
@@ -207,8 +207,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
-            let reader = try ReaderNavigator(publication: publication, initialLocation: start, config: configuration)
-            reader.audioFollow = follow
+            let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
@@ -318,7 +317,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
-        guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
+        guard let reader = self.navigator, reader === navigator else { return }
+        if ready { follow.locationChanged(in: reader); return }
+        guard restoration == nil else { return }
         guard let anchor = openingAnchor else { ready = true; return }
         restoration = Task { [weak self] in
             let restored = (try? await SavedPassage.restore(anchor, in: reader)) == true
