@@ -233,12 +233,13 @@ final class EPUBReaderTests: XCTestCase {
         let toggle = app.buttons["player.toggle"]
         let chapters = app.buttons["player.chapters"]
         let timer = app.buttons["player.sleep"]
+        let secondOpening = app.staticTexts.matching(NSPredicate(format: "label == %@", opening)).firstMatch
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
         XCTAssertTrue(chapters.isHittable)
         chapters.tap()
         app.buttons["The morning ticket"].tap()
-        XCTAssertTrue(app.staticTexts[opening].exists)
+        XCTAssertTrue(secondOpening.exists)
         XCTAssertEqual(toggle.label, "Play")
         timer.tap()
         app.buttons["15 minutes"].tap()
@@ -254,14 +255,14 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["End of chapter"].tap()
         chapters.tap()
         app.buttons["The morning ticket"].tap()
-        XCTAssertTrue(app.staticTexts[opening].exists)
+        XCTAssertTrue(secondOpening.exists)
         XCTAssertEqual(toggle.label, "Play")
         XCTAssertEqual(timer.label, "Sleep timer")
         app.buttons["Done"].tap()
         app.terminate()
         app.launch()
         app.buttons["shelf.listen"].tap()
-        XCTAssertTrue(app.staticTexts[opening].waitForExistence(timeout: 10))
+        XCTAssertTrue(secondOpening.waitForExistence(timeout: 10))
         XCTAssertEqual(toggle.label, "Pause")
     }
 
