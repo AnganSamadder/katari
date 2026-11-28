@@ -35,12 +35,20 @@ enum EPUBStyles {
     /// CSS function names can contain literal escapes or up to six hex digits per escape.
     private static func consumeName(in source: String, from start: String.Index) -> (end: String.Index, isURL: Bool) {
         var index = start
-        var name = ""
+        let expected: [UInt8] = [117, 114, 108] // ASCII "url"
+        var matched = 0
+        func match(_ ascii: UInt8?) {
+            guard matched < expected.count, let ascii, ascii | 0x20 == expected[matched] else {
+                matched = expected.count + 1
+                return
+            }
+            matched += 1
+        }
         while index < source.endIndex {
             let char = source[index]
             if isNameCharacter(char) {
                 source.formIndex(after: &index)
-                if name.count < 4 { name.append(char) }
+                match(char.asciiValue)
             } else if char == "\\" {
                 source.formIndex(after: &index)
                 guard index < source.endIndex else { break }
@@ -53,10 +61,10 @@ enum EPUBStyles {
                     source.formIndex(after: &index)
                 }
                 if digits == 0 {
-                    if name.count < 4 { name.append(source[index]) }
+                    match(source[index].asciiValue)
                     source.formIndex(after: &index)
                 } else {
-                    if name.count < 4 { name.unicodeScalars.append(UnicodeScalar(value) ?? "�") }
+                    match(UInt8(exactly: value))
                     if index < source.endIndex, cssWhitespace.contains(source[index]) {
                         source.formIndex(after: &index)
                     }
@@ -65,7 +73,7 @@ enum EPUBStyles {
                 break
             }
         }
-        return (index, name.lowercased() == "url")
+        return (index, matched == expected.count)
     }
 
     /// Unquoted URL tokens can contain literal brackets and comment markers.
