@@ -398,13 +398,15 @@ extension EPUBImportTests {
     func testReaderThemeChangesRenderedColorsWithSystemAndKeepsTextSize() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let html = """
-            <html><body><p>The ferry is ready. <a style="text-decoration: none" href="ch2.xhtml">Continue</a>.</p></body></html>
+            <html><body><p style="font-family: monospace">The ferry is ready. <a style="text-decoration: none" href="ch2.xhtml">Continue</a>.</p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
         let edition = try await store.importBook(source).edition
         let defaults = UserDefaults.standard
         let savedTheme = defaults.object(forKey: "reading.theme")
         let savedSize = defaults.object(forKey: "reading.scale")
+        let savedFont = defaults.object(forKey: "reading.publisherFont")
+        defaults.set(false, forKey: "reading.publisherFont")
         let savedMargin = defaults.object(forKey: "reading.margin")
         defaults.set(32, forKey: "reading.margin")
         defaults.set("system", forKey: "reading.theme")
@@ -413,6 +415,7 @@ extension EPUBImportTests {
             defaults.set(savedTheme, forKey: "reading.theme")
             defaults.set(savedSize, forKey: "reading.scale")
             defaults.set(savedMargin, forKey: "reading.margin")
+            defaults.set(savedFont, forKey: "reading.publisherFont")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -423,7 +426,7 @@ extension EPUBImportTests {
         defer { window.isHidden = true; window.rootViewController = nil }
 
         func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-            let expected = [surface, ink, "underline", "130%", "32px", "32px"]
+            let expected = [surface, ink, "underline", "130%", "32px", "32px", "serif"]
             var rendered: [String]?
             let deadline = ContinuousClock.now + .seconds(12)
             repeat {
@@ -433,7 +436,8 @@ extension EPUBImportTests {
                          getComputedStyle(document.querySelector("p")).color,
                          getComputedStyle(document.querySelector("a[href]")).textDecorationLine,
                          parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--USER__fontSize")) + "%",
-                         getComputedStyle(document.body).paddingLeft, getComputedStyle(document.body).paddingRight]
+                         getComputedStyle(document.body).paddingLeft, getComputedStyle(document.body).paddingRight,
+                         getComputedStyle(document.querySelector("p")).fontFamily]
                         """) as? [String]
                     if rendered == expected { return }
                 }
@@ -470,8 +474,8 @@ extension EPUBImportTests {
         let small = vertical ? "小さな活字" : "Small print"
         let block = vertical ? "figure" : "p"
         let html = """
-            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>#prose {font-size: 24px; line-height: 80px}</style></head>
-            <body><\(block) id="prose"><span style="font-size: 12px">\(small)</span>\(prose)</\(block)></body></html>
+            <html><head><link rel="stylesheet" href="../Styles/book.css"/><style>#prose {font-size: 24px; line-height: 80px; font-family: monospace}</style></head>
+            <body><\(block) id="prose"><span lang="\(vertical ? "ja" : "en")" style="font-size: 12px; font-family: sans-serif; font-style: italic">\(small)</span>\(prose)</\(block)></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: vertical ? "LanternFerryJA" : "LanternFerry")
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
@@ -613,6 +617,35 @@ extension EPUBImportTests {
             let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
             let visible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) with \(margin) pt margins")
+        }
+        let publisherExtents = try await glyphExtents()
+        for publisherFont in [false, true] {
+            let before = try await settledSample()
+            let character = try XCTUnwrap(before.characterAnchor(in: edition))
+            await book.applyPublisherFont(publisherFont, in: edition)
+            let rendered = try await page.evaluateJavaScript("""
+                (() => {
+                  const block = getComputedStyle(document.querySelector("#prose"));
+                  const span = getComputedStyle(document.querySelector("#prose span"));
+                  const root = getComputedStyle(document.documentElement);
+                  return [block.fontFamily, span.fontFamily, span.fontStyle, root.backgroundColor,
+                          String(parseFloat(root.getPropertyValue("--USER__fontSize"))),
+                          String(parseFloat(root.getPropertyValue("--USER__lineHeight"))),
+                          getComputedStyle(document.body).paddingInlineStart];
+                })()
+                """)
+            XCTAssertEqual(rendered as? [String], [publisherFont ? "monospace" : "serif", publisherFont ? "sans-serif" : "serif",
+                                                   "italic", "rgb(241, 227, 203)", "130", "1.5", "20px"])
+            let extents = try await glyphExtents()
+            if publisherFont {
+                XCTAssertEqual(extents[0], publisherExtents[0], accuracy: 0.5)
+            } else if !vertical {
+                XCTAssertGreaterThan(abs(extents[0] - publisherExtents[0]), 1)
+            }
+            let after = try await settledSample()
+            let verify = try SavedPassage.script(for: character, visibleIn: after.viewport, highlight: false)
+            let visible = try await page.evaluateJavaScript(verify)
+            XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) after changing typeface")
         }
     }
 

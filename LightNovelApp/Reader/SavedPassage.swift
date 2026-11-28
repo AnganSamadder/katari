@@ -17,6 +17,10 @@ enum SavedPassage {
             span, em, strong, b, i, a, code, q, u, s, small, cite, abbr, bdi, bdo):not(ruby *):not(sup *):not(sub *) {
           line-height: var(--USER__lineHeight) !important;
         }
+        /* Readium's default override skips figures and inline text with a language tag. */
+        :root[style*="readium-font-on"][style*="--USER__fontFamily"] body * {
+          font-family: var(--USER__fontFamily) !important;
+        }
         /* Custom text ink also colors links. Keep local navigation visible against every palette. */
         :root[style*="--USER__textColor"] a[href] { text-decoration-line: underline !important; }
         ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }

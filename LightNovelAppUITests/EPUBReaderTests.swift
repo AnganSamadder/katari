@@ -186,6 +186,10 @@ final class EPUBReaderTests: XCTestCase {
         try await checkTextReflow(option: "Page margins", persisted: ("reader.page-margins", "24 pt", "20 pt"))
     }
 
+    @MainActor func testTypefaceKeepsFollowAndRestoresTheSavedChoice() async throws {
+        try await checkTextReflow(option: "Typeface")
+    }
+
     @MainActor private func checkTextReflow(option: String,
                                             persisted: (identifier: String, edited: String, reset: String)? = nil) async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
@@ -193,18 +197,24 @@ final class EPUBReaderTests: XCTestCase {
         let toggle = app.buttons["reader.toggle"]
         let follow = app.buttons["reader.follow"]
         let resetButton = app.buttons["Reset " + option.lowercased()]
+        let apply = app.buttons["Apply"]
         func edit(reset: Bool) {
             menu.tap()
             app.buttons[option].tap()
-            XCTAssertTrue(resetButton.waitForExistence(timeout: 10))
-            resetButton.tap()
-            if !reset { app.buttons["Increase " + option.lowercased()].tap() }
-            app.buttons["Apply"].tap()
-            XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(apply.waitForExistence(timeout: 10))
+            if option == "Typeface" {
+                app.buttons[reset ? "Publisher’s font" : "Reader serif"].tap()
+            } else {
+                resetButton.tap()
+                if !reset { app.buttons["Increase " + option.lowercased()].tap() }
+            }
+            apply.tap()
+            XCTAssertTrue(apply.waitForNonExistence(timeout: 10))
         }
 
         // Choose the long first sentence explicitly. Listen Here can select a later, short sentence on a tall screen.
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        if option == "Typeface" { edit(reset: true) }
         menu.tap()
         app.buttons["Find in book"].tap()
         let query = app.textFields["find.query"]
@@ -236,7 +246,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, saved)
         XCTAssertTrue(follow.isEnabled)
         XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
-        if let persisted {
+        if persisted != nil || option == "Typeface" {
             edit(reset: false)
             app.terminate()
             app.launch()
@@ -244,18 +254,27 @@ final class EPUBReaderTests: XCTestCase {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
             app.buttons[option].tap()
-            let value = app.staticTexts[persisted.identifier]
-            XCTAssertTrue(value.waitForExistence(timeout: 10))
-            XCTAssertEqual(value.label, persisted.edited)
-            resetButton.tap()
-            XCTAssertEqual(value.label, persisted.reset)
+            func expectEditedAndSelectDefault() {
+                if let persisted {
+                    let value = app.staticTexts[persisted.identifier]
+                    XCTAssertTrue(value.waitForExistence(timeout: 10))
+                    XCTAssertEqual(value.label, persisted.edited)
+                    resetButton.tap()
+                    XCTAssertEqual(value.label, persisted.reset)
+                } else {
+                    let serif = app.buttons["Reader serif"]
+                    XCTAssertTrue(serif.waitForExistence(timeout: 10))
+                    XCTAssertTrue(serif.isSelected)
+                    app.buttons["Publisher’s font"].tap()
+                }
+            }
+            expectEditedAndSelectDefault()
             app.buttons["Cancel"].tap()
             menu.tap()
             app.buttons[option].tap()
-            XCTAssertEqual(value.label, persisted.edited)
-            resetButton.tap()
+            expectEditedAndSelectDefault()
             app.buttons["Apply"].tap()
-            XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(apply.waitForNonExistence(timeout: 10))
         }
     }
 
