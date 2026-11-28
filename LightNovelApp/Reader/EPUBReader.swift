@@ -489,23 +489,41 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private func captureBrowsePosition(in reader: EPUBNavigatorViewController) async -> BrowsePosition? {
-        guard let locator = await reader.firstVisibleElementLocator() ?? reader.currentLocation else { return nil }
-        // The native pager may still cover this document after a manual chapter change.
-        // Read the same Readium page as the locator and verify its href before keeping offsets.
-        guard let snapshot = try? await reader.evaluateJavaScript("""
-                  ({ href: window.readium?.link?.href, viewport: [scrollX, scrollY, innerWidth, innerHeight] })
-                  """).get() as? [String: Any],
-              let href = snapshot["href"] as? String, let url = AnyURL(string: href), locator.href.isEquivalentTo(url),
-              let encodedHref = try? JSONEncoder().encode(href),
-              let frame = snapshot["viewport"] as? [Double], frame.count == 4
-        else { return BrowsePosition(locator: locator, restoreViewport: nil) }
+        // Read directly from WebKit: an unreadable chapter may never send Readium its load notification.
+        // Capture only; a snapshot covering the aligned document still forbids passage selection.
+        for _ in 0..<20 {
+            guard navigator === reader, !Task.isCancelled else { return nil }
+            if let page = VisiblePassage.settledPage(in: reader.view, allowCoveredPage: true),
+               let saved = await browsePosition(in: page) { return saved }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return reader.currentLocation.map { BrowsePosition(locator: $0, restoreViewport: nil) }
+    }
 
-        // The locator restores the block. Retain the offset within it when the page geometry still matches.
+    private func browsePosition(in page: WKWebView) async -> BrowsePosition? {
+        guard let snapshot = try? await page.evaluateJavaScript("""
+                  (() => {
+                      const href = window.readium?.link?.href;
+                      if (!href || !window.readium.findFirstVisibleLocator) return null;
+                      const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
+                      return { locator: {...window.readium.findFirstVisibleLocator(), href}, vertical,
+                               viewport: [scrollX, scrollY, vertical ? innerHeight : innerWidth] };
+                  })()
+                  """) as? [String: Any],
+              let rawLocator = snapshot["locator"], let locator = try? Locator(json: JSONValue(rawLocator)),
+              let encodedHref = try? JSONEncoder().encode(locator.href.string),
+              let vertical = snapshot["vertical"] as? Bool,
+              let frame = snapshot["viewport"] as? [Double], frame.count == 3
+        else { return nil }
+
+        // A toolbar can change the viewport height without rewrapping horizontal text.
+        // Restore offsets when the inline extent still matches; otherwise keep the visible block.
         let script = """
             (() => {
                 if (window.readium?.link?.href !== \(String(decoding: encodedHref, as: UTF8.self)) ||
                     getComputedStyle(document.documentElement).getPropertyValue('--katari-passage-ready').trim() !== '1') return false;
-                if (innerWidth === \(frame[2]) && innerHeight === \(frame[3])) {
+                const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
+                if (vertical === \(vertical ? "true" : "false") && (vertical ? innerHeight : innerWidth) === \(frame[2])) {
                     window.scrollTo({left: \(frame[0]), top: \(frame[1]), behavior: 'instant'});
                 }
                 return true;

@@ -17,7 +17,7 @@ struct VisiblePassage: Decodable {
     // Readium pages between chapter web views using an outer native scroll view.
     // Its content offset can change even when the old chapter's DOM viewport is still.
     @MainActor
-    static func settledPage(in root: UIView) -> WKWebView? {
+    static func settledPage(in root: UIView, allowCoveredPage: Bool = false) -> WKWebView? {
         func moving(_ scroll: UIScrollView) -> Bool {
             if scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return true }
             if let shown = scroll.layer.presentation()?.bounds.origin {
@@ -29,7 +29,7 @@ struct VisiblePassage: Decodable {
             guard !view.isHidden, view.isUserInteractionEnabled, view.alpha >= 0.99 else { return nil }
             // During an internal link jump, Readium can cover the incoming web view
             // with the previous chapter's snapshot even at an aligned page offset.
-            if let pager = view as? UIScrollView, pager.isPagingEnabled && !pager.isScrollEnabled { return nil }
+            if !allowCoveredPage, let pager = view as? UIScrollView, pager.isPagingEnabled && !pager.isScrollEnabled { return nil }
             if let scroll = view as? UIScrollView, moving(scroll) { return nil }
             if let web = view as? WKWebView {
                 let box = web.convert(web.bounds, to: root)
