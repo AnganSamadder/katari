@@ -23,6 +23,7 @@ struct Passage: Codable, Hashable, Sendable, Identifiable {
 struct BookChapter: Codable, Hashable, Sendable, Identifiable {
     var href: String
     var title: String
+    /// Navigation cursor. For chapters without speech this can belong to a nearby chapter.
     var firstPassage: Int
     var id: String { href }
 }
@@ -46,6 +47,12 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
     var chapters: [BookChapter]
     var passages: [Passage]
     var artwork: [ArtOccurrence]
+
+    func spokenStart(for chapter: BookChapter) -> Int? {
+        let start = chapter.firstPassage
+        guard passages.indices.contains(start), passages[start].anchor.href == chapter.href else { return nil }
+        return start
+    }
 }
 
 struct EditionFiles: Sendable {

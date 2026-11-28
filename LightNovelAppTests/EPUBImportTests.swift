@@ -256,3 +256,73 @@ extension EPUBImportTests {
         XCTAssertEqual(edition.artwork.first?.reachedAt, 2)
     }
 }
+
+extension EPUBImportTests {
+    func testAuxiliaryEndnotesKeepLinksWithoutEnteringNarration() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+            .replacingOccurrences(of: "</manifest>", with: """
+                <item id="notes" href="Text/notes.xhtml" media-type="application/xhtml+xml"/></manifest>
+                """)
+            .replacingOccurrences(of: "</spine>", with: "<itemref idref=\"notes\" linear=\"no\"/></spine>")
+        let chapter = "<html><body><p id=\"source\">Some prose. <a href=\"notes.xhtml#n\">Note</a></p></body></html>"
+        let notes = "<html><body><aside id=\"n\">Only in the endnotes. <a href=\"ch1.xhtml#source\">Back</a></aside></body></html>"
+        let source = try await variation([
+            "OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+            "OEBPS/Text/notes.xhtml": Data(notes.utf8)
+        ])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        XCTAssertEqual(edition.chapters.count, 2)
+        XCTAssertFalse(edition.passages.contains { $0.spokenText.contains("Only in the endnotes") })
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let first = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        let link = try XCTUnwrap(first.descendants("a").first?.attributes["href"])
+        XCTAssertTrue(link.hasSuffix("#n"))
+        let path = try XCTUnwrap(resolveEPUBPath(link, from: edition.chapters[0].href))
+        let endnotes = try await parseEPUBXML(archive.read(path))
+        XCTAssertEqual(endnotes.descendants("aside").first?.attributes["id"], "n")
+        XCTAssertEqual(endnotes.descendants("a").first?.attributes["href"], "ch-1.xhtml#source")
+    }
+
+    func testFirstParagraphArtBecomesEligibleAtTheFollowingSentence() async throws {
+        let html = """
+            <html><body><p>Mira waited. <img class="illustration" src="../Images/landing.jpg"
+            alt="Ferry"/>The bell rang.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.passages.prefix(2).map(\.spokenText), ["Mira waited.", "The bell rang."])
+        XCTAssertEqual(edition.artwork.first?.reachedAt, 1)
+    }
+}
+
+extension EPUBImportTests {
+    func testEnglishBodyInJapanesePublicationUsesEnglishSentenceBoundaries() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+            .replacingOccurrences(of: "<dc:language>en</dc:language>", with: "<dc:language>ja</dc:language>")
+        let chapter = "<html lang=\"ja\"><body lang=\"en\"><p>Dr. Mori arrived. Then he left.</p></body></html>"
+        let source = try await variation([
+            "OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/ch1.xhtml": Data(chapter.utf8)
+        ])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(edition.passages.filter { $0.anchor.spineIndex == 0 }.map(\.spokenText),
+                       ["Dr. Mori arrived.", "Then he left."])
+    }
+
+    func testPlateOnlyChapterHasVisualCursorAndNoSpokenStart() async throws {
+        let plate = "<html><body><figure><img alt=\"Ferry\" src=\"../Images/landing.jpg\"/></figure></body></html>"
+        for index in 0...1 {
+            let source = try await variation(["OEBPS/Text/ch\(index + 1).xhtml": Data(plate.utf8)])
+            let edition = try await EPUBImporter().prepare(source: source, in: staging())
+            let visual = edition.chapters[index]
+            XCTAssertTrue(edition.passages.indices.contains(visual.firstPassage))
+            XCTAssertNil(edition.spokenStart(for: visual))
+            XCTAssertEqual(edition.spokenStart(for: edition.chapters[1 - index]), 0)
+        }
+    }
+}

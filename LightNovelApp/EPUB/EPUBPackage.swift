@@ -13,6 +13,8 @@ struct EPUBPackage {
     let language: String
     let progression: String
     let spine: [PublicationItem]
+    let auxiliaryDocuments: [PublicationItem]
+    var documents: [PublicationItem] { spine + auxiliaryDocuments }
     let items: [String: PublicationItem]
     let titles: [String: String]
     let frontMatter: Set<String>
@@ -52,15 +54,25 @@ struct EPUBPackage {
             byPath[local] = item
         }
         items = byPath
-        let refs = order.elements.filter { $0.name == "itemref" && $0.attributes["linear"] != "no" }
+        let refs = order.elements.filter { $0.name == "itemref" }
         guard refs.count <= 1024 else { throw EPUBImportError.oversized }
-        spine = try refs.map {
-            guard let id = $0.attributes["idref"], let item = byID[id] else { throw EPUBImportError.malformed }
+        var linear: [PublicationItem] = []
+        var auxiliary: [PublicationItem] = []
+        var documentPaths: Set<String> = []
+        for ref in refs {
+            guard let id = ref.attributes["idref"], let item = byID[id] else { throw EPUBImportError.malformed }
+            let isLinear = ref.attributes["linear"]?.lowercased() != "no"
             guard ["application/xhtml+xml", "text/html"].contains(item.mediaType),
-                  !($0.attributes["properties"] ?? "").contains("layout-pre-paginated") else { throw EPUBImportError.unsupported }
-            return item
+                  !(ref.attributes["properties"] ?? "").contains("layout-pre-paginated") else {
+                if isLinear { throw EPUBImportError.unsupported }
+                continue
+            }
+            guard documentPaths.insert(item.path).inserted else { throw EPUBImportError.malformed }
+            if isLinear { linear.append(item) } else { auxiliary.append(item) }
         }
-        guard !spine.isEmpty, Set(spine.map(\.path)).count == spine.count else { throw EPUBImportError.malformed }
+        guard !linear.isEmpty else { throw EPUBImportError.malformed }
+        spine = linear
+        auxiliaryDocuments = auxiliary
         var cover = Set(byPath.values.filter { $0.properties.contains("cover-image") }.map(\.path))
         if let id = meta.first(where: { $0.attributes["name"] == "cover" })?.attributes["content"], let item = byID[id] {
             cover.insert(item.path)

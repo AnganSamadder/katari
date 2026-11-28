@@ -75,7 +75,6 @@ final class EPUBTimeline {
                 let anchor = BookAnchor(editionID: editionID, href: href, spineIndex: spineIndex, selector: block.selector,
                                         offset: runStart - block.start + display.location, length: display.length, quote: quote)
                 passages.append(Passage(anchor: anchor, spokenText: spoken))
-                chapterHasProse = true
                 guard passages.count <= 200_000 else { throw EPUBImportError.oversized }
             }
         }
@@ -84,6 +83,9 @@ final class EPUBTimeline {
             let width = text.utf16.count
             if speak {
                 if current?.selector != block.selector { try flush(); current = block; runStart = position }
+                if !chapterHasProse, text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) != nil {
+                    chapterHasProse = true
+                }
                 run += text
                 runLength += width
             }

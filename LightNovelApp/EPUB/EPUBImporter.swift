@@ -25,7 +25,7 @@ actor EPUBImporter {
         let timeline = EPUBTimeline(editionID: id)
         var chapters: [BookChapter] = []
         var markupBytes = 0
-        for (index, item) in package.spine.enumerated() {
+        for (index, item) in package.documents.enumerated() {
             try Task.checkCancellation()
             let root = try await parseEPUBXML(archive.read(item.path))
             guard root.name == "html", let body = root.elements.first(where: { $0.name == "body" }),
@@ -34,14 +34,18 @@ actor EPUBImporter {
             let title = [package.titles[item.path], body.descendants("h1").first?.trimmedText,
                          root.elements.first(where: { $0.name == "head" })?.descendants("title").first?.trimmedText]
                 .compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Section \(index + 1)"
-            chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
-            let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
-            let front = package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
-            try timeline.index(safe, href: href, spineIndex: index, title: title, language: package.language,
-                               front: front, coverFiles: covers)
+            let lang = root.attributes["xml:lang"] ?? root.attributes["lang"] ?? package.language
+            let bodyLanguage = body.attributes["xml:lang"] ?? body.attributes["lang"] ?? lang
+            if index < package.spine.count {
+                chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
+                let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
+                let front = package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
+                try timeline.index(safe, href: href, spineIndex: index, title: title, language: bodyLanguage,
+                                   front: front, coverFiles: covers)
+
+            }
 
             let css = try await rendition.styles(for: root, at: item.path)
-            let lang = root.attributes["xml:lang"] ?? root.attributes["lang"] ?? package.language
             var rootAttrs = ""
             for attr in ["dir","class","id"] {
                 if let value = root.attributes[attr] { rootAttrs += " \(attr)=\"\(xmlEscape(value))\"" }
@@ -82,6 +86,13 @@ actor EPUBImporter {
         let items = chapters.enumerated().map {
             "<item id=\"s\($0)\" href=\"\($1.href)\" media-type=\"application/xhtml+xml\"/>"
         }.joined()
+        let notes = rendition.package.auxiliaryDocuments.enumerated().compactMap { index, item -> String? in
+            guard let href = rendition.links[item.path] else { return nil }
+            return "<item id=\"aux\(index)\" href=\"\(href)\" media-type=\"application/xhtml+xml\"/>"
+        }.joined()
+        let auxiliaryRefs = rendition.package.auxiliaryDocuments.indices.map {
+            "<itemref idref=\"aux\($0)\" linear=\"no\"/>"
+        }.joined()
         let assets = rendition.assets.enumerated().map {
             "<item id=\"a\($0)\" href=\"Assets/\($1.filename)\" media-type=\"\($1.mime)\"/>"
         }.joined()
@@ -91,8 +102,8 @@ actor EPUBImporter {
             <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="edition">urn:sha256:\(edition.id)</dc:identifier>
             <dc:title>\(xmlEscape(edition.title))</dc:title><dc:creator>\(xmlEscape(edition.author))</dc:creator>
             <dc:language>\(xmlEscape(edition.language))</dc:language><meta property="dcterms:modified">\(ISO8601DateFormatter().string(from: Date()))</meta></metadata>
-            <manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>\(items)\(assets)</manifest>
-            <spine page-progression-direction="\(rendition.package.progression)">\(spine)</spine></package>
+            <manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>\(items)\(notes)\(assets)</manifest>
+            <spine page-progression-direction="\(rendition.package.progression)">\(spine)\(auxiliaryRefs)</spine></package>
             """.utf8))
     }
 

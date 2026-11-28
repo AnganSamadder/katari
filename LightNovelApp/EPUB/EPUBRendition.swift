@@ -26,7 +26,7 @@ final class EPUBRendition {
         self.output = output
         self.files = files
         self.package = package
-        links = Dictionary(uniqueKeysWithValues: package.spine.enumerated().map { ($1.path, "Text/ch-\($0 + 1).xhtml") })
+        links = Dictionary(uniqueKeysWithValues: package.documents.enumerated().map { ($1.path, "Text/ch-\($0 + 1).xhtml") })
     }
 
     private func writeAsset(_ asset: RenditionAsset, data: Data) async throws {
