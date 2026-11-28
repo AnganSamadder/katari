@@ -83,7 +83,8 @@ extension EPUBImportTests {
             @import url("publisher;styles.css");
             @import url(publisher.css?q=[);
             html { writing-mode: vertical-rl; }
-            p { background-image: url(static/*/publisher.png?q=[); text-indent: 1em; }
+            p { background-image: u\\72l(static/*/publisher.png?q=[); text-indent: 1em; }
+            div { background-image: url(static/*/publisher.png); margin: 1em; }
             @media print { .first { margin: 2em; } .second { margin: 3em; } }
             /* a comment containing } and ; */ h1 { text-align: center; }
             """
@@ -95,6 +96,7 @@ extension EPUBImportTests {
         let style = try XCTUnwrap(xml.descendants("style").first).text
         XCTAssertTrue(style.contains("html { writing-mode: vertical-rl }"))
         XCTAssertTrue(style.contains("p { text-indent: 1em }"))
+        XCTAssertTrue(style.contains("div { margin: 1em }"))
         XCTAssertTrue(style.contains("h1 { text-align: center }"))
         for discarded in ["@charset", "publisher", "@media", ".first", ".second"] {
             XCTAssertFalse(style.contains(discarded), discarded)

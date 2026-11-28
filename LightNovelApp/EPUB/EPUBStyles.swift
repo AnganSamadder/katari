@@ -25,6 +25,46 @@ enum EPUBStyles {
         }.joined(separator: "; ")
     }
 
+    private static func isNameCharacter(_ char: Character) -> Bool {
+        !char.isASCII || char.isLetter || char.isNumber || char == "_" || char == "-"
+    }
+
+    /// CSS function names can contain literal escapes or up to six hex digits per escape.
+    private static func consumeName(in source: String, from start: String.Index) -> (end: String.Index, isURL: Bool) {
+        var index = start
+        var name = ""
+        while index < source.endIndex {
+            let char = source[index]
+            if isNameCharacter(char) {
+                source.formIndex(after: &index)
+                if name.count < 4 { name.append(char) }
+            } else if char == "\\" {
+                source.formIndex(after: &index)
+                guard index < source.endIndex else { break }
+                var value = 0
+                var digits = 0
+                while digits < 6, index < source.endIndex, source[index].isASCII,
+                      let digit = source[index].hexDigitValue {
+                    digits += 1
+                    value = value * 16 + digit
+                    source.formIndex(after: &index)
+                }
+                if digits == 0 {
+                    if name.count < 4 { name.append(source[index]) }
+                    source.formIndex(after: &index)
+                } else {
+                    if name.count < 4 { name.unicodeScalars.append(UnicodeScalar(value) ?? "�") }
+                    if index < source.endIndex, " \t\r\n\u{C}".contains(source[index]) || source[index] == "\r\n" {
+                        source.formIndex(after: &index)
+                    }
+                }
+            } else {
+                break
+            }
+        }
+        return (index, name.lowercased() == "url")
+    }
+
     /// Unquoted URL tokens can contain literal brackets and comment markers.
     private static func unquotedURLEnd(in source: String, after opening: String.Index) -> String.Index? {
         var index = opening
@@ -55,7 +95,7 @@ enum EPUBStyles {
         while index < source.endIndex {
             let char = source[index]
             source.formIndex(after: &index)
-            if char == "\\" {
+            if quote != nil && char == "\\" {
                 token.append(char)
                 if index < source.endIndex {
                     token.append(source[index])
@@ -63,7 +103,7 @@ enum EPUBStyles {
                 }
             } else if let closing = quote {
                 token.append(char)
-                if char == closing { quote = nil }
+                if char == closing || char.isNewline { quote = nil }
             } else if char == "\"" || char == "'" {
                 token.append(char)
                 quote = char
@@ -71,11 +111,15 @@ enum EPUBStyles {
                 source.formIndex(after: &index)
                 guard let end = source[index...].range(of: "*/") else { break }
                 index = end.upperBound
-            } else if char == "(", token.suffix(3).lowercased() == "url",
-                      let end = unquotedURLEnd(in: source, after: index) {
-                token.append(char)
-                token += source[index..<end]
-                index = end
+            } else if isNameCharacter(char) || char == "\\" {
+                let start = source.index(before: index)
+                let name = consumeName(in: source, from: start)
+                index = name.end
+                if name.isURL, index < source.endIndex, source[index] == "(",
+                   let end = unquotedURLEnd(in: source, after: source.index(after: index)) {
+                    index = end
+                }
+                token += source[start..<index]
             } else if char == "(" || char == "[" {
                 groups += 1
                 token.append(char)
