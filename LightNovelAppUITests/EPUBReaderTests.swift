@@ -89,6 +89,36 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 70 ") })
     }
 
+    @MainActor func testThemeSelectionKeepsBrowsedPassageAndPersistsOnRelaunch() async throws {
+        let app = try await openMarkerReader()
+        let options = app.buttons["reader.chapters"]
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Theme")).firstMatch
+        func openOptions() {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            XCTAssertTrue(theme.waitForExistence(timeout: 5))
+        }
+        app.webViews.firstMatch.swipeUp()
+        app.webViews.firstMatch.swipeUp()
+        let markers = try visibleMarkers(in: app)
+        XCTAssertFalse(markers.isEmpty)
+        let middle = markers[markers.count / 2]
+        openOptions()
+        theme.tap()
+        app.buttons["Sepia"].tap()
+        XCTAssertTrue(try visibleMarkers(in: app).contains(middle))
+
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        openOptions()
+        XCTAssertTrue(theme.label.contains("Sepia"))
+        theme.tap()
+        app.buttons["Follow system"].tap()
+        openOptions()
+        XCTAssertTrue(theme.label.contains("Follow system"))
+    }
+
     @MainActor func testTextSizeChangesRenderedProseAndPersistsUntilReset() async throws {
         let app = try await openMarkerReader(fixedParagraphSize: true)
         let menu = app.buttons["reader.chapters"]
