@@ -118,11 +118,13 @@ final class PlaybackTests: XCTestCase {
         player.play()
         XCTAssertEqual(player.position, 2)
         XCTAssertTrue(player.message?.contains("ja") == true)
+        XCTAssertTrue(player.needsDeviceVoice)
         XCTAssertFalse(output.active)
         voice = "test-voice"
         output.failActivation = true
         player.play()
         XCTAssertTrue(player.message?.contains("Audio output") == true)
+        XCTAssertFalse(player.needsDeviceVoice)
         output.failActivation = false
         player.play()
         output.finished?(false)

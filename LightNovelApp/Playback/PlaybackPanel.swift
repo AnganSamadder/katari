@@ -5,6 +5,7 @@ import SwiftUI
 struct PlaybackPanel: View {
     let edition: Edition
     let store: LibraryStore
+    let continueReading: (Int) -> Void
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var player: PlaybackCoordinator?
     @Environment(\.dismiss) private var dismiss
@@ -18,6 +19,12 @@ struct PlaybackPanel: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
                         if let message = player.message { Text(message) }
+                        if player.needsDeviceVoice {
+                            Text("To install a voice, open Settings → Accessibility → Read & Speak → Voices.")
+                            Button("Continue reading") {
+                                continueReading(player.position)
+                            }
+                        }
                     }
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)

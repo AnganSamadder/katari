@@ -6,7 +6,8 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
-    @State private var reading: Edition?
+    @State private var reading: ReaderDestination?
+    @State private var readingAfterPlayback: ReaderDestination?
     @State private var listening: Edition?
     @State private var details: Edition?
     @State private var collectionEditor: CollectionEditor?
@@ -57,8 +58,20 @@ struct ShelfView: View {
                 if !Self.isCancellation(failure) { error = "Files could not provide the selected EPUBs. Choose them again." }
             }
         }
-        .fullScreenCover(item: $reading) { edition in EPUBReader(edition: edition, store: store) }
-        .sheet(item: $listening) { edition in PlaybackPanel(edition: edition, store: store) }
+        .fullScreenCover(item: $reading) { destination in
+            EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position)
+        }
+        .sheet(item: $listening, onDismiss: {
+            if let destination = readingAfterPlayback {
+                readingAfterPlayback = nil
+                reading = destination
+            }
+        }) { edition in
+            PlaybackPanel(edition: edition, store: store) { position in
+                readingAfterPlayback = ReaderDestination(edition: edition, position: position)
+                listening = nil
+            }
+        }
         .sheet(item: $details) { edition in
             BookDetails(store: store, edition: edition, remove: {
                 try store.remove(edition)
@@ -170,7 +183,9 @@ struct ShelfView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("shelf.book-details")
             .accessibilityHint("Book details")
-            Button("Read", systemImage: "book") { reading = edition }
+            Button("Read", systemImage: "book") {
+                reading = ReaderDestination(edition: edition, position: store.position(in: edition))
+            }
                 .accessibilityIdentifier("shelf.read")
                 .buttonStyle(.bordered)
             if !edition.passages.isEmpty {
@@ -245,6 +260,12 @@ struct ShelfView: View {
             showingResults = !results.isEmpty
         }
     }
+}
+
+private struct ReaderDestination: Identifiable {
+    let edition: Edition
+    let position: Int
+    var id: String { edition.id }
 }
 
 private struct CollectionEditor: Identifiable {

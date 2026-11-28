@@ -7,6 +7,7 @@ import WebKit
 struct EPUBReader: View {
     let edition: Edition
     let store: LibraryStore
+    let openingPosition: Int
 
     @State private var book = ReaderBook()
     @AppStorage("audio.private") private var privateLockScreen = true
@@ -103,7 +104,7 @@ struct EPUBReader: View {
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: store.position(in: edition))
+                                         position: openingPosition)
             if opened { store.markOpened(edition) }
         }
         .onPlaybackInterruption { book.player?.interrupt() }
