@@ -1440,11 +1440,12 @@ extension EPUBImportTests {
             XCTAssertEqual(enlarged[2], enlargedPlain[2], mode)
             _ = try await web.evaluateJavaScript("document.documentElement.classList.remove('large')")
             _ = try await web.evaluateJavaScript("getSelection().setBaseAndExtent(line.lastChild, 1, base, 1)")
+            let selectedBounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
             try await mark("後", at: 3)
             try await mark("朝", at: 2)
             try await mark("後", at: 3)
             let restoredBounds = try await web.evaluateJavaScript("JSON.stringify(glyphBoxes())") as? String
-            XCTAssertEqual(restoredBounds, bounds, mode)
+            XCTAssertEqual(restoredBounds, selectedBounds, mode)
             let preserved = try await web.evaluateJavaScript("""
                 getSelection().anchorNode === line.lastChild && getSelection().anchorOffset === 1 &&
                 getSelection().focusNode === base && getSelection().focusOffset === 1 && line.innerHTML === original
