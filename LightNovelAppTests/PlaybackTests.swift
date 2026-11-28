@@ -94,6 +94,12 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(output.voices.count, 2)
         player.play()
         XCTAssertEqual(output.voices.last, "default")
+        // The stored preference is unchanged, but its voice has become available again.
+        preferred = "restored"
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertEqual(output.voices, ["first", "second", "default", "restored"])
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(player.isPlaying)
         player.close()
     }
 

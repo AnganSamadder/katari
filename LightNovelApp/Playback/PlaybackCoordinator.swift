@@ -31,6 +31,7 @@ final class PlaybackCoordinator {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private(set) var system: PlaybackSystem?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var activeVoiceID: String?
 
     init(edition: Edition, position: Int, output: any PlaybackOutput, now: @escaping () -> ContinuousClock.Instant = { .now },
          selectVoice: @escaping @MainActor () -> String?, savePosition: @escaping (Int) -> Void) {
@@ -64,7 +65,7 @@ final class PlaybackCoordinator {
     }
 
     func didApplyVoice(preferenceChanged: Bool) {
-        guard preferenceChanged || needsDeviceVoice else { return }
+        guard preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
         needsDeviceVoice = false
         message = nil
         if isPlaying {
@@ -98,6 +99,7 @@ final class PlaybackCoordinator {
             message = "Audio output is unavailable. Play to try again."
             return
         }
+        activeVoiceID = voiceID
         isPlaying = true
         message = nil
         speak(voiceID: voiceID)
@@ -128,6 +130,7 @@ final class PlaybackCoordinator {
 
     func pause() {
         generation += 1
+        activeVoiceID = nil
         isPlaying = false
         output.stop()
         output.deactivate()
