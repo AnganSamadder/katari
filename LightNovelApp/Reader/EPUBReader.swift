@@ -11,8 +11,13 @@ struct EPUBReader: View {
 
     @State private var book = ReaderBook()
     @AppStorage("audio.private") private var privateLockScreen = true
-    @State private var showsBookmarks = false
-    @State private var selectedBookmark: (Int, ReaderPlaceAction)?
+    private enum PassageList: String, Identifiable {
+        case bookmarks, find
+        var id: Self { self }
+    }
+
+    @State private var passageList: PassageList?
+    @State private var selection: (PassageList, Int, ReaderPlaceAction)?
     @State private var attempt = 0
     @State private var dismissAfterSave = false
     @Environment(\.dismiss) private var dismiss
@@ -106,8 +111,9 @@ struct EPUBReader: View {
                         .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Chapters and bookmarks", systemImage: "list.bullet") {
-                        Button("Bookmarks", systemImage: "bookmark") { showsBookmarks = true }
+                    Menu("Chapters, bookmarks and search", systemImage: "list.bullet") {
+                        Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
+                        Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         Divider()
                         ForEach(edition.chapters) { chapter in
                             Button(chapter.title) { Task { await book.go(to: chapter) } }
@@ -117,10 +123,12 @@ struct EPUBReader: View {
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
-            .sheet(isPresented: $showsBookmarks, onDismiss: openSelectedBookmark) {
-                PassageBookmarks(edition: edition, store: store, book: book) { index, action in
-                    selectedBookmark = (index, action)
-                    showsBookmarks = false
+            .sheet(item: $passageList, onDismiss: openSelection) { list in
+                switch list {
+                case .bookmarks:
+                    PassageBookmarks(edition: edition, store: store, book: book) { select($0, $1, from: list) }
+                case .find:
+                    FindInBook(edition: edition) { select($0, $1, from: list) }
                 }
             }
             .alert("Reader", isPresented: Binding(
@@ -150,10 +158,22 @@ struct EPUBReader: View {
         .onDisappear { book.close() }
     }
 
-    private func openSelectedBookmark() {
-        guard let (index, action) = selectedBookmark else { return }
-        selectedBookmark = nil
-        Task { await book.openBookmark(index, action: action, in: edition, store: store, privateLockScreen: privateLockScreen) }
+    private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {
+        selection = (list, index, action)
+        passageList = nil
+    }
+
+    private func openSelection() {
+        guard let (list, index, action) = selection else { return }
+        selection = nil
+        Task {
+            switch list {
+            case .bookmarks:
+                await book.openBookmark(index, action: action, in: edition, store: store, privateLockScreen: privateLockScreen)
+            case .find:
+                await book.openSearchResult(index, action: action, in: edition, store: store, privateLockScreen: privateLockScreen)
+            }
+        }
     }
 
     private func choose(_ action: ReaderPlaceAction) {
@@ -409,7 +429,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         player?.play()
     }
 
-    private enum Destination { case previous, bookmark(ReaderPlaceAction) }
+    private enum Destination { case previous, selection(ReaderPlaceAction, failureMessage: String) }
 
     func jumpBack(in edition: Edition, store: LibraryStore) async {
         guard let target = returnPosition else { return }
@@ -419,7 +439,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
     func openBookmark(_ index: Int, action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
                       privateLockScreen: Bool) async {
         guard store.bookmarks(in: edition).contains(index) else { return }
-        await navigate(to: index, destination: .bookmark(action), in: edition, store: store, privateLockScreen: privateLockScreen)
+        await navigate(to: index, destination: .selection(action, failureMessage: "The reader couldn’t show the bookmarked sentence."),
+                       in: edition, store: store, privateLockScreen: privateLockScreen)
+    }
+
+    func openSearchResult(_ index: Int, action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
+                          privateLockScreen: Bool) async {
+        guard edition.passages.indices.contains(index) else { return }
+        await navigate(to: index, destination: .selection(action, failureMessage: "The reader couldn’t show the selected sentence."),
+                       in: edition, store: store, privateLockScreen: privateLockScreen)
     }
 
     private func navigate(to target: Int, destination: Destination, in edition: Edition, store: LibraryStore,
@@ -428,7 +456,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         var restoreFollowOnFailure = false
         switch destination {
         case .previous: player?.pause()
-        case .bookmark: restoreFollowOnFailure = follow.active
+        case .selection: restoreFollowOnFailure = follow.active
         }
         savingPlace = true
         let pendingMove = follow.detach()
@@ -444,7 +472,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
         // A failed lookup in another chapter should preserve a detached reader’s place.
         var browsedLocation: BrowsePosition?
-        if case .bookmark = destination, !restoreFollowOnFailure {
+        if case .selection = destination, !restoreFollowOnFailure {
             browsedLocation = await captureBrowsePosition(in: reader)
         }
         var changedChapter = false
@@ -462,7 +490,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             } else {
                 switch destination {
                 case .previous: notice = "The reader couldn’t return to the previous sentence. Try Jump back again."
-                case .bookmark: notice = "The reader couldn’t show the bookmarked sentence."
+                case .selection(_, let message): notice = message
                 }
             }
             return
@@ -474,7 +502,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         case .previous:
             returnPosition = nil
             UIAccessibility.post(notification: .announcement, argument: "Returned to your previous sentence.")
-        case .bookmark(let action):
+        case .selection(let action, _):
             if target != previous { returnPosition = previous }
             if action == .listen {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)

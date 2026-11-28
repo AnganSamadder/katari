@@ -224,6 +224,48 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
     }
 
+    @MainActor func testFindReadsAndListensToTheSelectedOccurrence() async throws {
+        let app = try await openMarkerReader(twoSentences: true, markerCount: 20)
+        let menu = app.buttons["reader.chapters"]
+        func search(_ term: String) {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons["Find in book"].tap()
+            let field = app.textFields["find.query"]
+            field.tap()
+            field.typeText(term + "\n")
+        }
+        search("boat returns")
+        // Each paragraph has the same second sentence. Choose the third occurrence.
+        let third = app.buttons["find.passage.5"]
+        XCTAssertTrue(third.waitForExistence(timeout: 10))
+        XCTAssertTrue(third.label.contains("Passage 6"))
+        third.press(forDuration: 1)
+        app.buttons["Listen from here"].tap()
+        let toggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
+        let caption = app.staticTexts["reader.narrationPassage"]
+        XCTAssertTrue((caption.value as? String)?.hasPrefix("Passage 6 of ") == true)
+        XCTAssertTrue(caption.label.hasPrefix("A boat returns"))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let previous = try XCTUnwrap(caption.value as? String)
+
+        search("MARKER 15")
+        let later = app.buttons["find.passage.28"]
+        XCTAssertTrue(later.waitForExistence(timeout: 10))
+        later.tap()
+        XCTAssertTrue(app.navigationBars["Find in book"].waitForNonExistence(timeout: 10))
+        let focused = NSPredicate(format: "value BEGINSWITH %@", "Passage 29 of ")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: caption)], timeout: 10), .completed)
+        XCTAssertTrue(caption.label.hasPrefix("Marker 15 "))
+        XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 15 ") })
+        XCTAssertEqual(toggle.label, "Resume")
+        app.buttons["reader.jumpBack"].tap()
+        let returned = NSPredicate(format: "value == %@", previous)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: returned, object: caption)], timeout: 10), .completed)
+    }
+
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
         let app = try await openMarkerReader(markerCount: 2)
         let listen = app.buttons["reader.listenHere"]
