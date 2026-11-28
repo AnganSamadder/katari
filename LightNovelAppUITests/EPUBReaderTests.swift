@@ -116,7 +116,7 @@ final class EPUBReaderTests: XCTestCase {
         let originalHeight = paragraph.frame.height
         openSize()
         for _ in 0..<3 { app.buttons["Increase text size"].tap() }
-        XCTAssertTrue(size.label.contains("130%"))
+        XCTAssertEqual(size.label, "130%")
         app.buttons["Apply"].tap()
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
@@ -127,16 +127,56 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
 
         openSize()
-        XCTAssertTrue(size.label.contains("130%"))
+        XCTAssertEqual(size.label, "130%")
         app.buttons["Reset text size"].tap()
         app.buttons["Cancel"].tap()
         openSize()
-        XCTAssertTrue(size.label.contains("130%"))
+        XCTAssertEqual(size.label, "130%")
         app.buttons["Reset text size"].tap()
-        XCTAssertTrue(size.label.contains("100%"))
+        XCTAssertEqual(size.label, "100%")
         app.buttons["Apply"].tap()
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertEqual(paragraph.frame.height, originalHeight, accuracy: 2)
+    }
+
+    @MainActor func testTextSizeKeepsActiveFollowAndDetachedBrowsing() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let menu = app.buttons["reader.chapters"]
+        let toggle = app.buttons["reader.toggle"]
+        let follow = app.buttons["reader.follow"]
+        func resize(reset: Bool) {
+            menu.tap()
+            app.buttons["Text size"].tap()
+            let resetButton = app.buttons["Reset text size"]
+            XCTAssertTrue(resetButton.waitForExistence(timeout: 10))
+            resetButton.tap()
+            if !reset { app.buttons["Increase text size"].tap() }
+            app.buttons["Apply"].tap()
+            XCTAssertTrue(resetButton.waitForNonExistence(timeout: 10))
+        }
+
+        let listen = app.buttons["reader.listenHere"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        resize(reset: false)
+        XCTAssertEqual(toggle.label, "Pause")
+        XCTAssertFalse(follow.isEnabled)
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let saved = try XCTUnwrap(toggle.value as? String)
+        let page = app.webViews.firstMatch
+        page.swipeUp()
+        page.swipeUp()
+        let browsed = try visibleMarkers(in: app)
+        XCTAssertFalse(browsed.isEmpty)
+        XCTAssertFalse(browsed.contains(saved))
+        let marker = browsed[browsed.count / 2]
+        resize(reset: true)
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertEqual(toggle.value as? String, saved)
+        XCTAssertTrue(follow.isEnabled)
+        XCTAssertTrue(try visibleMarkers(in: app).contains(marker))
     }
 
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
@@ -619,9 +659,9 @@ final class EPUBReaderTests: XCTestCase {
         func replaceChapter(_ path: String, paragraphs: String) async throws {
             let entries = try await archive.entries()
             try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
-            let head = vertical ? "<head><link rel=\"stylesheet\" href=\"../Styles/book.css\"/></head>" : ""
+            let link = vertical ? "<link rel=\"stylesheet\" href=\"../Styles/book.css\"/>" : ""
             let style = fixedParagraphSize ? "<style>p {font-size: 15px}</style>" : ""
-            let html = Data(("<html>" + head + style + "<body>" + paragraphs + "</body></html>").utf8)
+            let html = Data(("<html><head>" + link + style + "</head><body>" + paragraphs + "</body></html>").utf8)
             try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
                 html.subdata(in: Int(start)..<(Int(start) + length))
             }

@@ -23,8 +23,6 @@ struct EPUBReader: View {
     @State private var controlsHidden = false
     @AppStorage("reading.scale") private var fontScale = 1.0
     @State private var editingTextSize = false
-    @State private var draftPercent = 100
-    @State private var applyingTextSize = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -124,7 +122,6 @@ struct EPUBReader: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
                         Button("Text size", systemImage: "textformat.size") {
-                            draftPercent = Self.textSizePercent(fontScale)
                             editingTextSize = true
                         }
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
@@ -161,51 +158,11 @@ struct EPUBReader: View {
                 }
             }
             .sheet(isPresented: $editingTextSize) {
-                NavigationStack {
-                    Form {
-                        HStack {
-                            Text(draftPercent.formatted(.number) + "%")
-                                .monospacedDigit()
-                                .accessibilityIdentifier("reader.text-size")
-                            Spacer()
-                            Button("Decrease text size", systemImage: "textformat.size.smaller") {
-                                draftPercent -= 10
-                            }
-                            .disabled(draftPercent <= 80)
-                            Button("Increase text size", systemImage: "textformat.size.larger") {
-                                draftPercent += 10
-                            }
-                            .disabled(draftPercent >= 260)
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        Button("Reset text size") { draftPercent = 100 }
-                    }
-                    .navigationTitle("Text size")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { editingTextSize = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Apply") {
-                                applyingTextSize = true
-                                let scale = Double(draftPercent) / 100
-                                Task {
-                                    if scale != fontScale {
-                                        fontScale = scale
-                                        await book.resizeText(to: scale, in: edition)
-                                    }
-                                    applyingTextSize = false
-                                    editingTextSize = false
-                                }
-                            }
-                        }
-                    }
+                ReaderTextSizeSheet(percent: Self.textSizePercent(fontScale)) { scale in
+                    guard scale != fontScale else { return }
+                    fontScale = scale
+                    await book.resizeText(to: scale, in: edition)
                 }
-                .disabled(applyingTextSize)
-                .interactiveDismissDisabled(applyingTextSize)
-                .presentationDetents([.medium, .large])
             }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
                 switch list {
@@ -272,6 +229,52 @@ struct EPUBReader: View {
     private func retry() {
         book.close()
         attempt += 1
+    }
+}
+
+private struct ReaderTextSizeSheet: View {
+    @State var percent: Int
+    let apply: (Double) async -> Void
+    @State private var applying = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                HStack {
+                    Text(Double(percent) / 100, format: .percent)
+                        .monospacedDigit()
+                        .accessibilityIdentifier("reader.text-size")
+                    Spacer()
+                    Button("Decrease text size", systemImage: "textformat.size.smaller") { percent -= 10 }
+                        .disabled(percent <= 80)
+                    Button("Increase text size", systemImage: "textformat.size.larger") { percent += 10 }
+                        .disabled(percent >= 260)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                Button("Reset text size") { percent = 100 }
+            }
+            .navigationTitle("Text size")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        applying = true
+                        Task {
+                            await apply(Double(percent) / 100)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(applying)
+        .interactiveDismissDisabled(applying)
+        .presentationDetents([.medium, .large])
     }
 }
 
