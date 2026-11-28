@@ -212,9 +212,17 @@ extension EPUBImportTests {
             web.navigationDelegate = navigation
             web.loadHTMLString(String(decoding: chapter, as: UTF8.self), baseURL: nil)
             await fulfillment(of: [navigation.ready], timeout: 10)
-            _ = try await web.callAsyncJavaScript("window.readium = {link: {href}}; return true",
-                                                  arguments: ["href": edition.chapters[0].href],
-                                                  in: nil, contentWorld: .page)
+            let anchor = try XCTUnwrap(edition.passages.first?.anchor)
+            let beforeLayout = try await web.evaluateJavaScript(SavedPassage.script(for: anchor))
+            XCTAssertTrue(beforeLayout is NSNull)
+            _ = try await web.callAsyncJavaScript("""
+                window.readium = {link: {href}};
+                const style = document.createElement("style");
+                style.textContent = css;
+                document.head.appendChild(style);
+                return true;
+                """, arguments: ["href": edition.chapters[0].href, "css": SavedPassage.stylesheet],
+                in: nil, contentWorld: .page)
             for width in [320, 610] {
                 web.frame.size.width = CGFloat(width)
                 for passage in edition.passages where passage.anchor.spineIndex == 0 {

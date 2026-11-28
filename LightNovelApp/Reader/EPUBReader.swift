@@ -120,9 +120,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 forIdentifier: "LocalEPUBResources-v1", encodedContentRuleList: source
             )
             try Task.checkCancellation()
+            var templates = HTMLDecorationTemplate.defaultTemplates()
+            templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
+                                                                   stylesheet: SavedPassage.stylesheet)
             let configuration = EPUBNavigatorViewController.Configuration(
                 preferences: EPUBPreferences(columnCount: .one, scroll: true, spread: .never),
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
+                decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))
             )
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
@@ -161,11 +165,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }
         guard let anchor = openingAnchor else { ready = true; return }
         restoration = Task { [weak self] in
-            let script = try? SavedPassage.script(for: anchor)
-            var restored = false
-            if let script {
-                restored = (try? await reader.evaluateJavaScript(script).get() as? Bool) == true
-            }
+            let restored = (try? await SavedPassage.restore(anchor, in: reader)) == true
             guard !Task.isCancelled, let self, self.navigator === reader else { return }
             self.ready = true
             self.openingAnchor = nil

@@ -1,12 +1,33 @@
 import Foundation
+import ReadiumNavigator
 
 /// Restores an imported UTF-16 range in the current Readium document.
 enum SavedPassage {
+    // Readium installs decoration styles after its initial chapter scroll has finished.
+    static let stylesheet = """
+        :root { --katari-passage-ready: 1; }
+        ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }
+        """
+
+    @MainActor
+    static func restore(_ anchor: BookAnchor, in reader: EPUBNavigatorViewController) async throws -> Bool {
+        let script = try script(for: anchor)
+        for _ in 0..<100 {
+            try Task.checkCancellation()
+            let result = try await reader.evaluateJavaScript(script).get()
+            if let restored = result as? Bool { return restored }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
     static func script(for anchor: BookAnchor) throws -> String {
         let data = try JSONEncoder().encode(anchor)
         return #"""
         (() => {
           const anchor = \#(String(decoding: data, as: UTF8.self));
+          const rootStyle = getComputedStyle(document.documentElement);
+          if (rootStyle.getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
           if (window.readium?.link?.href !== anchor.href) return false;
           const matches = document.querySelectorAll(anchor.selector);
           if (matches.length !== 1 || anchor.length <= 0 || anchor.quote.length !== anchor.length) return false;
@@ -33,7 +54,7 @@ enum SavedPassage {
           const first = ranges[0];
           const rect = first.getClientRects()[0];
           if (!rect) return false;
-          const mode = getComputedStyle(document.documentElement).writingMode;
+          const mode = rootStyle.writingMode;
           const vertical = /^(vertical|sideways)/.test(mode);
           const target = vertical ? (rect.left + rect.right - innerWidth) / 2
                                   : (rect.top + rect.bottom - innerHeight) / 2;
@@ -42,9 +63,6 @@ enum SavedPassage {
           if (!visible || visible.bottom <= 0 || visible.top >= innerHeight ||
               visible.right <= 0 || visible.left >= innerWidth) return false;
 
-          const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
-          style.textContent = "::highlight(katari-current) { color: HighlightText; background-color: Highlight; }";
-          document.head.appendChild(style);
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);
