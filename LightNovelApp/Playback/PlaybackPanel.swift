@@ -56,6 +56,18 @@ struct PlaybackPanel: View {
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let player {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("Chapters", systemImage: "list.bullet") {
+                            ForEach(edition.chapters) { chapter in
+                                if let start = edition.spokenStart(for: chapter) {
+                                    Button(chapter.title) { player.seek(to: start) }
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("player.chapters")
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu("Playback options", systemImage: "ellipsis.circle") {
                         Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
