@@ -561,6 +561,39 @@ extension EPUBImportTests {
         XCTAssertNotNil(book.notice)
         XCTAssertNil(book.player)
         XCTAssertEqual(store.position(in: edition), saved)
+
+        // Both unsuccessful choices leave the prior sentence available for Jump back.
+        XCTAssertEqual(book.returnPosition, 0)
+        book.notice = nil
+        await book.go(to: edition.chapters[0])
+        let deadlineForPage = ContinuousClock.now + .seconds(10)
+        var hidTarget = false
+        repeat {
+            if let page = VisiblePassage.settledPage(in: reader.view) {
+                hidTarget = (try? await page.evaluateJavaScript("""
+                    (() => {
+                      const target = document.getElementById('mark-1');
+                      if (!target) return false;
+                      target.id = 'missing-saved-anchor';
+                      return true;
+                    })()
+                    """)) as? Bool == true
+            }
+            if !hidTarget { try await Task.sleep(for: .milliseconds(50)) }
+        } while !hidTarget && ContinuousClock.now < deadlineForPage
+        XCTAssertTrue(hidTarget)
+        await book.jumpBack(in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        XCTAssertEqual(book.returnPosition, 0)
+        XCTAssertEqual(store.position(in: edition), saved)
+        _ = try await reader.evaluateJavaScript("document.getElementById('missing-saved-anchor').id = 'mark-1'").get()
+        book.notice = nil
+        await book.jumpBack(in: edition, store: store)
+        XCTAssertNil(book.notice)
+        XCTAssertNil(book.returnPosition)
+        XCTAssertEqual(store.position(in: edition), 0)
+        let returned = try await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current'), String).join('')").get()
+        XCTAssertEqual(returned as? String, edition.passages[0].anchor.quote)
     }
 }
 
