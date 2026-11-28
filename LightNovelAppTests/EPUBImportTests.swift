@@ -623,13 +623,16 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, 0)
 
         player.seek(to: repeated)
-        book.follow.update(in: reader, player: player, reattach: true)
-        let settledDeadline = ContinuousClock.now + .seconds(8)
-        while !(try await reader.evaluateJavaScript("CSS.highlights.get('katari-current')?.values().next().value?.startOffset === \(anchor.offset)").get() as? Bool ?? false) &&
-                ContinuousClock.now < settledDeadline { try await Task.sleep(for: .milliseconds(50)) }
+        await book.follow.update(in: reader, player: player, reattach: true)?.value
+        XCTAssertTrue(book.follow.active)
+        let viewport = "JSON.stringify([window.readium.link.href, scrollX, scrollY])"
+        let before = try await reader.evaluateJavaScript(viewport).get() as? String
         XCTAssertTrue(reader.accessibilityScroll(.previous))
         let turnDeadline = ContinuousClock.now + .seconds(8)
         while book.follow.active && ContinuousClock.now < turnDeadline { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertFalse(book.follow.active, "An accessibility page turn must detach even while paused")
+        let after = try await reader.evaluateJavaScript(viewport).get() as? String
+        XCTAssertNotNil(after)
+        XCTAssertNotEqual(before, after)
     }
 }

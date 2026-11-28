@@ -14,7 +14,6 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     @ObservationIgnored private var pending: Request?
     @ObservationIgnored private weak var lastPage: WKWebView?
     @ObservationIgnored private var lastViewport: [Double]?
-
     @ObservationIgnored private var movementCheck: Task<Void, Never>?
 
     private struct Request {
@@ -66,8 +65,9 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled, active, rendering == nil, let lastPage, let lastViewport else { return }
                 guard let page = VisiblePassage.settledPage(in: reader.view) else { continue }
+                let observedRevision = revision
                 let current = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double]
-                guard !Task.isCancelled, rendering == nil, let current else { return }
+                guard !Task.isCancelled, revision == observedRevision, let current else { return }
                 if page !== lastPage || (current != lastViewport && current.suffix(2) == lastViewport.suffix(2)) {
                     detach()
                 }
@@ -76,8 +76,9 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) {
-        guard active || reattach else { return }
+    @discardableResult
+    func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) -> Task<Void, Never>? {
+        guard active || reattach else { return nil }
         if reattach {
             attachment += 1
             active = true
@@ -88,7 +89,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         revision += 1
         pending = Request(reader: reader, player: player, index: player.position,
                           recenter: lastViewport == nil, attachment: attachment, revision: revision)
-        guard rendering == nil else { return }
+        if let rendering { return rendering }
         rendering = Task {
             // Readium chapter jumps can suspend. Finish one before starting the newest request.
             while let request = pending {
@@ -97,6 +98,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
             }
             rendering = nil
         }
+        return rendering
     }
 
     private func render(_ request: Request) async {
