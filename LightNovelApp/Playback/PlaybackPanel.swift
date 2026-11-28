@@ -9,7 +9,6 @@ struct PlaybackPanel: View {
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var player: PlaybackCoordinator?
     @State private var choosingVoice = false
-    @State private var readAfterVoiceSelection = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -77,24 +76,17 @@ struct PlaybackPanel: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-        }
-        .accessibilityHidden(choosingVoice)
-        .sheet(isPresented: $choosingVoice, onDismiss: {
-            if readAfterVoiceSelection, let player {
-                readAfterVoiceSelection = false
-                continueReading(player.position)
-            }
-        }) {
-            if let player {
-                VoiceSelection(language: edition.language, selection: store.voice(in: edition)) { id in
-                    let previous = store.voice(in: edition)
-                    store.setVoice(id, in: edition)
-                    guard store.voice(in: edition) == id else { return false }
-                    player.didApplyVoice(preferenceChanged: previous != id)
-                    return true
-                } continueReading: {
-                    readAfterVoiceSelection = true
-                    choosingVoice = false
+            .navigationDestination(isPresented: $choosingVoice) {
+                if let player {
+                    VoiceSelection(language: edition.language, selection: store.voice(in: edition)) { id in
+                        let previous = store.voice(in: edition)
+                        store.setVoice(id, in: edition)
+                        guard store.voice(in: edition) == id else { return false }
+                        player.didApplyVoice(preferenceChanged: previous != id)
+                        return true
+                    } continueReading: {
+                        continueReading(player.position)
+                    }
                 }
             }
         }
@@ -154,36 +146,35 @@ private struct VoiceSelection: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                if voices.isEmpty {
-                    Text("No compatible voices are installed for \(language).")
-                    Text("To install a voice, open Settings → Accessibility → Read & Speak → Voices.")
-                    Button("Continue reading", action: continueReading)
-                } else {
-                    choice("Device default", id: nil)
-                    ForEach(voices, id: \.identifier) { voice in
-                        choice("\(voice.name) · \(voice.language)", id: voice.identifier)
-                    }
+        List {
+            if voices.isEmpty {
+                Text("No compatible voices are installed for \(language).")
+                Text("To install a voice, open Settings → Accessibility → Read & Speak → Voices.")
+                Button("Continue reading", action: continueReading)
+            } else {
+                choice("Device default", id: nil)
+                ForEach(voices, id: \.identifier) { voice in
+                    choice("\(voice.name) · \(voice.language)", id: voice.identifier)
                 }
-                if saveFailed { Text("Your voice choice could not be saved. Please try again.") }
             }
-            .navigationTitle("Device voice")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                if !voices.isEmpty {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Apply") {
-                            refreshVoices()
-                            guard !voices.isEmpty, selectionAvailable else { return }
-                            if applyVoice(selection) { dismiss() }
-                            else { saveFailed = true }
-                        }
-                        .disabled(!selectionAvailable)
+            if saveFailed { Text("Your voice choice could not be saved. Please try again.") }
+        }
+        .navigationTitle("Device voice")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            if !voices.isEmpty {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        refreshVoices()
+                        guard !voices.isEmpty, selectionAvailable else { return }
+                        if applyVoice(selection) { dismiss() }
+                        else { saveFailed = true }
                     }
+                    .disabled(!selectionAvailable)
                 }
             }
         }
+        .navigationBarBackButtonHidden(true)
         .onAppear(perform: refreshVoices)
         .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in
             refreshVoices()
