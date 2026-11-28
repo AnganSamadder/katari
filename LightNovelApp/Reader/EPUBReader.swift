@@ -9,6 +9,7 @@ struct EPUBReader: View {
     let store: LibraryStore
 
     @State private var book = ReaderBook()
+    @AppStorage("audio.private") private var privateLockScreen = true
     @State private var attempt = 0
     @State private var dismissAfterSave = false
     @Environment(\.dismiss) private var dismiss
@@ -39,6 +40,11 @@ struct EPUBReader: View {
                     ProgressView("Opening book…")
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if let message = book.player?.message {
+                    Text(message).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
+                }
+            }
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -47,11 +53,38 @@ struct EPUBReader: View {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
                     }
                 }
-                ToolbarItem(placement: .bottomBar) {
-                    Button(book.savingPlace ? "Saving…" : "Read Here") { Task { await book.readHere(in: edition, store: store) } }
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
-                        .accessibilityHint("Save a sentence near the center of the page as your narration position.")
+                if let player = book.player {
+                    ToolbarItem(placement: .principal) {
+                        VStack {
+                            Text(store.title(for: edition)).font(.headline)
+                            Text(edition.passages[player.position].anchor.quote)
+                                .font(.caption)
+                                .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
+                                .accessibilityIdentifier("reader.narrationPassage")
+                        }
+                        .lineLimit(1)
+                    }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Read Here") { choose(.read) }
+                        .accessibilityHint("Pause and save a sentence near the center of the page.")
                         .accessibilityIdentifier("reader.readHere")
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                    Spacer()
+                    if let player = book.player {
+                        Button(player.isPlaying ? "Pause" : "Resume",
+                               systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                            if player.isPlaying { player.pause() } else { player.play() }
+                        }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("reader.toggle")
+                        .disabled(book.savingPlace)
+                        Spacer()
+                    }
+                    Button("Listen Here") { choose(.listen) }
+                        .accessibilityHint("Start narration from a sentence near the center of the page.")
+                        .accessibilityIdentifier("reader.listenHere")
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Chapters", systemImage: "list.bullet") {
@@ -73,6 +106,8 @@ struct EPUBReader: View {
                                          position: store.position(in: edition))
             if opened { store.markOpened(edition) }
         }
+        .onPlaybackInterruption { book.player?.interrupt() }
+        .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
         .interactiveDismissDisabled(book.savingPlace)
         .onChange(of: book.savingPlace) { _, saving in
             if !saving && dismissAfterSave {
@@ -81,6 +116,10 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private func choose(_ action: ReaderPlaceAction) {
+        Task { await book.useVisiblePassage(action, in: edition, store: store, privateLockScreen: privateLockScreen) }
     }
 
     private func retry() {
@@ -95,6 +134,8 @@ private struct ReaderPage: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: EPUBNavigatorViewController, context: Context) {}
 }
 
+enum ReaderPlaceAction { case read, listen }
+
 @MainActor @Observable
 final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var navigator: EPUBNavigatorViewController?
@@ -102,12 +143,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var ready = false
     private(set) var changingChapter = false
     private(set) var savingPlace = false
+    private(set) var player: PlaybackCoordinator?
     var notice: String?
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
     func close() {
+        player?.close()
+        player = nil
         savingPlace = false
         restoration?.cancel()
         restoration = nil
@@ -181,7 +225,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         notice = "This chapter could not be opened."
     }
 
-    func readHere(in edition: Edition, store: LibraryStore) async {
+    func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
+                           privateLockScreen: Bool = true) async {
         guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
         savingPlace = true
         defer { if navigator === reader { savingPlace = false } }
@@ -205,16 +250,29 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 throw PlaceError.unavailable
             }
             store.setPosition(index, in: edition)
-            if store.position(in: edition) == index {
-                let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
-                _ = try? await page.evaluateJavaScript(mark)
-                if navigator === reader { UIAccessibility.post(notification: .announcement, argument: "Reading position saved.") }
-            } else {
+            guard store.position(in: edition) == index else {
                 notice = "Your reading position could not be saved."
+                return
+            }
+            // Invalidate the old utterance before handing the verified position to narration.
+            player?.pause()
+            player?.seek(to: index)
+            if action == .listen {
+                if player == nil {
+                    let session = PlaybackCoordinator(edition: edition, store: store)
+                    session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
+                    player = session
+                }
+                player?.play()
+            }
+            let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
+            _ = try? await page.evaluateJavaScript(mark)
+            if action == .read && navigator === reader {
+                UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
         } catch {
             if navigator === reader {
-                notice = "Choose Read Here when a sentence is visible and the page has stopped moving."
+                notice = "Wait until a sentence is visible and the page has stopped moving, then try again."
             }
         }
     }

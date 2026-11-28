@@ -516,7 +516,7 @@ extension EPUBImportTests {
         XCTAssertTrue(visible.contains("#mark-52"), "Expected the browsed marker, saw \(visible)")
         XCTAssertFalse(visible.contains("#mark-1"))
         XCTAssertEqual(store.position(in: edition), 0)
-        await book.readHere(in: edition, store: store)
+        await book.useVisiblePassage(.read, in: edition, store: store)
         let saved = store.position(in: edition)
         XCTAssertNil(book.notice)
         XCTAssertTrue(visible.contains(edition.passages[saved].anchor.selector))
@@ -543,7 +543,7 @@ extension EPUBImportTests {
         let shifted = CGPoint(x: origin.x + direction * pager.bounds.width * 0.4, y: origin.y)
         pager.setContentOffset(shifted, animated: false)
         XCTAssertNil(VisiblePassage.settledPage(in: reader.view))
-        await book.readHere(in: edition, store: store)
+        await book.useVisiblePassage(.read, in: edition, store: store)
         XCTAssertNotNil(book.notice)
         XCTAssertEqual(store.position(in: edition), saved)
         pager.setContentOffset(origin, animated: false)
@@ -553,8 +553,13 @@ extension EPUBImportTests {
         book.notice = nil
 
         await book.go(to: edition.chapters[1])
-        await book.readHere(in: edition, store: store)
+        await book.useVisiblePassage(.read, in: edition, store: store)
         XCTAssertNotNil(book.notice)
+        XCTAssertEqual(store.position(in: edition), saved)
+        book.notice = nil
+        await book.useVisiblePassage(.listen, in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        XCTAssertNil(book.player)
         XCTAssertEqual(store.position(in: edition), saved)
     }
 }
