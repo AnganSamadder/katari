@@ -369,7 +369,9 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testJumpBackAfterListenHereReplacesThePreviousReturnPoint() async throws {
-        let app = try await openMarkerReader()
+        // Keep the selected sentence speaking while XCTest checks the return point on a tall screen.
+        let opening = "Mira unfolded the ticket" + String(repeating: " and watched the returning ferry", count: 55) + "."
+        let app = try await openMarkerReader(secondChapterOpening: opening)
         let listen = app.buttons["reader.listenHere"]
         let toggle = app.buttons["reader.toggle"]
         let caption = app.staticTexts["reader.narrationPassage"]
@@ -385,11 +387,11 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertFalse(previous.hasPrefix("Marker 1 "))
         app.buttons["reader.chapters"].tap()
         app.buttons["The morning ticket"].tap()
-        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
-                                                                    "In the morning, Mira unfolded the ticket.")).firstMatch
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label == %@", opening)).firstMatch
         XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         listen.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertEqual(caption.label, opening)
         XCTAssertNotEqual(caption.value as? String, ordinal)
         let back = app.buttons["reader.jumpBack"]
         back.tap()
