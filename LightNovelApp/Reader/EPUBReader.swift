@@ -17,7 +17,7 @@ struct EPUBReader: View {
             Group {
                 if let navigator = book.navigator {
                     ReaderPage(navigator: navigator)
-                        .allowsHitTesting(book.ready)
+                        .allowsHitTesting(book.ready && !book.savingPlace)
                         .overlay {
                             if !book.ready {
                                 VStack {
@@ -42,13 +42,19 @@ struct EPUBReader: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Read Here") { Task { await book.readHere(in: edition, store: store) } }
+                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .accessibilityHint("Save a sentence near the center of the page as your narration position.")
+                        .accessibilityIdentifier("reader.readHere")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Chapters", systemImage: "list.bullet") {
                         ForEach(edition.chapters) { chapter in
                             Button(chapter.title) { Task { await book.go(to: chapter) } }
                         }
                     }
-                    .disabled(!book.ready || book.changingChapter)
+                    .disabled(!book.ready || book.changingChapter || book.savingPlace)
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
@@ -83,12 +89,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var openFailed = false
     private(set) var ready = false
     private(set) var changingChapter = false
+    private(set) var savingPlace = false
     var notice: String?
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
     func close() {
+        savingPlace = false
         restoration?.cancel()
         restoration = nil
         openingAnchor = nil
@@ -152,7 +160,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func go(to chapter: BookChapter) async {
-        guard let navigator, ready, !changingChapter else { return }
+        guard let navigator, ready, !changingChapter, !savingPlace else { return }
         changingChapter = true
         defer { changingChapter = false }
         if let href = AnyURL(string: chapter.href),
@@ -160,6 +168,41 @@ final class ReaderBook: EPUBNavigatorDelegate {
            await navigator.go(to: navigator.publication.readingOrder[index]) { return }
         notice = "This chapter could not be opened."
     }
+
+    func readHere(in edition: Edition, store: LibraryStore) async {
+        guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
+        savingPlace = true
+        defer { if navigator === reader { savingPlace = false } }
+        do {
+            let sample = try await reader.evaluateJavaScript(VisiblePassage.sample).get()
+            guard let object = sample as? [String: Any] else { throw PlaceError.unavailable }
+            let data = try JSONSerialization.data(withJSONObject: object)
+            let place = try JSONDecoder().decode(VisiblePassage.self, from: data)
+            guard let index = place.index(in: edition) else { throw PlaceError.unavailable }
+
+            // Deceleration or a layout change can move the page after the button is tapped.
+            try await Task.sleep(for: .milliseconds(200))
+            guard navigator === reader else { return }
+            let anchor = edition.passages[index].anchor
+            let script = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
+            let marked = try await reader.evaluateJavaScript(script).get()
+            guard navigator === reader else { return }
+            guard marked as? Bool == true else { throw PlaceError.unavailable }
+            store.setPosition(index, in: edition)
+            if store.position(in: edition) == index {
+                UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
+            } else {
+                _ = await reader.evaluateJavaScript("CSS.highlights.delete('katari-current')")
+                if navigator === reader { notice = "Your reading position could not be saved." }
+            }
+        } catch {
+            if navigator === reader {
+                notice = "Choose Read Here when a sentence is visible and the page has stopped moving."
+            }
+        }
+    }
+
+    private enum PlaceError: Error { case unavailable }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard !ready, restoration == nil, let reader = self.navigator, reader === navigator else { return }

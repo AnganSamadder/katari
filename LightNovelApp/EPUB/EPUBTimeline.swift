@@ -47,7 +47,8 @@ final class EPUBTimeline {
         }
     }
 
-    private static let blocks = Set("body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre li dt dd caption td th".split(separator: " ").map(String.init))
+    static let blockNames = "body section article main header footer aside nav address div p h1 h2 h3 h4 h5 h6 figure figcaption blockquote pre li dt dd caption td th"
+    private static let blocks = Set(blockNames.split(separator: " ").map(String.init))
 
     func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
                front: Bool, coverFiles: Set<String>) throws {

@@ -1,0 +1,105 @@
+import Foundation
+
+struct VisiblePassage: Decodable {
+    struct Viewport: Codable {
+        let x, y, width, height: Double
+    }
+
+    struct Hit: Decodable {
+        let selector: String
+        let offset: Int
+    }
+
+    let href: String
+    let viewport: Viewport
+    let hits: [Hit]
+
+    func index(in edition: Edition) -> Int? {
+        let selectors = Set(hits.map(\.selector))
+        let eligible = edition.passages.indices.filter {
+            let anchor = edition.passages[$0].anchor
+            return anchor.href == href && anchor.editionID == edition.id && anchor.version == 1 &&
+                selectors.contains(anchor.selector)
+        }
+        let byBlock = Dictionary(grouping: eligible) { edition.passages[$0].anchor.selector }
+        for hit in hits {
+            if let match = byBlock[hit.selector]?.first(where: {
+                let anchor = edition.passages[$0].anchor
+                return anchor.offset <= hit.offset && hit.offset - anchor.offset < anchor.length
+            }) { return match }
+        }
+        return nil
+    }
+
+    // Hit-test visible base characters, ranking them by distance from the reading band.
+    // A caret returned by WebKit can be outside the viewport (for example over an image).
+    static let sample = #"""
+    (() => {
+      const href = window.readium?.link?.href;
+      if (!href || getComputedStyle(document.documentElement).getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
+      const blockNames = "\#(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ","))";
+      const selectors = new Map(), runs = new Map(), hits = [];
+      function selector(element) {
+        if (selectors.has(element)) return selectors.get(element);
+        const id = element.id;
+        let path;
+        if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && id.length <= 128 &&
+            document.querySelectorAll("#" + id).length === 1) {
+          path = "#" + id;
+        } else if (element === document.body) {
+          path = "body";
+        } else {
+          let ordinal = 1;
+          for (let prev = element.previousElementSibling; prev; prev = prev.previousElementSibling) {
+            if (prev.localName === element.localName) ordinal++;
+          }
+          path = selector(element.parentElement) + " > " + element.localName + ":nth-of-type(" + ordinal + ")";
+        }
+        selectors.set(element, path);
+        return path;
+      }
+      function baseOffset(block, node) {
+        if (!runs.has(block)) {
+          const offsets = new Map(), walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+          let text, offset = 0;
+          while ((text = walker.nextNode())) {
+            if (text.parentElement.closest("rt,rp,rtc")) continue;
+            offsets.set(text, offset);
+            offset += text.length;
+          }
+          runs.set(block, offsets);
+        }
+        return runs.get(block).get(node);
+      }
+      const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
+      const target = vertical ? 0.5 : 0.57;
+      for (const axis of [target, 0.42, 0.65, 0.3, 0.78, 0.16, 0.9, 0.04, 0.97]) {
+        for (const cross of [0.5, 0.25, 0.75, 0.08, 0.92]) {
+          const caret = document.caretRangeFromPoint(innerWidth * (vertical ? axis : cross),
+                                                     innerHeight * (vertical ? cross : axis));
+          const node = caret?.startContainer;
+          if (node?.nodeType !== Node.TEXT_NODE || !document.body.contains(node) ||
+              node.parentElement.closest("rt,rp,rtc,[aria-hidden=true]")) continue;
+          const block = node.parentElement.closest(blockNames);
+          if (!block) continue;
+          for (const offset of [caret.startOffset, caret.startOffset - 1]) {
+            if (offset < 0 || offset >= node.length || !node.data[offset].trim()) continue;
+            const range = new Range();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            const rect = range.getBoundingClientRect();
+            if (!rect.width || !rect.height || rect.bottom <= 0 || rect.top >= innerHeight ||
+                rect.right <= 0 || rect.left >= innerWidth) continue;
+            const base = baseOffset(block, node);
+            if (base === undefined) continue;
+            const x = (rect.left + rect.right) / 2 / innerWidth, y = (rect.top + rect.bottom) / 2 / innerHeight;
+            hits.push({selector: selector(block), offset: base + offset,
+                       distance: Math.abs((vertical ? x : y) - target), cross: Math.abs((vertical ? y : x) - 0.5)});
+          }
+        }
+      }
+      hits.sort((a,b) => a.distance - b.distance || a.cross - b.cross);
+      return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
+    })()
+    """#
+}

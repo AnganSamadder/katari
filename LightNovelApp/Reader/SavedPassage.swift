@@ -21,11 +21,15 @@ enum SavedPassage {
         return false
     }
 
-    static func script(for anchor: BookAnchor) throws -> String {
+    static func script(for anchor: BookAnchor, visibleIn viewport: VisiblePassage.Viewport? = nil) throws -> String {
         let data = try JSONEncoder().encode(anchor)
+        let frame = try JSONEncoder().encode(viewport)
         return #"""
         (() => {
           const anchor = \#(String(decoding: data, as: UTF8.self));
+          const viewport = \#(String(decoding: frame, as: UTF8.self));
+          if (viewport && (viewport.x !== scrollX || viewport.y !== scrollY ||
+                           viewport.width !== innerWidth || viewport.height !== innerHeight)) return false;
           const rootStyle = getComputedStyle(document.documentElement);
           if (rootStyle.getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
           if (window.readium?.link?.href !== anchor.href) return false;
@@ -51,18 +55,21 @@ enum SavedPassage {
           }
           if (ranges.map(String).join("") !== anchor.quote) return false;
 
-          const first = ranges[0];
-          const rect = first.getClientRects()[0];
-          if (!rect) return false;
-          const mode = rootStyle.writingMode;
-          const vertical = /^(vertical|sideways)/.test(mode);
-          const target = vertical ? (rect.left + rect.right - innerWidth) / 2
-                                  : (rect.top + rect.bottom - innerHeight) / 2;
-          window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
-          const visible = first.getClientRects()[0];
-          if (!visible || visible.bottom <= 0 || visible.top >= innerHeight ||
-              visible.right <= 0 || visible.left >= innerWidth) return false;
-
+          const intersects = r => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight &&
+                                  r.right > 0 && r.left < innerWidth;
+          if (viewport) {
+            if (!ranges.some(range => Array.from(range.getClientRects()).some(intersects))) return false;
+          } else {
+            const first = ranges[0];
+            const rect = first.getClientRects()[0];
+            if (!rect) return false;
+            const vertical = /^(vertical|sideways)/.test(rootStyle.writingMode);
+            const target = vertical ? (rect.left + rect.right - innerWidth) / 2
+                                    : (rect.top + rect.bottom - innerHeight) / 2;
+            window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+            const visible = first.getClientRects()[0];
+            if (!visible || !intersects(visible)) return false;
+          }
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);
