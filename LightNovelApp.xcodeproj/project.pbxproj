@@ -214,6 +214,7 @@
 			buildConfigurationList = 3F1F0E99CB09AAE2D0C94F9E /* Build configuration list for PBXNativeTarget "LightNovelAppUITests" */;
 			buildPhases = (
 				5D45E675F5742E15F5BE646A /* Sources */,
+				D08FCCFB2CC1A89AC95FEFB4 /* Bundle original demo books */,
 			);
 			buildRules = (
 			);
@@ -322,6 +323,28 @@
 
 /* Begin PBXShellScriptBuildPhase section */
 		9B49F644B3F172AB96A25B48 /* Bundle original demo books */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Fixtures/books/build.py",
+				"$(SRCROOT)/Fixtures/books/lantern-landing.jpg",
+			);
+			name = "Bundle original demo books";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerry.epub",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerryJA.epub",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SRCROOT/Fixtures/books/build.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+		};
+		D08FCCFB2CC1A89AC95FEFB4 /* Bundle original demo books */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (

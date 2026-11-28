@@ -1,6 +1,46 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testOpeningAnEPUBFromAnotherApp() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
+        app.terminate()
+
+        let sample = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("Incoming.EPUB")
+        let bytes = try Data(contentsOf: sample)
+        try bytes.write(to: source)
+        app.launchArguments = ["--qa-library"]
+        app.open(source)
+        let receipt = app.alerts["Import EPUB"]
+        XCTAssertTrue(receipt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added to your Shelf."))
+            .firstMatch.waitForExistence(timeout: 15))
+        receipt.buttons["OK"].tap()
+        let book = app.buttons["shelf.book-details"]
+        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+
+        app.open(source)
+        XCTAssertTrue(receipt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Already on your Shelf."))
+            .firstMatch.waitForExistence(timeout: 15))
+        receipt.buttons["OK"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+
+        let damaged = folder.appendingPathComponent("Damaged.epub")
+        try Data("Incomplete book".utf8).write(to: damaged)
+        app.open(damaged)
+        XCTAssertTrue(receipt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "damaged or incomplete"))
+            .firstMatch.waitForExistence(timeout: 15))
+        receipt.buttons["OK"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
+    }
+
     @MainActor func testDemoImportDetailsAndRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

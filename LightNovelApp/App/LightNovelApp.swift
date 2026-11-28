@@ -8,6 +8,8 @@ struct LightNovelApp: App {
 private struct LibraryRoot: View {
     @State private var store: LibraryStore?
     @State private var openFailed = false
+    @State private var pendingDocuments: [URL] = []
+    @State private var incomingMessages: [String] = []
 
     var body: some View {
         NavigationStack {
@@ -26,6 +28,41 @@ private struct LibraryRoot: View {
             }
         }
         .task { if store == nil && !openFailed { load() } }
+        .onOpenURL(perform: openDocument)
+        .alert("Import EPUB", isPresented: Binding(
+            get: { !incomingMessages.isEmpty },
+            set: { if !$0 { incomingMessages.removeAll() } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(incomingMessages.joined(separator: "\n"))
+        }
+    }
+
+    private func openDocument(_ url: URL) {
+        guard url.isFileURL, url.pathExtension.lowercased() == "epub" else {
+            incomingMessages.append("Choose a reflowable EPUB file in Files.")
+            return
+        }
+        if let store {
+            importDocument(url, into: store)
+        } else {
+            pendingDocuments.append(url)
+            load()
+        }
+    }
+
+    private func importDocument(_ url: URL, into store: LibraryStore) {
+        Task {
+            do {
+                let result = try await store.importBook(url)
+                let outcome = result.duplicate ? "Already on your Shelf." : "Added to your Shelf."
+                incomingMessages.append("\(url.lastPathComponent) — \(outcome)")
+            } catch {
+                let description = (error as? LocalizedError)?.errorDescription ?? "The selected EPUB could not be imported."
+                incomingMessages.append("\(url.lastPathComponent) — \(description)")
+            }
+        }
     }
 
     private func load() {
@@ -44,6 +81,10 @@ private struct LibraryRoot: View {
             store = try LibraryStore()
             #endif
             openFailed = false
+            if let store {
+                for url in pendingDocuments { importDocument(url, into: store) }
+                pendingDocuments.removeAll()
+            }
         } catch {
             openFailed = true
         }
