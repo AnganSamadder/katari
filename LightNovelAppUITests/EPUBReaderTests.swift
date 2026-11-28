@@ -224,6 +224,44 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
     }
 
+    @MainActor func testSleepTimerInListenPanelAndReader() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let listen = app.buttons["reader.listenHere"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.listen"].tap()
+        let timer = app.buttons["player.sleep"]
+        let toggle = app.buttons["player.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue(timer.isHittable)
+        timer.tap()
+        app.buttons["15 minutes"].tap()
+        XCTAssertEqual(timer.label, "Sleep timer · 15 min")
+        XCTAssertEqual(toggle.label, "Pause")
+        timer.tap()
+        app.buttons["End of chapter"].tap()
+        XCTAssertEqual(timer.label, "Sleep at chapter end")
+        app.buttons["Done"].tap()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        let readerToggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(readerToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        readerToggle.tap()
+        let options = app.buttons["reader.chapters"]
+        options.tap()
+        XCTAssertEqual(timer.label, "Sleep timer")
+        timer.tap()
+        app.buttons["5 minutes"].tap()
+        options.tap()
+        XCTAssertEqual(timer.label, "Sleep timer · 5 min")
+        timer.tap()
+        app.buttons["Turn off timer"].tap()
+        XCTAssertEqual(readerToggle.label, "Resume")
+        options.tap()
+        XCTAssertEqual(timer.label, "Sleep timer")
+    }
+
     @MainActor func testNarrationSpeedInListenPanelAndReader() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))

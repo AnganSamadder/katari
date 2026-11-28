@@ -107,6 +107,103 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.position, 2)
     }
 
+    func testChapterTimerStopsBeforeNextSpokenChapterAndCheckpointsResume() throws {
+        var book = edition
+        book.chapters = ["one.xhtml", "plate.xhtml", "two.xhtml"].enumerated().map { index, href in
+            BookChapter(href: href, title: href, firstPassage: index == 0 ? 0 : 2)
+        }
+        book.passages[1].anchor.spineIndex = 9 // Old index, still the same href.
+        book.passages[2].anchor.href = "two.xhtml"
+        book.passages[2].anchor.spineIndex = 2
+        let output = Output()
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output,
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+        player.play()
+        player.setSleep(minutes: 15)
+        player.sleepAtChapterEnd()
+        output.finished?(true)
+        XCTAssertTrue(player.isPlaying)
+        let final = try XCTUnwrap(output.finished)
+        final(true)
+        final(true)
+        XCTAssertEqual(output.spoken, ["ひがし。", "きょう。"])
+        XCTAssertFalse(output.active)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.position, 2)
+        XCTAssertEqual(saved, [1, 2])
+        player.sleepAtChapterEnd()
+        player.seek(to: 1)
+        XCTAssertNil(player.sleepTimer)
+        player.seek(to: 2)
+        player.sleepAtChapterEnd()
+        player.play()
+        output.finished?(true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.position, 2)
+        XCTAssertEqual(output.spoken.last, "おわり。")
+    }
+
+    func testTimedSleepReplacementSeekAndDelayedDeadline() throws {
+        var instant = ContinuousClock.now
+        let output = Output()
+        let player = PlaybackCoordinator(edition: edition, position: 0, output: output, now: { instant },
+                                         selectVoice: { "test-voice" }, savePosition: { _ in })
+        player.setSleep(minutes: 5)
+        player.play()
+        player.setSleep(minutes: 15)
+        instant = instant.advanced(by: .seconds(300))
+        player.seek(to: 1)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.sleepSecondsRemaining, 600)
+        instant = instant.advanced(by: .milliseconds(599_500))
+        XCTAssertEqual(player.sleepSecondsRemaining, 1)
+        instant = instant.advanced(by: .milliseconds(500))
+        output.finished?(true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertNil(player.sleepTimer)
+        player.setSleep(minutes: 5)
+        instant = instant.advanced(by: .seconds(301))
+        player.play()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        player.play()
+        XCTAssertTrue(player.isPlaying)
+        player.setSleep(minutes: Int.max)
+        XCTAssertEqual(player.sleepSecondsRemaining, 86_400)
+        player.clearSleep()
+        XCTAssertTrue(player.isPlaying)
+        player.setSleep(minutes: 5)
+        player.close()
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertFalse(output.active)
+    }
+
+    func testScheduledTimerStopsActiveUtteranceBeforeCompletion() async throws {
+        let realNow = ContinuousClock.now
+        var instant = realNow.advanced(by: .seconds(-301))
+        let output = Output()
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output, now: { instant },
+                                         selectVoice: { "test-voice" }, savePosition: { _ in })
+        player.play()
+        let old = try XCTUnwrap(output.finished)
+        player.setSleep(minutes: 5)
+        instant = realNow
+        while player.isPlaying && ContinuousClock.now < realNow.advanced(by: .seconds(2)) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(output.active)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        player.play()
+        old(true)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        player.close()
+    }
+
     func testSystemTransportPrivacyBoundariesAndDismissal() throws {
         let output = Output()
         var saved: [Int] = []
