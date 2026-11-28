@@ -454,14 +454,23 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(25))
             }
             if let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true) {
-                let viewport = "[scrollX, scrollY, innerWidth, innerHeight]"
-                // UIKit can reconcile the old scroll offset after a CSS layout change. Verify our move settled.
+                let viewport = "[scrollX, scrollY, innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
+                // WebKit can report the target offset before UIKit commits the new content size.
+                // Confirm both remain settled across consecutive observations of the placed character.
+                var confirmed: [Double]?
                 for _ in 0..<12 {
                     guard navigator === reader, !Task.isCancelled else { return }
                     let placed = try? await page.evaluateJavaScript("(\(script)) ? \(viewport) : null") as? [Double]
+                    let contentSize = page.scrollView.contentSize
                     try? await Task.sleep(for: .milliseconds(60))
-                    if let placed, VisiblePassage.settledPage(in: reader.view) === page,
-                       (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed { break }
+                    guard let placed, VisiblePassage.settledPage(in: reader.view) === page,
+                          page.scrollView.contentSize == contentSize,
+                          (try? await page.evaluateJavaScript(viewport)) as? [Double] == placed else {
+                        confirmed = nil
+                        continue
+                    }
+                    if confirmed == placed { break }
+                    confirmed = placed
                 }
             }
         }
