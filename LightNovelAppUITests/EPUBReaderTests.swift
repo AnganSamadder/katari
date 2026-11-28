@@ -224,6 +224,48 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
     }
 
+    @MainActor func testListenChapterSelectionPreservesPlaybackAndSavesTheOpeningSentence() async throws {
+        let opening = "The morning ferry crossed the bay" + String(repeating: " and followed the shore", count: 35) + "."
+        let app = try await openMarkerReader(markerCount: 3, longFirstMarker: true, secondChapterOpening: opening)
+        XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.listen"].tap()
+        let toggle = app.buttons["player.toggle"]
+        let chapters = app.buttons["player.chapters"]
+        let timer = app.buttons["player.sleep"]
+        let secondOpening = app.staticTexts.matching(NSPredicate(format: "label == %@", opening)).firstMatch
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(chapters.isHittable)
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(secondOpening.exists)
+        XCTAssertEqual(toggle.label, "Play")
+        timer.tap()
+        app.buttons["15 minutes"].tap()
+        toggle.tap()
+        chapters.tap()
+        app.buttons["The last crossing"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 stands")).firstMatch.exists)
+        XCTAssertEqual(toggle.label, "Pause")
+        XCTAssertEqual(timer.label, "Sleep timer · 15 min")
+        toggle.tap()
+
+        timer.tap()
+        app.buttons["End of chapter"].tap()
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(secondOpening.exists)
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertEqual(timer.label, "Sleep timer")
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.listen"].tap()
+        XCTAssertTrue(secondOpening.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.label, "Pause")
+    }
+
     @MainActor func testSleepTimerInListenPanelAndReader() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let listen = app.buttons["reader.listenHere"]
@@ -359,7 +401,8 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90, longFirstMarker: Bool = false) async throws -> XCUIApplication {
+    @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
+                                            longFirstMarker: Bool = false, secondChapterOpening: String? = nil) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -371,17 +414,22 @@ final class EPUBReaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try FileManager.default.copyItem(at: demo, to: url)
         let archive = try await Archive(url: url, accessMode: .update)
-        let path = "OEBPS/Text/ch1.xhtml"
-        let entries = try await archive.entries()
-        try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
+        func replaceChapter(_ path: String, paragraphs: String) async throws {
+            let entries = try await archive.entries()
+            try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
+            let html = Data(("<html><body>" + paragraphs + "</body></html>").utf8)
+            try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
+                html.subdata(in: Int(start)..<(Int(start) + length))
+            }
+        }
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
         let lines = (1...markerCount).map { index in
             let extra = longFirstMarker && index == 1 ? String(repeating: " and watch the tide", count: 35) : ""
             return "<p>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
         }
-        let html = Data(("<html><body>" + lines.joined() + "</body></html>").utf8)
-        try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
-            html.subdata(in: Int(start)..<(Int(start) + length))
+        try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: lines.joined())
+        if let secondChapterOpening {
+            try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs: "<p>\(secondChapterOpening)</p><p>The boat landed.</p>")
         }
         app.launchArguments = ["--qa-library"]
         app.open(url)
