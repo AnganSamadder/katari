@@ -27,11 +27,23 @@ struct EPUBContents {
         return nil
     }
 
+    private static func labelText(_ node: EPUBElement) -> String {
+        if node.name == "img" { return node.attributes["alt"] ?? node.attributes["title"] ?? "" }
+        let label = node.children.map { child in
+            switch child {
+            case let .text(value): return value
+            case let .element(element): return labelText(element)
+            }
+        }.joined()
+        return label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? node.attributes["title"] ?? label : label
+    }
+
     static func navEntries(_ list: EPUBElement) -> [EPUBContentsEntry] {
         list.elements.filter { $0.name == "li" }.flatMap { item in
             let children = item.elements.filter { $0.name == "ol" }.flatMap(navEntries)
             guard let label = item.elements.first(where: { ["a", "span"].contains($0.name) }) else { return children }
-            return [EPUBContentsEntry(title: label.trimmedText, reference: label.attributes["href"], children: children)]
+            let title = labelText(label).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return [EPUBContentsEntry(title: title, reference: label.attributes["href"], children: children)]
         }
     }
 
@@ -69,8 +81,8 @@ struct EPUBContents {
                     guard !ref.isEmpty, let path = resolveEPUBPath(ref, from: document), let chapter = chapters[path],
                           let url = URLComponents(string: ref) else { return children }
                     var href = chapter
-                    if let id = url.fragment, !id.isEmpty {
-                        guard fragments[path]?.contains(id) == true, let encoded = url.percentEncodedFragment else { return children }
+                    if let encoded = url.percentEncodedFragment, !encoded.isEmpty {
+                        guard let id = url.fragment, fragments[path]?.contains(id) == true else { return children }
                         href += "#" + encoded
                     }
                     label = "<a href=\"\(xmlEscape(href))\">\(title)</a>"
@@ -181,14 +193,19 @@ struct EPUBPackage {
         if contents == nil,
            let ncx = order.attributes["toc"].flatMap({ byID[$0] })
                 ?? byPath.values.first(where: { $0.mediaType == "application/x-dtbncx+xml" }) {
-            let document = try await parseEPUBXML(archive.read(ncx.path))
-            if let map = document.descendants("navmap").first {
+            // A supplementary NCX may be missing or unreadable in an otherwise readable EPUB 3.
+            let document: EPUBElement?
+            if nav == nil { document = try await parseEPUBXML(archive.read(ncx.path)) }
+            else { document = try? await parseEPUBXML(archive.read(ncx.path)) }
+            if let map = document?.descendants("navmap").first {
                 contents = EPUBContents(document: ncx.path, entries: EPUBContents.ncxEntries(map))
             }
-            for point in document.descendants("navpoint") where nav == nil {
-                if let ref = point.elements.first(where: { $0.name == "content" })?.attributes["src"],
-                   let local = resolveEPUBPath(ref, from: ncx.path), labels[local] == nil {
-                    labels[local] = point.elements.first(where: { $0.name == "navlabel" })?.trimmedText
+            if nav == nil, let document {
+                for point in document.descendants("navpoint") {
+                    if let ref = point.elements.first(where: { $0.name == "content" })?.attributes["src"],
+                       let local = resolveEPUBPath(ref, from: ncx.path), labels[local] == nil {
+                        labels[local] = point.elements.first(where: { $0.name == "navlabel" })?.trimmedText
+                    }
                 }
             }
         }

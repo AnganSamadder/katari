@@ -251,8 +251,9 @@ extension EPUBImportTests {
         let nav = """
             <html xmlns:ops="http://www.idpf.org/2007/ops"><body><nav ops:type="toc"><ol>
             <li><a href="ch1.xhtml">Beginning</a><ol><li><span>Part two</span><ol>
-            <li><a href="ch1.xhtml#%E6%B8%AF">At the port</a></li><li><a href="ch2.xhtml#plate">Map</a></li>
+            <li><a href="ch1.xhtml#%E6%B8%AF">At the port</a></li><li><a href="ch2.xhtml#plate"><img src="../Images/landing.jpg" alt="Map"/></a></li>
             <li><a href="ch1.xhtml#missing">Missing</a></li><li><a href="ch1.xhtml#duplicate">Ambiguous</a></li>
+            <li><a href="ch1.xhtml#%E6%A1">Bad fragment</a></li>
             <li><a href="ch1.xhtml#removed">Hidden</a></li><li><a href="https://example.org/">External</a></li>
             </ol></li></ol></li></ol></nav></body></html>
             """
@@ -284,6 +285,20 @@ extension EPUBImportTests {
             """
         let directory = try staging()
         let source = try await variation(["OEBPS/Text/nav.xhtml": Data(nav.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
+        XCTAssertEqual(publication.manifest.tableOfContents.map(\.href), edition.chapters.map(\.href))
+    }
+
+    func testMissingSupplementaryNCXStillOpensWithSpineContents() async throws {
+        let bundled = try await EPUBArchive(url: fixture("LanternFerry"))
+        let opf = try await String(decoding: bundled.read("OEBPS/content.opf"), as: UTF8.self)
+            .replacingOccurrences(of: "<manifest>", with: """
+                <manifest><item id="old-nav" href="missing.ncx" media-type="application/x-dtbncx+xml"/>
+                """)
+        let landmarks = #"<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"/></body></html>"#
+        let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/nav.xhtml": Data(landmarks.utf8)])
+        let directory = try staging()
         let edition = try await EPUBImporter().prepare(source: source, in: directory)
         let publication = try await EPUBImporter.openRendition(EditionFiles(directory: directory).rendition, chapters: edition.chapters)
         XCTAssertEqual(publication.manifest.tableOfContents.map(\.href), edition.chapters.map(\.href))
