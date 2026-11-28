@@ -113,6 +113,25 @@ final class PlaybackTests: XCTestCase {
         player.close()
     }
 
+    func testPreviewUsesTheCurrentSpokenPassageForOtherLanguages() {
+        let french = "À bientôt sur la rive."
+        let chinese = String(repeating: "月光落在海面上。", count: 30)
+        for (language, passage) in [("fr-CA", french), ("zh-Hant", chinese)] {
+            var book = edition
+            book.language = language
+            book.passages[1].spokenText = passage
+            let output = Output()
+            let player = PlaybackCoordinator(edition: book, position: 1, output: output,
+                                             selectVoice: { "book" }, savePosition: { _ in XCTFail("Preview moved the cursor") })
+            player.previewVoice("sample")
+            XCTAssertEqual(output.spoken, [String(passage.prefix(120))])
+            XCTAssertEqual(output.voices, ["sample"])
+            output.finished?(.completed)
+            XCTAssertEqual(player.position, 1)
+            XCTAssertFalse(player.isPlaying)
+        }
+    }
+
     func testPreviewStopsOnDeadlineInterruptionRemotePauseAndClose() throws {
         let output = Output()
         var now = ContinuousClock.now

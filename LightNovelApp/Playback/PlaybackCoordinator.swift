@@ -132,6 +132,16 @@ final class PlaybackCoordinator {
 
     func previewVoice(_ id: String) {
         guard !expireSleep() else { return }
+        let language = edition.language.lowercased().split { $0 == "-" || $0 == "_" }.first
+        let sample: String
+        switch language {
+        case "ja": sample = "静かな朝、窓から柔らかな光が差し込みました。"
+        case "en": sample = "On a quiet morning, soft light came through the window."
+        default:
+            guard edition.passages.indices.contains(position) else { return }
+            sample = String(edition.passages[position].spokenText.prefix(120))
+            guard !sample.isEmpty else { return }
+        }
         let resumeBook = isPlaying || preview?.resumeBook == true
         let hasOutput = isPlaying || preview != nil
         needsDeviceVoice = false
@@ -143,9 +153,6 @@ final class PlaybackCoordinator {
         message = nil
         preview = VoicePreview(id: id, resumeBook: resumeBook)
         let token = generation
-        let sample = edition.language.lowercased().hasPrefix("ja")
-            ? "静かな朝、窓から柔らかな光が差し込みました。"
-            : "On a quiet morning, soft light came through the window."
         output.speak(sample, voiceID: id, rate: rate) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
             switch result {
