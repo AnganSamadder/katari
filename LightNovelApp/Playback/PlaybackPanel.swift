@@ -91,7 +91,7 @@ struct PlaybackPanel: View {
                     let previous = store.voice(in: edition)
                     store.setVoice(id, in: edition)
                     guard store.voice(in: edition) == id else { return false }
-                    if previous != id { player.voicePreferenceDidChange() }
+                    player.didApplyVoice(preferenceChanged: previous != id)
                     return true
                 } continueReading: {
                     readAfterVoiceSelection = true

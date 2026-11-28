@@ -77,8 +77,10 @@ final class PlaybackTests: XCTestCase {
         player.play()
         player.sleepAtChapterEnd()
         let stale = try XCTUnwrap(output.finished)
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertEqual(output.voices, ["first"])
         preferred = "second"
-        player.voicePreferenceDidChange()
+        player.didApplyVoice(preferenceChanged: true)
         stale(true)
         XCTAssertEqual(output.voices, ["first", "second"])
         XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
@@ -87,7 +89,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.sleepTimer, .chapterEnd(3))
         player.pause()
         preferred = "default"
-        player.voicePreferenceDidChange()
+        player.didApplyVoice(preferenceChanged: true)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(output.voices.count, 2)
         player.play()
@@ -298,6 +300,9 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(player.needsDeviceVoice)
         player.seek(to: 2)
         voice = "test-voice"
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertFalse(player.needsDeviceVoice)
+        XCTAssertFalse(player.isPlaying)
         output.failActivation = true
         player.play()
         XCTAssertTrue(player.message?.contains("Audio output") == true)

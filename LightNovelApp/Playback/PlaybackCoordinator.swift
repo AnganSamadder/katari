@@ -63,7 +63,8 @@ final class PlaybackCoordinator {
         }
     }
 
-    func voicePreferenceDidChange() {
+    func didApplyVoice(preferenceChanged: Bool) {
+        guard preferenceChanged || needsDeviceVoice else { return }
         needsDeviceVoice = false
         message = nil
         if isPlaying {
