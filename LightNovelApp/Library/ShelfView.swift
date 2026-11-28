@@ -6,7 +6,7 @@ struct ShelfView: View {
     @Bindable var store: LibraryStore
 
     @State private var picking = false
-    @State private var opening: OpenRequest?
+    @State private var preparation: Task<Void, Never>?
     @State private var updateNotice: String?
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
@@ -18,6 +18,7 @@ struct ShelfView: View {
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
     @State private var showingResults = false
+    @State private var resultsWaiting = false
     @State private var pendingDetails: Edition?
     @State private var importing: String?
     @State private var error: String?
@@ -51,27 +52,23 @@ struct ShelfView: View {
             .frame(maxWidth: .infinity)
             .scrollTargetLayout()
         }
-        .disabled(opening != nil)
+        .disabled(preparation != nil)
         .overlay {
-            if opening != nil {
+            if preparation != nil {
                 VStack {
                     ProgressView("Updating reading copy…")
-                    Button("Cancel") { opening = nil }
+                    Button("Cancel", action: cancelPreparation)
                 }
                 .padding()
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .task(id: opening?.id) {
-            guard let request = opening else { return }
-            let current = await store.editionForOpening(request.edition)
-            guard !Task.isCancelled, opening?.id == request.id else { return }
-            opening = nil
-            guard let current else { return }
-            if current.needsRenditionUpdate {
-                updateNotice = "The reading copy of “\(store.title(for: current))” could not be updated. Katari will try again next time you open it."
+        .onDisappear(perform: cancelPreparation)
+        .onChange(of: canPresentResults) { _, ready in
+            if ready {
+                resultsWaiting = false
+                showingResults = true
             }
-            present(current, listen: request.listen)
         }
         .navigationTitle("Shelf")
         .scrollPosition(id: $store.shelfPosition)
@@ -239,26 +236,44 @@ struct ShelfView: View {
         .id(edition.id)
     }
 
-    private struct OpenRequest: Identifiable {
-        let id = UUID()
-        let edition: Edition
-        let listen: Bool
+    private func open(_ edition: Edition, listen: Bool) {
+        cancelPreparation()
+        updateNotice = nil
+        guard edition.needsRenditionUpdate else {
+            present(edition, listen: listen)
+            return
+        }
+        preparation = Task {
+            let current = await store.editionForOpening(edition)
+            guard !Task.isCancelled else { return }
+            preparation = nil
+            guard let current else { return }
+            if current.needsRenditionUpdate {
+                updateNotice = "The reading copy of “\(store.title(for: current))” could not be updated. Katari will try again next time you open it."
+            }
+            present(current, listen: listen)
+        }
     }
 
-    private func open(_ edition: Edition, listen: Bool) {
-        updateNotice = nil
-        if edition.needsRenditionUpdate { opening = OpenRequest(edition: edition, listen: listen) }
-        else { present(edition, listen: listen) }
+    private func cancelPreparation() {
+        preparation?.cancel()
+        preparation = nil
     }
 
     private func present(_ edition: Edition, listen: Bool) {
-        if let location = store.positionRecovery(in: edition), location.resolution == .unresolved {
+        guard let location = store.positionRecovery(in: edition) else { return }
+        if location.resolution == .unresolved {
             recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
         } else if listen {
             listening = edition
         } else {
             reading = ReaderDestination(edition: edition, position: store.position(in: edition))
         }
+    }
+
+    private var canPresentResults: Bool {
+        resultsWaiting && preparation == nil && reading == nil && listening == nil && recovery == nil &&
+            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && collectionEditor == nil && !picking
     }
 
     private var resultsSheet: some View {
@@ -321,7 +336,8 @@ struct ShelfView: View {
                 }
             }
             batch = results
-            showingResults = !results.isEmpty
+            if results.isEmpty { showingResults = false }
+            resultsWaiting = !results.isEmpty && !showingResults
         }
     }
 }

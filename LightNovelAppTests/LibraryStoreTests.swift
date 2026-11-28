@@ -170,11 +170,13 @@ final class LibraryStoreTests: XCTestCase {
 
 private actor RefreshGate {
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var released = false
     private let started: XCTestExpectation
 
     init(_ started: XCTestExpectation) { self.started = started }
 
     func pause() async {
+        guard !released else { return }
         await withCheckedContinuation { continuation in
             waiting.append(continuation)
             started.fulfill()
@@ -182,6 +184,7 @@ private actor RefreshGate {
     }
 
     func releaseAll() {
+        released = true
         for request in waiting { request.resume() }
         waiting.removeAll()
     }
