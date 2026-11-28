@@ -170,7 +170,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             self.ready = true
             self.openingAnchor = nil
             self.restoration = nil
-            if !restored { self.notice = "The saved sentence could not be located in this chapter." }
+            if !restored { self.notice = "The reader couldn’t show the saved sentence. You can still browse this chapter." }
         }
     }
 

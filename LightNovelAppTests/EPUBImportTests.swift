@@ -398,12 +398,20 @@ extension EPUBImportTests {
     }
 
     @MainActor
+    func testReaderRestoresVerticalPassageInHorizontalChapter() async throws {
+        try await checkRestoredOccurrence(demo: "LanternFerry", lead: "The ferry waits at the landing.",
+                                          prefix: "Moon 🌙. ", sentence: "The bell rang.", vertical: false,
+                                          targetMode: "vertical-rl")
+    }
+
+    @MainActor
     private func checkRestoredOccurrence(demo: String, lead: String, prefix: String,
-                                         sentence: String, vertical: Bool) async throws {
+                                         sentence: String, vertical: Bool, targetMode: String? = nil) async throws {
         let paragraphs = String(repeating: "<p>\(lead)</p>", count: 75)
+        let style = targetMode.map { " style=\"writing-mode: \($0)\"" } ?? ""
         let html = """
             <html><head><link rel="stylesheet" href="../Styles/book.css"/></head>
-            <body>\(paragraphs)<p id="saved">\(prefix)\(sentence) \(sentence)</p></body></html>
+            <body>\(paragraphs)<p id="saved"\(style)>\(prefix)\(sentence) \(sentence)</p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: demo)
         let directory = try staging()
@@ -442,7 +450,7 @@ extension EPUBImportTests {
                 """).get() as? [String: Any]
             lastGeometry = info
             if let info, info["visible"] as? Bool == true {
-                XCTAssertEqual(info["mode"] as? String, vertical ? "vertical-rl" : "horizontal-tb")
+                XCTAssertEqual(info["mode"] as? String, targetMode ?? (vertical ? "vertical-rl" : "horizontal-tb"))
                 let scroll = info[vertical ? "x" : "y"] as? Double ?? 0
                 XCTAssertGreaterThan(abs(scroll), 0)
                 XCTAssertEqual(info["offset"] as? Int, anchor.offset)

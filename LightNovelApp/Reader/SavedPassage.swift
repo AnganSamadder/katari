@@ -33,18 +33,21 @@ enum SavedPassage {
           const first = ranges[0];
           const rect = first.getClientRects()[0];
           if (!rect) return false;
+          const mode = getComputedStyle(document.documentElement).writingMode;
+          const vertical = /^(vertical|sideways)/.test(mode);
+          const target = vertical ? (rect.left + rect.right - innerWidth) / 2
+                                  : (rect.top + rect.bottom - innerHeight) / 2;
+          window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+          const visible = first.getClientRects()[0];
+          if (!visible || visible.bottom <= 0 || visible.top >= innerHeight ||
+              visible.right <= 0 || visible.left >= innerWidth) return false;
+
           const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
           style.textContent = "::highlight(katari-current) { color: HighlightText; background-color: Highlight; }";
           document.head.appendChild(style);
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
           CSS.highlights.set("katari-current", highlight);
-
-          const mode = getComputedStyle(first.startContainer.parentElement).writingMode;
-          const vertical = /^(vertical|sideways)/.test(mode);
-          const target = vertical ? (rect.left + rect.right - innerWidth) / 2
-                                  : (rect.top + rect.bottom - innerHeight) / 2;
-          window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
           return true;
         })()
         """#
