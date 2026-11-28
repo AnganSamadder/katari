@@ -2,16 +2,10 @@ import AVFoundation
 
 @MainActor
 final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
+    private var synthesizer: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
     private var speechFinished: (@MainActor (Bool) -> Void)?
     private var activated = false
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-        synthesizer.usesApplicationAudioSession = true
-    }
 
     func activate() throws {
         guard !activated else { return }
@@ -19,22 +13,28 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         try session.setCategory(.playback, mode: .spokenAudio)
         try session.setActive(true)
         activated = true
+        let synthesizer = AVSpeechSynthesizer()
+        synthesizer.delegate = self
+        synthesizer.usesApplicationAudioSession = true
+        self.synthesizer = synthesizer
     }
 
     func deactivate() {
         guard activated else { return }
         activated = false
+        synthesizer?.delegate = nil
+        synthesizer = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func stop() {
         utterance = nil
         speechFinished = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        synthesizer?.stopSpeaking(at: .immediate)
     }
 
     func speak(_ text: String, voiceID: String, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(false); return }
+        guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(false); return }
         let line = AVSpeechUtterance(string: text)
         line.voice = voice
         utterance = line
