@@ -13,6 +13,73 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
+        let app = try await openMarkerReader()
+        let action = app.buttons["reader.readHere"]
+        XCTAssertTrue(action.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        let page = app.webViews.firstMatch
+        page.swipeUp()
+        page.swipeUp()
+        let visible = try visibleMarkers(in: app)
+        XCTAssertFalse(visible.isEmpty)
+        XCTAssertFalse(visible.contains { $0.hasPrefix("Marker 1 ") })
+        action.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.listen"].tap()
+        let spoken = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker ")).firstMatch
+        XCTAssertTrue(spoken.waitForExistence(timeout: 10))
+        XCTAssertTrue(visible.contains(spoken.label), "Playback opened on \(spoken.label); visible before saving: \(visible)")
+    }
+
+    @MainActor func testActiveNarrationUsesTheBrowsedMarkerForReadAndListenHere() async throws {
+        let app = try await openMarkerReader(twoSentences: true)
+        let listen = app.buttons["reader.listenHere"]
+        let read = app.buttons["reader.readHere"]
+        let toggle = app.buttons["reader.toggle"]
+        let caption = app.staticTexts["reader.narrationPassage"]
+        // The second sentence repeats verbatim, so its text alone cannot identify the marker.
+        func reportsVisibleMarker(_ paragraphs: [String]) -> Bool {
+            let label = caption.label
+            let value = caption.value as? String ?? ""
+            let fields = value.split(separator: " ")
+            guard fields.count == 4, let passage = Int(fields[1]) else { return false }
+            return paragraphs.contains { $0.hasPrefix("Marker \((passage + 1) / 2) ") && $0.contains(label) }
+        }
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+
+        page.swipeUp()
+        page.swipeUp()
+        let forward = try visibleMarkers(in: app)
+        XCTAssertFalse(forward.isEmpty)
+        XCTAssertFalse(reportsVisibleMarker(forward), "Browse away from the playing marker before choosing Read Here")
+        read.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        XCTAssertTrue(reportsVisibleMarker(forward), "Paused on \(caption.label); visible: \(forward)")
+
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        page.swipeDown()
+        page.swipeDown()
+        let backward = try visibleMarkers(in: app)
+        XCTAssertFalse(backward.isEmpty)
+        XCTAssertFalse(reportsVisibleMarker(backward), "Browse away from the playing marker before choosing Listen Here")
+        listen.tap()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !reportsVisibleMarker(backward) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(reportsVisibleMarker(backward), "Playing \(caption.label); visible: \(backward)")
+        XCTAssertEqual(toggle.label, "Pause")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func openMarkerReader(twoSentences: Bool = false) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -27,7 +94,8 @@ final class EPUBReaderTests: XCTestCase {
         let path = "OEBPS/Text/ch1.xhtml"
         let entries = try await archive.entries()
         try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
-        let lines = (1...90).map { "<p>Marker \($0) stands on the bank where the passengers wait for the returning ferry.</p>" }
+        let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
+        let lines = (1...90).map { "<p>Marker \($0) stands on the bank where the passengers wait for the returning ferry.\(second)</p>" }
         let html = Data(("<html><body>" + lines.joined() + "</body></html>").utf8)
         try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
             html.subdata(in: Int(start)..<(Int(start) + length))
@@ -38,11 +106,11 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(receipt.waitForExistence(timeout: 15))
         receipt.tap()
         app.buttons["shelf.read"].tap()
-        let action = app.buttons["reader.readHere"]
-        XCTAssertTrue(action.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        return app
+    }
+
+    @MainActor private func visibleMarkers(in app: XCUIApplication) throws -> [String] {
         let page = app.webViews.firstMatch
-        page.swipeUp()
-        page.swipeUp()
         let snapshot = try page.snapshot()
         let viewport = snapshot.frame.intersection(app.frame)
         func visibleMarkers(_ node: XCUIElementSnapshot) -> [String] {
@@ -50,18 +118,7 @@ final class EPUBReaderTests: XCTestCase {
                 viewport.intersects(node.frame) && !node.frame.isEmpty
             return (visible ? [node.label] : []) + node.children.flatMap(visibleMarkers)
         }
-        let visible = visibleMarkers(snapshot)
-        XCTAssertFalse(visible.isEmpty)
-        XCTAssertFalse(visible.contains { $0.hasPrefix("Marker 1 ") })
-        action.tap()
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
-        app.terminate()
-        app.launch()
-        app.buttons["shelf.listen"].tap()
-        let spoken = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker ")).firstMatch
-        XCTAssertTrue(spoken.waitForExistence(timeout: 10))
-        XCTAssertTrue(visible.contains(spoken.label), "Playback opened on \(spoken.label); visible before saving: \(visible)")
+        return visibleMarkers(snapshot)
     }
 
     @MainActor private func checkReader(demo: String, opening: String, chapter: String, passage: String) {

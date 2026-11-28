@@ -55,21 +55,7 @@ struct PlaybackPanel: View {
             player?.close()
             player = nil
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
-            .receive(on: RunLoop.main)) { event in
-            let context = event.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
-            if context?.source == .system { player?.interrupt() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
-            .receive(on: RunLoop.main)) { event in
-            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                player?.interrupt()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
-            .receive(on: RunLoop.main)) { _ in
-            player?.interrupt()
-        }
+        .onPlaybackInterruption { player?.interrupt() }
     }
 
     private func transport(for player: PlaybackCoordinator) -> some View {
@@ -92,5 +78,26 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
+    }
+}
+
+extension View {
+    func onPlaybackInterruption(_ interrupt: @escaping @MainActor () -> Void) -> some View {
+        self
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
+                .receive(on: RunLoop.main)) { event in
+                let context = event.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+                if context?.source == .system { interrupt() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: RunLoop.main)) { event in
+                if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    interrupt()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+                .receive(on: RunLoop.main)) { _ in
+                interrupt()
+            }
     }
 }
