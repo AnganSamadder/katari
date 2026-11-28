@@ -26,7 +26,12 @@ struct EPUBReader: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("reading.margin") private var pageMargins = 20.0
     @AppStorage("reading.leading") private var lineSpacing = 1.5
-    @State private var editingText: ReaderTextSetting?
+    @AppStorage("reading.publisherFont") private var publisherFont = true
+    private enum TextEditor: Hashable, Identifiable {
+        case measure(ReaderTextSetting), typeface
+        var id: Self { self }
+    }
+    @State private var editingText: TextEditor?
     @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -137,8 +142,12 @@ struct EPUBReader: View {
                         ForEach(ReaderTextSetting.allCases) { setting in
                             Button(setting.title, systemImage: setting.symbol) {
                                 followingBeforeEditing = book.follow.active
-                                editingText = setting
+                                editingText = .measure(setting)
                             }
+                        }
+                        Button("Typeface", systemImage: "textformat") {
+                            followingBeforeEditing = book.follow.active
+                            editingText = .typeface
                         }
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
@@ -176,16 +185,25 @@ struct EPUBReader: View {
             .sheet(item: $editingText, onDismiss: {
                 if followingBeforeEditing && !book.follow.active { book.followAudio() }
                 followingBeforeEditing = false
-            }) { setting in
-                let preference: Binding<Double> = switch setting {
-                case .size: $fontScale
-                case .lineSpacing: $lineSpacing
-                case .pageMargins: $pageMargins
-                }
-                ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
-                    guard value != preference.wrappedValue else { return }
-                    preference.wrappedValue = value
-                    await book.applyTextSetting(setting, value: value, in: edition)
+            }) { editor in
+                switch editor {
+                case let .measure(setting):
+                    let preference: Binding<Double> = switch setting {
+                    case .size: $fontScale
+                    case .lineSpacing: $lineSpacing
+                    case .pageMargins: $pageMargins
+                    }
+                    ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
+                        guard value != preference.wrappedValue else { return }
+                        preference.wrappedValue = value
+                        await book.applyTextSetting(setting, value: value, in: edition)
+                    }
+                case .typeface:
+                    ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
+                        guard choice != publisherFont else { return }
+                        publisherFont = choice
+                        await book.applyPublisherFont(choice, in: edition)
+                    }
                 }
             }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
@@ -204,7 +222,7 @@ struct EPUBReader: View {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
                                          position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing,
-                                         pageMargins: pageMargins)
+                                         pageMargins: pageMargins, publisherFont: publisherFont)
             if opened { store.markOpened(edition) }
         }
         .onChange(of: theme, initial: true) { _, value in
@@ -328,28 +346,53 @@ private struct ReaderTextSheet: View {
     let setting: ReaderTextSetting
     @State var step: Int
     let apply: (Double) async -> Void
+
+    var body: some View {
+        ReaderSettingForm(title: setting.title, apply: { await apply(setting.value(at: step)) }) {
+            HStack {
+                Text(setting.formattedValue(at: step))
+                    .monospacedDigit()
+                    .accessibilityIdentifier(setting.valueIdentifier)
+                Spacer()
+                Button("Decrease \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.smaller" : "minus") { step -= 1 }
+                    .disabled(step <= setting.range.lowerBound)
+                Button("Increase \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.larger" : "plus") { step += 1 }
+                    .disabled(step >= setting.range.upperBound)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            Button("Reset \(setting.title.lowercased())") { step = setting.defaultStep }
+        }
+    }
+}
+
+private struct ReaderTypefaceSheet: View {
+    @State var publisherFont: Bool
+    let apply: (Bool) async -> Void
+
+    var body: some View {
+        ReaderSettingForm(title: "Typeface", apply: { await apply(publisherFont) }) {
+            Picker("Typeface", selection: $publisherFont) {
+                Text("Publisher’s font").tag(true)
+                Text("Reader serif").tag(false)
+            }
+            .pickerStyle(.inline)
+        }
+    }
+}
+
+private struct ReaderSettingForm<Content: View>: View {
+    let title: String
+    let apply: () async -> Void
+    @ViewBuilder let content: () -> Content
     @State private var applying = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form {
-                HStack {
-                    Text(setting.formattedValue(at: step))
-                        .monospacedDigit()
-                        .accessibilityIdentifier(setting.valueIdentifier)
-                    Spacer()
-                    Button("Decrease \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.smaller" : "minus") { step -= 1 }
-                        .disabled(step <= setting.range.lowerBound)
-                    Button("Increase \(setting.title.lowercased())", systemImage: setting == .size ? "textformat.size.larger" : "plus") { step += 1 }
-                        .disabled(step >= setting.range.upperBound)
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                Button("Reset \(setting.title.lowercased())") { step = setting.defaultStep }
-            }
-            .navigationTitle(setting.title)
+            Form { content() }
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -358,7 +401,7 @@ private struct ReaderTextSheet: View {
                     Button("Apply") {
                         applying = true
                         Task {
-                            await apply(setting.value(at: step))
+                            await apply()
                             dismiss()
                         }
                     }
@@ -470,6 +513,37 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
+        await reflow(in: edition) { preferences in
+            let cssProperty: String
+            let expected: Double
+            switch setting {
+            case .size:
+                preferences.fontSize = value
+                cssProperty = "--USER__fontSize"
+                expected = value * 100
+            case .lineSpacing:
+                preferences.lineHeight = value
+                cssProperty = "--USER__lineHeight"
+                expected = value
+            case .pageMargins:
+                expected = value / Self.pageGutter
+                preferences.pageMargins = expected
+                cssProperty = "--USER__pageMargins"
+            }
+            return "Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('\(cssProperty)')) - \(expected)) < 0.001"
+        }
+    }
+
+    func applyPublisherFont(_ enabled: Bool, in edition: Edition) async {
+        await reflow(in: edition, waitForPublisherFonts: enabled) { preferences in
+            preferences.fontFamily = enabled ? nil : .serif
+            let flag = enabled ? "" : "readium-font-on"
+            return "getComputedStyle(document.documentElement).getPropertyValue('--USER__fontOverride').trim() === '\(flag)'"
+        }
+    }
+
+    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false,
+                        update: (inout EPUBPreferences) -> String) async {
         guard let reader = navigator else { return }
         let wasFollowing = follow.active
         if wasFollowing { await follow.detach()?.value }
@@ -486,30 +560,27 @@ final class ReaderBook: EPUBNavigatorDelegate {
             anchor = place.characterAnchor(in: edition)
         }
         guard navigator === reader else { return }
-        let cssProperty: String
-        let expected: Double
-        switch setting {
-        case .size:
-            preferences.fontSize = value
-            cssProperty = "--USER__fontSize"
-            expected = value * 100
-        case .lineSpacing:
-            preferences.lineHeight = value
-            cssProperty = "--USER__lineHeight"
-            expected = value
-        case .pageMargins:
-            expected = value / Self.pageGutter
-            preferences.pageMargins = expected
-            cssProperty = "--USER__pageMargins"
-        }
+        let applied = update(&preferences)
         reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
         if let page {
-            let applied = "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('\(cssProperty)'))"
             for _ in 0..<40 {
                 guard navigator === reader, !Task.isCancelled else { return }
-                if let actual = try? await page.evaluateJavaScript(applied) as? Double, abs(actual - expected) < 0.001 { break }
+                if (try? await page.evaluateJavaScript(applied)) as? Bool == true { break }
                 try? await Task.sleep(for: .milliseconds(25))
+            }
+            if waitForPublisherFonts {
+                // Restoring a book's CSS can request an embedded font for the first time.
+                // Flush layout before consulting the font set so the request is visible to WebKit.
+                _ = try? await page.callAsyncJavaScript("""
+                    void document.body.offsetHeight;
+                    if (document.fonts.status === "loading") {
+                        await Promise.race([document.fonts.ready,
+                                            new Promise(resolve => setTimeout(resolve, 3000))]);
+                    }
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page)
+                guard navigator === reader, !Task.isCancelled else { return }
             }
             if let anchor, let script = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true) {
                 let viewport = "[scrollX, scrollY, innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
@@ -536,7 +607,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0,
-              lineSpacing: Double = 1.5, pageMargins: Double = 20) async -> Bool {
+              lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
@@ -560,6 +631,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             var templates = HTMLDecorationTemplate.defaultTemplates()
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
+            preferences.fontFamily = publisherFont ? nil : .serif
             preferences.fontSize = ReaderTextSetting.size.normalized(fontScale)
             preferences.lineHeight = ReaderTextSetting.lineSpacing.normalized(lineSpacing)
             preferences.pageMargins = ReaderTextSetting.pageMargins.normalized(pageMargins) / Self.pageGutter
