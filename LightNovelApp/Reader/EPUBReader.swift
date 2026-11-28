@@ -21,6 +21,9 @@ struct EPUBReader: View {
     @State private var attempt = 0
     @State private var dismissAfterSave = false
     @State private var controlsHidden = false
+    @AppStorage("reading.scale") private var fontScale = 1.0
+    @State private var editingTextSize = false
+    @State private var draftPercent = 100
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -119,6 +122,10 @@ struct EPUBReader: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
+                        Button("Text size", systemImage: "textformat.size") {
+                            draftPercent = Self.textSizePercent(fontScale)
+                            editingTextSize = true
+                        }
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
@@ -152,6 +159,32 @@ struct EPUBReader: View {
                     .padding(.trailing)
                 }
             }
+            .sheet(isPresented: $editingTextSize) {
+                NavigationStack {
+                    Form {
+                        Stepper("Text size · \(draftPercent)%", value: $draftPercent, in: 80...260, step: 10)
+                            .accessibilityIdentifier("reader.text-size")
+                        Button("Reset text size") { draftPercent = 100 }
+                    }
+                    .navigationTitle("Text size")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { editingTextSize = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Apply") {
+                                let scale = Double(draftPercent) / 100
+                                if scale != fontScale {
+                                    fontScale = scale
+                                    book.navigator?.submitPreferences(ReaderBook.preferences(fontScale: scale))
+                                }
+                                editingTextSize = false
+                            }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
             .sheet(item: $passageList, onDismiss: openSelection) { list in
                 switch list {
                 case .bookmarks:
@@ -167,7 +200,7 @@ struct EPUBReader: View {
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: openingPosition)
+                                         position: openingPosition, fontScale: Double(Self.textSizePercent(fontScale)) / 100)
             if opened { store.markOpened(edition) }
         }
         .onPlaybackInterruption { book.player?.interrupt() }
@@ -185,6 +218,11 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private static func textSizePercent(_ scale: Double) -> Int {
+        guard scale.isFinite else { return 100 }
+        return Int((min(2.6, max(0.8, scale)) * 10).rounded()) * 10
     }
 
     private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {
@@ -300,7 +338,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
         notice = nil
     }
 
-    func open(edition: Edition, files: EditionFiles, position: Int) async -> Bool {
+    static func preferences(fontScale: Double) -> EPUBPreferences {
+        EPUBPreferences(columnCount: .one, fontSize: fontScale, scroll: true, spread: .never)
+    }
+
+    func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
@@ -325,7 +367,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
             let configuration = EPUBNavigatorViewController.Configuration(
-                preferences: EPUBPreferences(columnCount: .one, scroll: true, spread: .never),
+                preferences: Self.preferences(fontScale: fontScale),
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(20))

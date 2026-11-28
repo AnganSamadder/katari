@@ -89,6 +89,56 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 70 ") })
     }
 
+    @MainActor func testTextSizeChangesRenderedProseAndPersistsUntilReset() async throws {
+        let app = try await openMarkerReader()
+        let menu = app.buttons["reader.chapters"]
+        let size = app.steppers["reader.text-size"]
+        func openSize() {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons["Text size"].tap()
+            XCTAssertTrue(size.waitForExistence(timeout: 10))
+        }
+
+        openSize()
+        app.buttons["Reset text size"].tap()
+        app.buttons["Apply"].tap()
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 70\n")
+        let result = app.buttons["find.passage.69"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        let paragraph = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 70 ")).firstMatch
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let originalHeight = paragraph.frame.height
+        openSize()
+        for _ in 0..<3 { size.buttons["Increment"].tap() }
+        XCTAssertTrue(size.label.contains("130%"))
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertGreaterThan(paragraph.frame.height, originalHeight * 1.15)
+
+        openSize()
+        XCTAssertTrue(size.label.contains("130%"))
+        app.buttons["Reset text size"].tap()
+        app.buttons["Cancel"].tap()
+        openSize()
+        XCTAssertTrue(size.label.contains("130%"))
+        app.buttons["Reset text size"].tap()
+        XCTAssertTrue(size.label.contains("100%"))
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(paragraph.frame.height, originalHeight, accuracy: 2)
+    }
+
     @MainActor func testReadHereAfterLongSwipeResumesAtVisibleMarker() async throws {
         let app = try await openMarkerReader()
         let action = app.buttons["reader.readHere"]
