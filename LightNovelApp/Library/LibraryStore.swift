@@ -64,7 +64,7 @@ final class LibraryStore {
     var sort: ShelfSort = .recent
     var collectionID: UUID?
     var shelfPosition: String?
-    private var currentEditionID: String?
+    private var selection: ShelfSelection?
 
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let root: URL
@@ -93,12 +93,13 @@ final class LibraryStore {
         self.root = root
         self.prepare = prepare
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let schema = Schema(versionedSchema: LibrarySchemaV2.self)
+        let schema = Schema(versionedSchema: LibrarySchemaV3.self)
         let configuration = ModelConfiguration(schema: schema, url: root.appendingPathComponent("Shelf.store"),
                                                cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: LibraryMigration.self, configurations: configuration)
         context = ModelContext(container)
         context.autosaveEnabled = false
+        selection = try context.fetch(FetchDescriptor<ShelfSelection>()).first
         let records = try context.fetch(FetchDescriptor<LibraryBook>())
         books = Dictionary(uniqueKeysWithValues: records.map { ($0.editionID, $0) })
         let saved = try context.fetch(FetchDescriptor<ReaderLocations>())
@@ -183,7 +184,7 @@ final class LibraryStore {
     }
 
     func shelfResumePosition(in edition: Edition) -> Int? {
-        let isCurrent = currentEditionID == edition.id
+        let isCurrent = selection?.editionID == edition.id
         // Imports start at the first anchor. Avoid indexing an untouched book to draw its Shelf row.
         if !isCurrent, let first = edition.passages.first, locations[edition.id]?.position == .anchor(first.anchor) {
             return nil
@@ -295,8 +296,13 @@ final class LibraryStore {
 
     func markOpened(_ edition: Edition) {
         guard let book = books[edition.id] else { return }
-        guard change({ book.opened = .now }) else { return }
-        currentEditionID = edition.id
+        let current = selection ?? ShelfSelection()
+        guard change({
+            if selection == nil { context.insert(current) }
+            current.editionID = edition.id
+            book.opened = .now
+        }) else { return }
+        selection = current
         editions.sort { Self.moreRecent(books[$0.id]!, books[$1.id]!) }
     }
 
@@ -361,12 +367,12 @@ final class LibraryStore {
             collection.editionIDs.removeAll { $0 == edition.id }
         }
         let bookDirectoryID = book.directoryID
+        if selection?.editionID == edition.id { selection?.editionID = nil }
         if let state = locations[edition.id] { context.delete(state.record) }
         context.delete(book)
         try save()
         locations.removeValue(forKey: edition.id)
         books.removeValue(forKey: edition.id)
-        if currentEditionID == edition.id { currentEditionID = nil }
         editions.removeAll { $0.id == edition.id }
         clearTemporaryFile(directory(bookDirectoryID))
     }
