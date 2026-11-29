@@ -493,7 +493,7 @@ extension EPUBImportTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
-        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, textOnly: .constant(false)))
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, mode: .constant(.illustrated)))
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -528,6 +528,34 @@ extension EPUBImportTests {
         window.overrideUserInterfaceStyle = .light
         defaults.set("ink", forKey: "reading.theme")
         try await expectPage("rgb(23, 27, 37)", "rgb(242, 236, 226)")
+    }
+
+    @MainActor
+    func testArtOnlyReopenRestoresTheSavedPassageWithChapterContentHidden() async throws {
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(fixture("LanternFerry")).edition
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 1)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = ReaderPageController(navigator: reader, book: book, concealChapter: true)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        XCTAssertTrue(reader.view.isHidden)
+        XCTAssertTrue(reader.view.accessibilityElementsHidden)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
+        XCTAssertTrue(book.ready)
+        XCTAssertNil(book.notice)
+        XCTAssertTrue(reader.view.isHidden)
+        host.unmountNavigator()
+        window.rootViewController = ReaderPageController(navigator: reader, book: book)
+        window.layoutIfNeeded()
+        XCTAssertFalse(reader.view.isHidden)
+        XCTAssertFalse(reader.view.accessibilityElementsHidden)
     }
 
     @MainActor

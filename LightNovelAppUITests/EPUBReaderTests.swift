@@ -983,6 +983,153 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testArtOnlyShowsReachedPlatesAndReturnsToTheFigure() async throws {
+        try await inspectReachedArtAndReturnToFigure()
+    }
+
+    @MainActor func testArtOnlyInspectsReachedPlatesInAShortWindow() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+        try await inspectReachedArtAndReturnToFigure()
+    }
+
+    @MainActor private func inspectReachedArtAndReturnToFigure() async throws {
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The ferry departs.</p>
+            <figure><img src="../Images/landing.jpg" alt="Night landing"/></figure>
+            <p>The lamps glow.</p>
+            """)
+        let options = app.buttons["reader.chapters"]
+        func choose(_ title: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            let item = app.buttons[title]
+            if !item.exists {
+                let menu = app.collectionViews.containing(.button, identifier: "Audio controls").firstMatch
+                for _ in 0..<4 where menu.exists && !item.isHittable { menu.swipeUp(velocity: .slow) }
+            }
+            item.tap()
+        }
+        func openArtOnly() {
+            choose("reader.layout")
+            app.buttons["Art only"].tap()
+        }
+        let inspect = app.buttons["Inspect"]
+        func revealInspect() {
+            XCTAssertTrue(inspect.waitForExistence(timeout: 15))
+            let gallery = app.scrollViews.containing(.button, identifier: "Inspect").firstMatch
+            for _ in 0..<3 where !inspect.isHittable { gallery.swipeUp(velocity: .slow) }
+            XCTAssertTrue(inspect.isHittable)
+        }
+        let returnToReading = app.buttons["Return to reading"]
+        openArtOnly()
+        XCTAssertTrue(app.staticTexts["No reached illustrations"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        XCTAssertFalse(app.buttons["reader.readHere"].exists)
+        returnToReading.tap()
+        choose("Find in book")
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        openArtOnly()
+        revealInspect()
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].exists)
+        XCTAssertFalse(app.staticTexts["Night landing"].exists)
+        inspect.tap()
+        let zoomIn = app.buttons["Zoom in"]
+        XCTAssertTrue(zoomIn.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        zoomIn.tap()
+        app.buttons["Audio controls"].tap()
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 2 of "))
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Zoom out"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+
+        app.buttons["Done"].tap()
+        app.buttons["shelf.read"].tap()
+        revealInspect()
+        XCTAssertTrue(returnToReading.exists)
+        inspect.tap()
+        app.buttons["Go to figure"].tap()
+        let figure = app.webViews.images["Harbor ropes"].firstMatch
+        XCTAssertTrue(figure.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let back = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        back.tap()
+        XCTAssertTrue(app.webViews.staticTexts["The ferry departs."].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    }
+
+    @MainActor func testArtOnlyRestoresAutomaticFollowOnSwitchingToIllustrated() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: true)
+        let options = app.buttons["reader.chapters"]
+        func layout(_ mode: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons["reader.layout"].tap()
+            app.buttons[mode].tap()
+        }
+        layout("Art only")
+        app.buttons["Audio controls"].tap()
+        app.buttons["Play from saved passage"].tap()
+        let transport = app.buttons["player.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        transport.tap()
+        app.buttons["Next passage"].tap()
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        layout("Illustrated")
+        let follow = app.buttons["reader.follow"]
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        let second = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 2 stands")).firstMatch
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        layout("Art only")
+        layout("Text only")
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+    }
+
+    @MainActor func testReturnFromArtOnlyPausesAtTheSpokenPassageWhenFollowIsOff() async throws {
+        let refrain = String(repeating: " and watch the tide", count: 35)
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The passengers wait\(refrain).</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The crew waits\(refrain).</p>
+            """, automaticFollow: false)
+        let options = app.buttons["reader.chapters"]
+        func choose(_ control: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons[control].tap()
+        }
+        choose("reader.layout")
+        app.buttons["Text only"].tap()
+        choose("The morning ticket")
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded")).firstMatch
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        choose("reader.layout")
+        app.buttons["Art only"].tap()
+        app.buttons["Audio controls"].tap()
+        app.buttons["Play from saved passage"].tap()
+        let transport = app.buttons["player.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.buttons["Next passage"].tap()
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 2 of "))
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["reader.toggle"].label, "Pause")
+        app.buttons["Return to reading"].tap()
+        let spoken = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The crew waits")).firstMatch
+        XCTAssertTrue(spoken.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(app.buttons["reader.toggle"].label, "Resume")
+        XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
+        XCTAssertTrue(app.webViews.images["Harbor ropes"].firstMatch.exists)
+    }
+
     @MainActor func testTextOnlyHidesChapterImagesAndRestoresTheReachedFigure() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>The ferry waits.</p>
