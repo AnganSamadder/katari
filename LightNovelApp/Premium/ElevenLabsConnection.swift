@@ -21,6 +21,20 @@ struct KeychainPremiumVault: PremiumKeyVault {
         return (item[kSecAttrGeneric as String] as? Data) == Data([1])
     }
 
+    /// Read consent and credential from one Keychain result immediately before a narration request.
+    func authorizedNarrationKey() throws -> String {
+        var attributes = query
+        attributes[kSecReturnAttributes as String] = true
+        attributes[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        guard status == errSecSuccess, let item = result as? [String: Any],
+              (item[kSecAttrGeneric as String] as? Data) == Data([1]),
+              let data = item[kSecValueData as String] as? Data,
+              let key = String(data: data, encoding: .utf8), !key.isEmpty else { throw PremiumConnectionError.unavailable }
+        return key
+    }
+
     func save(_ key: String) throws {
         let value = [kSecValueData as String: Data(key.utf8), kSecAttrGeneric as String: Data([0])]
         let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)

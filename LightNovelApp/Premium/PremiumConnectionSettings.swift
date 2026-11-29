@@ -15,7 +15,8 @@ enum PremiumEnvironment {
         guard !testFlags.contains(where: process.arguments.contains),
               NSClassFromString("XCTestCase") == nil,
               !testEnvironment.contains(where: { process.environment[$0] != nil }) else { return nil }
-        return PremiumConnection(vault: KeychainPremiumVault(), validate: ElevenLabsConnection.validate)
+        let marker = budgetURL.deletingLastPathComponent().appending(path: "rejected-credential")
+        return PremiumConnection(vault: KeychainPremiumVault(), revocationFile: marker, validate: ElevenLabsConnection.validate)
         #endif
     }()
 
