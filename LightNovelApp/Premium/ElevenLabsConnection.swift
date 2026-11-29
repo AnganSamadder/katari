@@ -11,19 +11,18 @@ struct KeychainPremiumVault: PremiumKeyVault {
          kSecAttrAccount as String: account]
     }
 
-    func read() throws -> String? {
+    func storedCloudTextPermission() throws -> Bool? {
         var attributes = query
-        attributes[kSecReturnData as String] = true
+        attributes[kSecReturnAttributes as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let key = String(data: data, encoding: .utf8) else { throw PremiumConnectionError.storage }
-        return key
+        guard status == errSecSuccess, let item = result as? [String: Any] else { throw PremiumConnectionError.storage }
+        return (item[kSecAttrGeneric as String] as? Data) == Data([1])
     }
 
     func save(_ key: String) throws {
-        let value = [kSecValueData as String: Data(key.utf8)]
+        let value = [kSecValueData as String: Data(key.utf8), kSecAttrGeneric as String: Data([0])]
         let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound {
             var attributes = query.merging(value) { _, new in new }
@@ -32,6 +31,13 @@ struct KeychainPremiumVault: PremiumKeyVault {
                 throw PremiumConnectionError.storage
             }
         } else if status != errSecSuccess {
+            throw PremiumConnectionError.storage
+        }
+    }
+
+    func setCloudTextAllowed(_ allowed: Bool) throws {
+        let update = [kSecAttrGeneric as String: Data([allowed ? 1 : 0])]
+        guard SecItemUpdate(query as CFDictionary, update as CFDictionary) == errSecSuccess else {
             throw PremiumConnectionError.storage
         }
     }
