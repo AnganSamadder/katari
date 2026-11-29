@@ -74,6 +74,15 @@ struct EPUBReader: View {
         _book = State(initialValue: ReaderBook(playback: playback))
     }
 
+    private struct NarrationState: Equatable {
+        let position: Int
+        let isPlaying: Bool
+        let pauseRevision: Int
+    }
+    private var narrationState: NarrationState? {
+        book.player.map { NarrationState(position: $0.position, isPlaying: $0.isPlaying, pauseRevision: $0.pauseRevision) }
+    }
+
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
 
     private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
@@ -313,7 +322,7 @@ struct EPUBReader: View {
                     let safePane = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: .single)
                     switch audioScreen {
                     case .nightstand:
-                        NightstandView(title: store.title(for: edition), player: player, onPlay: book.followAudio) {
+                        NightstandView(title: store.title(for: edition), player: player, onPlay: { book.followAudio() }) {
                             closeAudioScreen()
                         }
                         .padding(safePane.singlePaneInsets)
@@ -414,7 +423,7 @@ struct EPUBReader: View {
             }
         }
         .sheet(isPresented: $showingPremium) {
-            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition), player: book.player, didStartPlayback: book.followAudio)
+            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition), player: book.player, didStartPlayback: { book.followAudio() })
         }
         .sheet(item: $passageList, onDismiss: openSelection) { list in
             switch list {
@@ -449,11 +458,20 @@ struct EPUBReader: View {
             book.applyTheme(preferences.theme, darkSystem: scheme == .dark)
         }
         .onChange(of: book.ready) { _, ready in
-            if ready { book.followAudio() }
+            if ready { book.followAudio(markWhenPaused: false) }
         }
-        .onChange(of: book.player?.position) { _, _ in
-            if let reader = book.navigator, let player = book.player {
-                book.follow.update(in: reader, player: player)
+        .onChange(of: narrationState) { previous, next in
+            guard let reader = book.navigator, let player = book.player, let next else {
+                book.follow.clearNarrationMark()
+                return
+            }
+            // Chapter-end sleep stops and saves the next position in one transport update.
+            // Playback can start and stop between two reader updates.
+            let stopped = !next.isPlaying && previous.map { $0.pauseRevision != next.pauseRevision } == true
+            if stopped { book.follow.clearNarrationMark() }
+            let markPosition = !stopped || player.hasExplicitPausedSeek
+            if markPosition || previous?.position != next.position {
+                book.follow.update(in: reader, player: player, markWhenPaused: markPosition)
             }
         }
         .interactiveDismissDisabled(book.savingPlace || audioScreen != nil)
@@ -476,7 +494,7 @@ struct EPUBReader: View {
                         .accessibilityIdentifier("reader.audio.position")
                     if let player = book.player {
                         if let message = player.message { Text(message) }
-                        PlaybackTransport(player: player, onNavigate: book.followAudio)
+                        PlaybackTransport(player: player, onNavigate: { book.followAudio() })
                         NarrationSpeedMenu(player: player)
                         SleepTimerMenu(player: player)
                     } else {
@@ -1039,7 +1057,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             await pending.value
             guard navigator === reader else { return }
         }
-        if !follow.active && follow.browseRevision == browseRevision { followAudio() }
+        if !follow.active && follow.browseRevision == browseRevision { followAudio(markWhenPaused: false) }
     }
 
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
@@ -1175,7 +1193,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 }
             }
         }
-        if navigator === reader, follow.attachment == attachment, wasFollowing { followAudio() }
+        if navigator === reader, follow.attachment == attachment, wasFollowing { followAudio(markWhenPaused: false) }
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontSize: Double = 1.0,
@@ -1290,7 +1308,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                     (store.artworkPosition(in: edition) ?? -1) >= plate.position
             }
             guard let previous = await self.captureBrowsePosition(in: reader), eligible() else {
-                if self.navigator === reader && self.follow.attachment == attachment && wasFollowing { self.followAudio() }
+                if self.navigator === reader && self.follow.attachment == attachment && wasFollowing { self.followAudio(markWhenPaused: false) }
                 return false
             }
             if await self.revealElement(plate.id, figure: true, chapter: chapter, in: reader, allowed: eligible), eligible() {
@@ -1302,7 +1320,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 let returned = await self.restoreBrowsePosition(previous, in: reader, attachment: attachment)
                 guard self.navigator === reader, self.follow.attachment == attachment else { return false }
                 if !returned && self.figureReturn == nil { self.figureReturn = previous }
-                if wasFollowing { self.followAudio() }
+                if wasFollowing { self.followAudio(markWhenPaused: false) }
             }
             return false
         }?.value
@@ -1414,9 +1432,10 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
             }
             let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
-            if action == .listen, player?.isPlaying == true { followAudio() }
             _ = try? await page.evaluateJavaScript(mark)
-            if action == .read && navigator === reader {
+            guard navigator === reader else { return }
+            if action == .listen, player?.isPlaying == true { followAudio() }
+            if action == .read {
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
         } catch {
@@ -1521,7 +1540,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         defer {
             if navigator === reader {
                 savingPlace = false
-                if restoreFollowOnFailure && follow.attachment == attachment { followAudio() }
+                if restoreFollowOnFailure && follow.attachment == attachment { followAudio(markWhenPaused: false) }
             }
         }
         await pendingMove?.value
@@ -1702,7 +1721,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(60))
             } while ContinuousClock.now < deadline
             guard self.navigator === navigator, follow.attachment == attachment else { return }
-            followAudio()
+            followAudio(markWhenPaused: player?.hasExplicitPausedSeek == true)
         }
     }
 
@@ -1715,13 +1734,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    func followAudio() {
+    func followAudio(markWhenPaused: Bool = true) {
         guard automaticFollowEnabled, let navigator, let player else { return }
         if suspendedPageFollow != nil {
             suspendedPageFollow = true
             return
         }
-        follow.update(in: navigator, player: player, reattach: true)
+        follow.update(in: navigator, player: player, reattach: true, markWhenPaused: markWhenPaused)
     }
 
     func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {

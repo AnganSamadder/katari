@@ -84,7 +84,16 @@ final class PlaybackCoordinator {
     }
 
     private(set) var position: Int { didSet { system?.publish() } }
-    private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
+    private(set) var pauseRevision = 0
+    private(set) var hasExplicitPausedSeek = false
+    private(set) var isPlaying = false {
+        didSet {
+            guard isPlaying != oldValue else { return }
+            hasExplicitPausedSeek = false
+            if !isPlaying { pauseRevision += 1 }
+            system?.publish()
+        }
+    }
     private(set) var rate = 1.0
     private(set) var sleepTimer: SleepTimer?
     private(set) var message: String?
@@ -407,6 +416,7 @@ final class PlaybackCoordinator {
             if message == Self.positionSaveFailure { message = nil }
         }
         if case .chapterEnd = sleepTimer { clearSleep() }
+        hasExplicitPausedSeek = !isPlaying && !resume
         if resume { play() }
         return true
     }

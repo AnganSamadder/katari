@@ -434,6 +434,7 @@ final class PlaybackTests: XCTestCase {
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: book, position: 0, output: output,
                                          selectVoice: { "test-voice" }, savePosition: { saved.append($0); return true })
+        let beforePlay = player.pauseRevision
         player.play()
         player.setSleep(minutes: 15)
         player.sleepAtChapterEnd()
@@ -447,6 +448,9 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNil(player.sleepTimer)
         XCTAssertEqual(player.position, 2)
         XCTAssertEqual(saved, [1, 2])
+        XCTAssertEqual(player.pauseRevision, beforePlay + 1)
+        player.pause()
+        XCTAssertEqual(player.pauseRevision, beforePlay + 1)
         player.sleepAtChapterEnd()
         player.seek(to: player.position)
         XCTAssertNil(player.sleepTimer)
