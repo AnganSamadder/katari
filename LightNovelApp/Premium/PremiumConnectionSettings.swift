@@ -5,7 +5,7 @@ enum PremiumEnvironment {
     static let connection: PremiumConnection? = {
         #if READER_QA
         guard CommandLine.arguments.contains("--premium-qa") else { return nil }
-        return PremiumConnection(vault: FixturePremiumVault()) { key in
+        return PremiumConnection(vault: FixturePremiumVault(), downloads: downloads) { key in
             guard key == "fixture" else { throw PremiumConnectionError.denied }
         }
         #else
@@ -16,7 +16,7 @@ enum PremiumEnvironment {
               NSClassFromString("XCTestCase") == nil,
               !testEnvironment.contains(where: { process.environment[$0] != nil }) else { return nil }
         let marker = budgetURL.deletingLastPathComponent().appending(path: "rejected-credential")
-        return PremiumConnection(vault: KeychainPremiumVault(), revocationFile: marker, validate: ElevenLabsConnection.validate)
+        return PremiumConnection(vault: KeychainPremiumVault(), revocationFile: marker, downloads: downloads, validate: ElevenLabsConnection.validate)
         #endif
     }()
 

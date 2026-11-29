@@ -4,15 +4,13 @@ import Observation
 @MainActor @Observable
 final class PremiumSessionAudio {
     private var files: [PremiumStoredClip] = []
+    private let downloads: PremiumDownloads?
     private let byteLimit: Int
     private(set) var revision = 0
 
-    init(byteLimit: Int = 96_000_000) {
+    init(byteLimit: Int = 96_000_000, downloads: PremiumDownloads? = nil) {
+        self.downloads = downloads
         self.byteLimit = byteLimit
-    }
-
-    func containsEdition(_ editionID: String) -> Bool {
-        files.contains { $0.editionID == editionID }
     }
 
     func remember(_ file: PremiumStoredClip) {
@@ -37,6 +35,8 @@ final class PremiumSessionAudio {
                 revision += 1
             }
         }
+        let saved = try await downloads?.savedClips(for: quote, excluding: Set(hits.keys)) ?? [:]
+        try Task.checkCancellation()
         // Other lookups or inserts may have evicted earlier hits while later files were validated.
         let current = files.filter { hits[$0.requestID] === $0 }
         if promote && !current.isEmpty {
@@ -44,7 +44,7 @@ final class PremiumSessionAudio {
             files.removeAll { keys.contains($0.requestID) }
             files.append(contentsOf: current)
         }
-        return Dictionary(uniqueKeysWithValues: current.map { ($0.requestID, $0) })
+        return saved.merging(current.map { ($0.requestID, $0) }) { _, session in session }
     }
 
     func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,

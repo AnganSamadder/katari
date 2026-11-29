@@ -7,7 +7,8 @@ enum PremiumAudioError: Error {
 }
 
 struct PremiumNarrationClip: Sendable {
-    struct Timing: Equatable, Sendable {
+    struct Timing: Equatable, Decodable, Sendable {
+        enum CodingKeys: String, CodingKey { case passage = "index", start }
         let passage: Int
         let start: Double
     }
@@ -95,9 +96,13 @@ struct PremiumNarrationClip: Sendable {
             throw PremiumAudioError.malformedResponse
         }
         try Task.checkCancellation()
+        return try store(result.audio, duration: duration, timings: timings, directory: directory)
+    }
+
+    fileprivate static func store(_ bytes: Data, duration: Double, timings: [Timing], directory: URL) throws -> Self {
         let url = directory.appending(path: UUID().uuidString)
-        try result.audio.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return Self(url: url, duration: duration, timings: timings, byteCount: result.audio.count, digest: SHA256.hash(data: result.audio))
+        try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return Self(url: url, duration: duration, timings: timings, byteCount: bytes.count, digest: SHA256.hash(data: bytes))
     }
 }
 
@@ -140,6 +145,19 @@ final class PremiumStoredClip: Sendable {
     }
 
     deinit { try? FileManager.default.removeItem(at: clip.url.deletingLastPathComponent()) }
+
+    /// Own a temporary copy so deleting a download cannot interrupt an already selected chapter.
+    static func restore(_ audio: Data, duration: Double, timings: [PremiumNarrationClip.Timing],
+                        chunk: PremiumChapterQuote.Chunk, requestID: String, editionID: String,
+                        directory: URL) throws -> PremiumStoredClip {
+        guard duration.isFinite, duration > 0, timings.map(\.passage) == Array(chunk.passages),
+              timings.allSatisfy({ $0.start.isFinite && $0.start >= 0 && $0.start < duration }),
+              zip(timings, timings.dropFirst()).allSatisfy({ $0.start < $1.start }),
+              let player = try? AVAudioPlayer(data: audio), player.duration.isFinite,
+              abs(player.duration - duration) < 0.05, player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
+        let clip = try PremiumNarrationClip.store(audio, duration: player.duration, timings: timings, directory: directory)
+        return PremiumStoredClip(requestID: requestID, editionID: editionID, clip: clip)
+    }
 
     @concurrent static func prepare(_ bytes: Data, for chunk: PremiumChapterQuote.Chunk, quote: PremiumChapterQuote,
                                     workspace: PremiumAudioWorkspace) async throws -> PremiumStoredClip {

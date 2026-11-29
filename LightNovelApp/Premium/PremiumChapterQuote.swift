@@ -76,10 +76,26 @@ struct PremiumChapterQuote: Equatable, Sendable {
             throw PremiumQuoteError.unavailable
         }
 
-        let chunks = try makeChunks(in: range, edition: edition)
+        let regular = try makeChunks(in: range, edition: edition)
+        var chunks = regular
+        var split: [Chunk] = []
+        // Some older imports treated the last passage before a trailing empty spine item as a separate chapter.
+        if !history.attempts.isEmpty, let chapter, chapter + 1 < edition.chapters.count,
+           range.upperBound == edition.passages.count, range.count > 1 {
+            let last = range.upperBound - 1
+            split = try makeChunks(in: range.lowerBound..<last, edition: edition) + makeChunks(in: last..<range.upperBound, edition: edition)
+            func key(_ chunk: Chunk) -> String {
+                chunk.requestID(editionID: edition.id, language: edition.language, voice: voice, model: model)
+            }
+            let oldAttempts = history.attempts.subtracting(regular.map(key))
+            if split.contains(where: { oldAttempts.contains(key($0)) }) {
+                guard split.count <= 12 else { throw PremiumQuoteError.chapterLimit }
+                chunks = split
+            }
+        }
         var missingHistory = history
         missingHistory.attempts.subtract(cachedBytesByRequest.keys)
-        let attempted = try hasAttempt(in: range, chunks: chunks, edition: edition, chapter: chapter,
+        let attempted = try hasAttempt(in: range, chunks: regular, split: split, edition: edition,
                                        voice: voice, model: model, history: missingHistory)
         let quote = Self(editionID: edition.id, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
                     passages: range, chunks: chunks, voice: voice, model: model, cachedBytesByRequest: cachedBytesByRequest)
@@ -139,7 +155,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
         return chunks
     }
 
-    private static func hasAttempt(in range: Range<Int>, chunks: [Chunk], edition: Edition, chapter: Int?,
+    private static func hasAttempt(in range: Range<Int>, chunks: [Chunk], split: [Chunk], edition: Edition,
                                    voice: String, model: PremiumModel, history: PremiumAttemptHistory) throws -> Bool {
         guard !history.attempts.isEmpty else { return false }
         func matches(_ chunk: Chunk, keys: Set<String>) -> Bool {
@@ -172,12 +188,8 @@ struct PremiumChapterQuote: Equatable, Sendable {
         }
         if try matchesExcerpt(in: range) { return true }
 
-        // A trailing empty spine item used to put the last spoken passage in a separate quote.
-        guard let chapter, chapter + 1 < edition.chapters.count, range.upperBound == edition.passages.count,
-              range.count > 1 else { return false }
-        let last = range.upperBound - 1
-        let prefix = range.lowerBound..<last
-        let split = try makeChunks(in: prefix, edition: edition) + makeChunks(in: last..<range.upperBound, edition: edition)
+        guard !split.isEmpty else { return false }
+        let prefix = range.dropLast()
         if split.contains(where: { matches($0, keys: history.attempts) }) { return true }
         // Only starts within 12 passages of the old boundary can yield a different excerpt.
         return try matchesExcerpt(in: prefix.suffix(12))

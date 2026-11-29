@@ -130,7 +130,12 @@ final class PremiumChapterQuoteTests: XCTestCase {
         let trailingPlate = try await PremiumChapterQuote.estimate(edition: edition, position: 1, voice: "V",
                                                                    model: .flash, history: history)
         XCTAssertTrue(trailingPlate.hasRecordedAttempt)
-        XCTAssertEqual(trailingPlate.microdollars, regular.microdollars)
+        XCTAssertEqual(trailingPlate.chunks.map(\.text), ["One\nTwo", "三"])
+        XCTAssertEqual(trailingPlate.microdollars, regular.microdollars - PremiumModel.flash.microdollarsPerCharacter)
+        let partial = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash,
+                                                             history: history, cachedBytesByRequest: [trailingPlate.requestIDs[1]: 900])
+        XCTAssertFalse(partial.hasRecordedAttempt)
+        XCTAssertEqual(partial.missingIndices, [0])
     }
 
     func testInvalidInputsHaveNoEstimate() async throws {

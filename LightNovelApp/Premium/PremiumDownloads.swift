@@ -12,6 +12,7 @@ actor PremiumDownloads {
 
     private struct Metadata: Decodable {
         struct Identity: Decodable {
+            let editionID: String?
             let bookTitle: String
             let chapter: Int
             let chapterTitle: String?
@@ -19,6 +20,7 @@ actor PremiumDownloads {
         let identity: Identity?
     }
 
+    private var change = 0
     let directory: URL
     init(directory: URL) { self.directory = directory }
 
@@ -37,10 +39,52 @@ actor PremiumDownloads {
             do {
                 guard try clip(at: url) == expected else { throw CocoaError(.fileWriteFileExists) }
                 try FileManager.default.removeItem(at: url)
+                change += 1
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                 continue
             }
         }
+    }
+
+    private struct SavedAlignment: Decodable {
+        let duration: Double
+        let bytes: Int
+        let indices: [PremiumNarrationClip.Timing]
+        let identity: Metadata.Identity?
+    }
+
+    func savedClips(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>,
+                    workspace: PremiumAudioWorkspace = .shared) async throws -> [String: PremiumStoredClip] {
+        let ledger = directory.deletingLastPathComponent().appending(path: "authorization.json")
+        guard sessionKeys.count < quote.chunks.count, PremiumLocalBudget.permitsSavedPlayback(at: ledger),
+              try hasDirectory() else { return [:] }
+        let started = change
+        var files: [String: PremiumStoredClip] = [:]
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where !sessionKeys.contains(key) {
+            try Task.checkCancellation()
+            let folder = directory.appending(path: key)
+            guard let flags = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  flags.isDirectory == true, flags.isSymbolicLink != true,
+                  let metadata = Self.bytes(at: folder.appending(path: "alignment.json"), limit: 1_000_000),
+                  let saved = try? JSONDecoder().decode(SavedAlignment.self, from: metadata),
+                  saved.identity?.editionID == nil || saved.identity?.editionID == quote.editionID,
+                  (1...8_000_000).contains(saved.bytes),
+                  let audio = Self.bytes(at: folder.appending(path: "audio"), limit: saved.bytes),
+                  audio.count == saved.bytes else { continue }
+            let temporary = try await workspace.makeDirectory()
+            do {
+                try Task.checkCancellation()
+                files[key] = try PremiumStoredClip.restore(audio, duration: saved.duration, timings: saved.indices,
+                                                           chunk: chunk, requestID: key, editionID: quote.editionID,
+                                                           directory: temporary)
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                if error is PremiumAudioError { continue }
+                throw error
+            }
+        }
+        guard started == change, PremiumLocalBudget.permitsSavedPlayback(at: ledger) else { return [:] }
+        return files
     }
 
     private func hasDirectory() throws -> Bool {
@@ -78,12 +122,16 @@ actor PremiumDownloads {
     }
 
     private static func identity(in folder: URL) -> Metadata.Identity? {
-        let url = folder.appending(path: "alignment.json")
+        guard let data = bytes(at: folder.appending(path: "alignment.json"), limit: 1_000_000) else { return nil }
+        return (try? JSONDecoder().decode(Metadata.self, from: data))?.identity
+    }
+
+    private static func bytes(at url: URL, limit: Int) -> Data? {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size <= 1_000_000,
+              values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size <= limit,
               let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 1_000_001), data.count <= 1_000_000 else { return nil }
-        return (try? JSONDecoder().decode(Metadata.self, from: data))?.identity
+        guard let data = try? handle.read(upToCount: limit + 1), data.count == size else { return nil }
+        return data
     }
 }

@@ -21,10 +21,20 @@ enum PremiumLocalBudget: Equatable, Sendable {
         let attempts: Set<String>
     }
 
-    static func decoded(_ bytes: Data?) throws -> Self {
-        guard let bytes else { return .available(microdollars: limit) }
+    private static func record(_ bytes: Data) throws -> Record {
         let record = try JSONDecoder().decode(Record.self, from: bytes)
         guard (0...limit).contains(record.spent) else { throw PremiumReservationError.storage }
+        return record
+    }
+
+    static func permitsSavedPlayback(at file: URL) -> Bool {
+        guard file.isFileURL, let bytes = try? contents(at: file) else { return false }
+        return (try? record(bytes).retain) == true
+    }
+
+    static func decoded(_ bytes: Data?) throws -> Self {
+        guard let bytes else { return .available(microdollars: limit) }
+        let record = try record(bytes)
         let history = PremiumAttemptHistory(attempts: record.attempts,
                                            excerptAttempts: record.excerptAttempts ?? record.attempts)
         return .available(microdollars: limit - record.spent, history: history)
