@@ -533,9 +533,16 @@ extension EPUBImportTests {
     @MainActor
     func testTextOnlyKeepsProseBesideAFullPagePlateAndOpensADistantFragment() async throws {
         let filler = (1...90).map { "<p>The ferry stops at landing \($0).</p>" }.joined()
+        // Readium caps each plate to the viewport height. A run of narrow plates can still
+        // occupy several screens without exposing any prose at the current position.
+        let plates = ["opening", "plate", "closing"].map { id in
+            """
+            <figure style="clear: both"><img id="\(id)" src="../Images/landing.jpg" alt="Pier \(id)"
+            style="width: 25%; height: 3000px; float: left"/></figure>
+            """
+        }.joined()
         let chapter = """
-            <html><head><title>The last crossing</title></head><body><figure><img id="plate" src="../Images/landing.jpg" alt="Pier"
-            style="width: 25%; height: 3000px; max-height: none; float: left"/></figure>
+            <html><head><title>The last crossing</title></head><body>\(plates)
             <h1 style="clear: both">The last crossing</h1><p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
             """
         let archive = try await EPUBArchive(url: fixture("LanternFerry"))
@@ -576,7 +583,7 @@ extension EPUBImportTests {
         _ = try await page.evaluateJavaScript("document.getElementById('plate').scrollIntoView({block:'center', behavior:'instant'})")
         _ = try await expectPage("""
             (() => { const r = document.getElementById('plate').getBoundingClientRect();
-                return r.top < 0 && r.bottom > innerHeight && r.right < innerWidth / 2; })()
+                return scrollY > innerHeight / 2 && r.top < innerHeight * 0.2 && r.bottom > innerHeight * 0.8 && r.right < innerWidth / 2; })()
             """)
         let before = try await VisiblePassage.sample(in: page)
         XCTAssertNil(before.characterAnchor(in: edition))
