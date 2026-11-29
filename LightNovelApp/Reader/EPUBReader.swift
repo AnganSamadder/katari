@@ -56,6 +56,7 @@ struct EPUBReader: View {
     @State private var attempt = 0
     @State private var dismissAfterSave = false
     @State private var controlsHidden = false
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
     private enum TextEditor: Hashable, Identifiable {
         case measure(ReaderTextSetting), typeface
@@ -452,10 +453,13 @@ struct EPUBReader: View {
             book.setAutomaticFollow(enabled)
         }
         .onChange(of: preferences.theme, initial: true) { _, value in
-            book.applyTheme(value, darkSystem: colorScheme == .dark)
+            book.applyTheme(value, darkSystem: colorScheme == .dark, increasedContrast: contrast == .increased)
         }
         .onChange(of: colorScheme) { _, scheme in
-            book.applyTheme(preferences.theme, darkSystem: scheme == .dark)
+            book.applyTheme(preferences.theme, darkSystem: scheme == .dark, increasedContrast: contrast == .increased)
+        }
+        .onChange(of: contrast) { _, value in
+            book.applyTheme(preferences.theme, darkSystem: colorScheme == .dark, increasedContrast: value == .increased)
         }
         .onChange(of: book.ready) { _, ready in
             if ready { book.followAudio(markWhenPaused: false) }
@@ -1041,7 +1045,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private static let pageGutter = 20.0
     private var preferences = EPUBPreferences(columnCount: .one, fontSize: 1, scroll: true, spread: .never)
 
-    func applyTheme(_ theme: ReaderTheme, darkSystem: Bool) {
+    func applyTheme(_ theme: ReaderTheme, darkSystem: Bool, increasedContrast: Bool = false) {
+        follow.focusInk = SavedPassage.FocusInk(theme, darkSystem: darkSystem, increasedContrast: increasedContrast)
         let colors = theme.colors(darkSystem: darkSystem)
         let background = ReadiumNavigator.Color(hex: colors.surface)
         let text = ReadiumNavigator.Color(hex: colors.ink)
