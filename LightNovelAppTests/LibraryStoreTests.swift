@@ -191,6 +191,78 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testOutOfSpaceSavingSecondEditionPreservesFirstAndAllowsRetry() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let english = try XCTUnwrap(Bundle.main.url(forResource: "LanternFerry", withExtension: "epub"))
+        let japanese = try XCTUnwrap(Bundle.main.url(forResource: "LanternFerryJA", withExtension: "epub"))
+        let importer = EPUBImporter()
+        var rejectNextSave = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if rejectNextSave {
+                rejectNextSave = false
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try context.save()
+        }, prepare: { try await importer.prepare(source: $0, in: $1) })
+
+        let first = try await store.importBook(english).edition
+        XCTAssertTrue(store.setPosition(2, in: first))
+        store.toggleBookmark(1, in: first)
+        store.setVoice("english-voice", in: first)
+        store.updateMetadata(for: first, title: "My ferry", author: first.author, series: "Crossings")
+        let files = store.files(for: first)
+        let readingCopy = try Data(contentsOf: files.rendition)
+        let original = try Data(contentsOf: english)
+        func assertFirstEdition(in library: LibraryStore) throws {
+            let saved = library.files(for: first)
+            XCTAssertEqual(saved.directory, files.directory)
+            XCTAssertEqual(try Data(contentsOf: saved.original), original)
+            XCTAssertEqual(try Data(contentsOf: saved.rendition), readingCopy)
+            XCTAssertEqual(library.positionRecovery(in: first)?.resolution, .exact(2))
+            XCTAssertEqual(library.bookmarks(in: first), [1])
+            XCTAssertEqual(library.voice(in: first), "english-voice")
+            XCTAssertEqual(library.title(for: first), "My ferry")
+            XCTAssertEqual(library.series(for: first), "Crossings")
+        }
+
+        rejectNextSave = true
+        do {
+            _ = try await store.importBook(japanese)
+            XCTFail("The second import succeeded after its metadata save ran out of space")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The EPUB was prepared, but the library could not save it. Please try again.")
+        }
+        XCTAssertFalse(rejectNextSave, "The second import must reach the metadata save")
+        XCTAssertEqual(store.editions, [first])
+        try assertFirstEdition(in: store)
+        // Inspect before reopening the store, since startup also removes abandoned imports.
+        let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(entries.filter { $0.hasPrefix("book-") }, [files.directory.lastPathComponent])
+        XCTAssertFalse(entries.contains { $0.hasPrefix("stage-") || $0.hasPrefix("input-") })
+        let reopened = try LibraryStore(root: root, importer: importer)
+        XCTAssertEqual(reopened.editions, [first])
+        try assertFirstEdition(in: reopened)
+
+        let retry = try await store.importBook(japanese)
+        XCTAssertFalse(retry.duplicate)
+        let second = retry.edition
+        XCTAssertTrue(store.setPosition(1, in: second))
+        store.toggleBookmark(2, in: second)
+        store.setVoice("japanese-voice", in: second)
+
+        let verified = try LibraryStore(root: root, importer: importer)
+        XCTAssertEqual(Set(verified.editions.map(\.id)), [first.id, second.id])
+        try assertFirstEdition(in: verified)
+        XCTAssertEqual(verified.positionRecovery(in: second)?.resolution, .exact(1))
+        XCTAssertEqual(verified.bookmarks(in: second), [2])
+        XCTAssertEqual(verified.voice(in: second), "japanese-voice")
+        let installed = verified.files(for: second)
+        XCTAssertEqual(try Data(contentsOf: installed.original), try Data(contentsOf: japanese))
+        _ = try await EPUBImporter.openRendition(installed.rendition, chapters: second.chapters)
+    }
+
+    @MainActor
     func testRetryAfterSourceIsRepairedKeepsEarlierImport() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }
