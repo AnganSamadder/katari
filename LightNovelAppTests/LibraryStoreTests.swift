@@ -59,6 +59,34 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testPlaybackSessionReusesTheBookAndRetiresOldSystemCommands() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        let first = try await store.importBook(source("Ferry")).edition
+        let second = try await store.importBook(source("Harbor")).edition
+        let session = BookPlaybackSession()
+        defer { session.close() }
+        let player = session.prepare(first, store: store, privateLockScreen: true)
+        let system = try XCTUnwrap(player.system)
+        player.setSleep(minutes: 15)
+        XCTAssertEqual(system.perform(.next), .success)
+        XCTAssertTrue(session.prepare(first, store: store, privateLockScreen: true) === player)
+        XCTAssertTrue(player.system === system)
+        XCTAssertNotNil(player.sleepTimer)
+        XCTAssertEqual(player.position, 1)
+        var newer = first
+        newer.renditionVersion = EPUBImporter.renditionVersion
+        XCTAssertNil(session.existingPlayer(for: newer))
+        let replacement = session.prepare(second, store: store, privateLockScreen: true)
+        XCTAssertFalse(replacement === player)
+        XCTAssertEqual(system.perform(.next), .noActionableNowPlayingItem)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(store.position(in: first), 1)
+        XCTAssertEqual(replacement.position, 0)
+    }
+
+    @MainActor
     func testShelfPreviewUsesTheCurrentBookOrCommittedProgress() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

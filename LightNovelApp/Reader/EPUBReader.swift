@@ -17,7 +17,7 @@ struct EPUBReader: View {
     private var textOnly: Bool { mode == .textOnly }
     private var showsPrimaryArt: Bool { mode == .artOnly && book.ready }
 
-    @State private var book = ReaderBook()
+    @State private var book: ReaderBook
     private var preferences = ReadingPreferences()
     @AppStorage("audio.private") private var privateLockScreen = true
     private enum PassageList: String, Identifiable {
@@ -62,6 +62,15 @@ struct EPUBReader: View {
     @State private var editingText: TextEditor?
     @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
+
+    init(edition: Edition, store: LibraryStore, openingPosition: Int,
+         mode: Binding<ReadingMode>, playback: BookPlaybackSession? = nil) {
+        self.edition = edition
+        self.store = store
+        self.openingPosition = openingPosition
+        _mode = mode
+        _book = State(initialValue: ReaderBook(playback: playback))
+    }
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
 
@@ -429,16 +438,14 @@ struct EPUBReader: View {
         .onChange(of: colorScheme) { _, scheme in
             book.applyTheme(preferences.theme, darkSystem: scheme == .dark)
         }
-        .onPlaybackInterruption { book.player?.interrupt() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            if book.player?.hasPreview == true { book.player?.pause() }
+        .onChange(of: book.ready) { _, ready in
+            if ready { book.followAudio() }
         }
         .onChange(of: book.player?.position) { _, _ in
             if let reader = book.navigator, let player = book.player {
                 book.follow.update(in: reader, player: player)
             }
         }
-        .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
         .interactiveDismissDisabled(book.savingPlace || audioScreen != nil)
         .onChange(of: book.savingPlace) { _, saving in
             if !saving && dismissAfterSave {
@@ -920,6 +927,8 @@ enum ReaderPlaceAction { case read, listen }
 
 @MainActor @Observable
 final class ReaderBook: EPUBNavigatorDelegate {
+    private let playback: BookPlaybackSession
+    private let ownsPlayback: Bool
     private(set) var navigator: EPUBNavigatorViewController?
     private(set) var openFailed = false
     private(set) var ready = false
@@ -942,13 +951,18 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
+    init(playback: BookPlaybackSession? = nil) {
+        self.playback = playback ?? BookPlaybackSession()
+        ownsPlayback = playback == nil
+    }
+
     func close() {
         sizeTransition = nil
         suspendedPageFollow = nil
         restoringFollowAttachment = nil
         follow.detach()
         publisherContents = []
-        player?.close()
+        if ownsPlayback { playback.close() }
         player = nil
         returnPosition = nil
         figureReturn = nil
@@ -1091,9 +1105,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
               lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true,
               textOnly: Bool = false) async -> Bool {
         openFailed = false
+        player = playback.existingPlayer(for: edition)
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
             try Task.checkCancellation()
+            let position = player?.position ?? position
             let start = Self.startingChapter(in: publication, edition: edition, position: position)
             // Readium can open a package whose first displayed chapter is missing.
             guard let href = start?.href ?? publication.readingOrder.first?.url(),
@@ -1339,10 +1355,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func preparePlayer(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
-        guard player == nil else { return }
-        let session = PlaybackCoordinator(edition: edition, store: store)
-        session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
-        player = session
+        player = playback.prepare(edition, store: store, privateLockScreen: privateLockScreen)
     }
 
     private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {

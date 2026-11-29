@@ -6,7 +6,7 @@ struct PlaybackPanel: View {
     let edition: Edition
     let store: LibraryStore
     @AppStorage("audio.private") private var privateLockScreen = true
-    @Binding var player: PlaybackCoordinator?
+    let player: PlaybackCoordinator
     let continueReading: (Int) -> Void
     @State private var choosingVoice = false
     @State private var showingPremium = false
@@ -20,29 +20,14 @@ struct PlaybackPanel: View {
             else { listenPanel }
         }
         .fullScreenCover(isPresented: $showingNightstand, onDismiss: { nightstandButtonFocused = true }) {
-            if let player {
-                NightstandView(title: store.title(for: edition), player: player) { showingNightstand = false }
-            }
-        }
-        .onAppear {
-            guard player == nil else { return }
-            let session = PlaybackCoordinator(edition: edition, store: store)
-            session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
-            player = session
-            store.markOpened(edition)
-            session.play()
-        }
-        .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
-        .onPlaybackInterruption { player?.interrupt() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            if player?.hasPreview == true { player?.pause() }
+            NightstandView(title: store.title(for: edition), player: player) { showingNightstand = false }
         }
     }
 
     private var listenPanel: some View {
         NavigationStack {
             ScrollView {
-                if let player, edition.passages.indices.contains(player.position) {
+                if edition.passages.indices.contains(player.position) {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Passage \(player.position + 1) of \(edition.passages.count)")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -63,46 +48,42 @@ struct PlaybackPanel: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if let player {
-                    VStack(spacing: 0) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 20) { playbackOptions(for: player) }
-                            VStack { playbackOptions(for: player) }
-                        }
-                        if case .minutes = player.sleepTimer {
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
-                                Text(remaining.formatted(.time(pattern: .minuteSecond)))
-                                    .monospacedDigit()
-                                    .accessibilityLabel("Sleep timer remaining")
-                                    .accessibilityValue(remaining.formatted(.units(width: .wide)))
-                            }
-                        }
-                        PlaybackTransport(player: player)
+                VStack(spacing: 0) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 20) { playbackOptions(for: player) }
+                        VStack { playbackOptions(for: player) }
                     }
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(.bar)
+                    if case .minutes = player.sleepTimer {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let remaining = Duration.seconds(player.sleepSecondsRemaining ?? 0)
+                            Text(remaining.formatted(.time(pattern: .minuteSecond)))
+                                .monospacedDigit()
+                                .accessibilityLabel("Sleep timer remaining")
+                                .accessibilityValue(remaining.formatted(.units(width: .wide)))
+                        }
+                    }
+                    PlaybackTransport(player: player)
                 }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
             }
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let player {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Nightstand", systemImage: "moon.fill") { showingNightstand = true }
-                            .accessibilityFocused($nightstandButtonFocused)
-                    }
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu("Chapters", systemImage: "list.bullet") {
-                            ForEach(edition.chapters) { chapter in
-                                if let start = edition.spokenStart(for: chapter) {
-                                    Button(chapter.title) { player.seek(to: start) }
-                                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Nightstand", systemImage: "moon.fill") { showingNightstand = true }
+                        .accessibilityFocused($nightstandButtonFocused)
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("Chapters", systemImage: "list.bullet") {
+                        ForEach(edition.chapters) { chapter in
+                            if let start = edition.spokenStart(for: chapter) {
+                                Button(chapter.title) { player.seek(to: start) }
                             }
                         }
-                        .accessibilityIdentifier("player.chapters")
                     }
+                    .accessibilityIdentifier("player.chapters")
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu("Playback options", systemImage: "ellipsis.circle") {
@@ -113,13 +94,11 @@ struct PlaybackPanel: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(isPresented: $showingPremium) {
-                PremiumQuoteScreen(edition: edition, position: player?.position ?? store.position(in: edition), player: player)
+                PremiumQuoteScreen(edition: edition, position: player.position, player: player)
             }
             .navigationDestination(isPresented: $choosingVoice) {
-                if let player {
-                    VoiceSelection(player: player, store: store, close: { choosingVoice = false }) {
-                        continueReading(player.position)
-                    }
+                VoiceSelection(player: player, store: store, close: { choosingVoice = false }) {
+                    continueReading(player.position)
                 }
             }
         }
