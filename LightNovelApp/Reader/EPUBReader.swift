@@ -216,21 +216,16 @@ struct EPUBReader: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let beside = IllustrationLayout.fitsBesideReader(
-                size: geometry.size, typeSize: typeSize,
-                hasDivision: geometry.reservedRegions(kind: .division).contains(where: \.isActive))
-            HStack(spacing: 0) {
-                reader.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if fitsCompanion && showingIllustrations {
-                    Divider()
-                    IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
-                        Task { await book.openFigure(plate, in: edition, store: store) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            let layout = IllustrationLayout(geometry: geometry, typeSize: typeSize)
+            ReaderArtworkPanes(layout: layout, showingArtwork: fitsCompanion && showingIllustrations) {
+                reader
+            } artwork: {
+                IllustrationsView(edition: edition, store: store, state: artState,
+                                  canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
+                    Task { await book.openFigure(plate, in: edition, store: store) }
                 }
             }
-            .onChange(of: beside, initial: true) {
+            .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
                 // The window is already resizing. Move the artwork once, without a second sheet animation.
                 var transaction = Transaction()
                 transaction.disablesAnimations = true

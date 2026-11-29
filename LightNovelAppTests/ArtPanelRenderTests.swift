@@ -6,6 +6,80 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct ArtPanelRenderTests {
+    @Observable fileprivate final class PaneSettings {
+        var open = false
+        var typeSize = DynamicTypeSize.large
+    }
+
+    private struct Probe: UIViewRepresentable {
+        let created: (UIView) -> Void
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            created(view)
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    @Test func readerAndArtworkRespectTheSystemDivisionWithoutReplacingTheReader() async throws {
+        let settings = PaneSettings()
+        var container: UIView?
+        var primary: UIView?
+        weak var secondary: UIView?
+        let content = GeometryReader { geometry in
+            let layout = IllustrationLayout(geometry: geometry, typeSize: settings.typeSize)
+            ReaderArtworkPanes(layout: layout, showingArtwork: settings.open) {
+                Probe { primary = $0 }
+            } artwork: {
+                Probe { secondary = $0 }
+            }
+        }
+        .background(Probe { container = $0 })
+        .environment(\.layoutDirection, .leftToRight)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: content)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let root = try #require(container)
+        let original = try #require(primary)
+        func framesMatch() -> Bool {
+            // Compare actual UIKit frames in one coordinate space with the system's reserved regions.
+            let rects = root.reservedRegions(kind: .division).map(\.frame)
+            let layout = IllustrationLayout(size: root.bounds.size, typeSize: settings.typeSize, divisions: rects)
+            let sideBySide = settings.open && layout.fitsBesideReader
+            let insets = sideBySide ? EdgeInsets() : layout.singlePaneInsets
+            let observed = original.convert(original.bounds, to: root)
+            let expected = CGRect(x: insets.leading, y: insets.top,
+                                  width: sideBySide ? layout.leadingPaneWidth ?? (root.bounds.width / 2) :
+                                      root.bounds.width - insets.leading - insets.trailing,
+                                  height: root.bounds.height - insets.top - insets.bottom)
+            guard primary === original, abs(observed.minX - expected.minX) < 1,
+                  abs(observed.minY - expected.minY) < 1, abs(observed.width - expected.width) < 1,
+                  abs(observed.height - expected.height) < 1 else { return false }
+            guard sideBySide else { return secondary?.window == nil }
+            guard let secondary, secondary.window === window else { return false }
+            let art = secondary.convert(secondary.bounds, to: root)
+            return abs(art.maxX - root.bounds.maxX) < 1 && abs(art.minX - observed.maxX - layout.divisionWidth) <= 1
+        }
+        func verify() async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !framesMatch() && ContinuousClock.now < deadline {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(framesMatch())
+        }
+        try await verify()
+        settings.open = true
+        try await verify()
+        settings.typeSize = .accessibility5
+        try await verify()
+        settings.open = false
+        try await verify()
+    }
+
     @Test func rewindWithdrawsInspectedPixels() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let files = EditionFiles(directory: directory)

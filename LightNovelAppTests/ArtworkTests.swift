@@ -57,10 +57,8 @@ struct ArtworkTests {
     }
 
     @Test func companionNeedsRoomForBothPanesAtTheCurrentTextSize() {
-        func fits(_ width: CGFloat, _ height: CGFloat, _ typeSize: DynamicTypeSize = .large,
-                  divided: Bool = false) -> Bool {
-            IllustrationLayout.fitsBesideReader(size: CGSize(width: width, height: height),
-                                                typeSize: typeSize, hasDivision: divided)
+        func fits(_ width: CGFloat, _ height: CGFloat, _ typeSize: DynamicTypeSize = .large) -> Bool {
+            IllustrationLayout(size: CGSize(width: width, height: height), typeSize: typeSize, divisions: []).fitsBesideReader
         }
         #expect(fits(601, 320))
         #expect(!fits(600, 320))
@@ -69,7 +67,31 @@ struct ArtworkTests {
         #expect(!fits(720, 350, .xxLarge))
         #expect(fits(721, 350, .xxLarge))
         #expect(!fits(960, 480, .accessibility1))
-        #expect(!fits(960, 480, divided: true))
+    }
+
+    @Test func dividedWindowsUseTheAvailableRegions() {
+        let size = CGSize(width: 800, height: 540)
+        func layout(_ frame: CGRect, type: DynamicTypeSize = .large) -> IllustrationLayout {
+            IllustrationLayout(size: size, typeSize: type, divisions: [frame])
+        }
+        let book = CGRect(x: 330, y: -10, width: 14, height: 560)
+        let twoPanes = layout(book)
+        #expect(twoPanes.fitsBesideReader)
+        #expect(twoPanes.leadingPaneWidth == 330)
+        #expect(twoPanes.divisionWidth == 14)
+        #expect(twoPanes.singlePaneInsets.leading == 344)
+        #expect(!layout(book, type: .xxLarge).fitsBesideReader)
+        let centered = layout(CGRect(x: 400, y: 0, width: 0, height: 540))
+        #expect(centered.fitsBesideReader)
+        #expect(centered.singlePaneInsets.trailing == 400)
+        #expect(!layout(book, type: .accessibility5).fitsBesideReader)
+        let narrow = layout(book.offsetBy(dx: 200, dy: 0))
+        #expect(!narrow.fitsBesideReader)
+        #expect(narrow.singlePaneInsets.trailing == 270)
+        let horizontal = layout(CGRect(x: 0, y: 200, width: 800, height: 12))
+        #expect(!horizontal.fitsBesideReader)
+        #expect(horizontal.singlePaneInsets.top == 212)
+        #expect(layout(book.offsetBy(dx: -900, dy: 0)).singlePaneInsets == EdgeInsets())
     }
 
     @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {
