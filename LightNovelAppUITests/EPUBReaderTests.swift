@@ -12,6 +12,31 @@ final class EPUBReaderTests: XCTestCase {
                     chapter: "朝の切符", passage: "翌朝、ミラは切符の裏を見た")
     }
 
+    @MainActor func testListenFromHereUsesTheNativeTextSelection() async throws {
+        let sentence = "Orchid petals floated " + String(repeating: "past the ferry and ", count: 16) + "out to sea."
+        let app = try await openMarkerReader(secondChapterOpening: sentence,
+                                             firstChapter: "<p>First landing.</p><p>\(sentence)</p><p>Final landing.</p>")
+        let chapters = app.buttons["reader.chapters"]
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        chapters.tap()
+        app.buttons["The morning ticket"].tap()
+        let morning = app.webViews.staticTexts["The boat landed."]
+        XCTAssertTrue(morning.waitForExistence(timeout: 15))
+        let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Orchid petals")).firstMatch
+        XCTAssertTrue(text.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 10)).press(forDuration: 1)
+        let action = app.menuItems["Listen from here"]
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        action.tap()
+        let transport = app.buttons["reader.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertEqual(transport.value as? String, sentence)
+        XCTAssertTrue((app.staticTexts["reader.narrationPassage"].value as? String)?.hasPrefix("Passage 4 of ") == true)
+        transport.tap()
+        app.buttons["reader.jumpBack"].tap()
+        XCTAssertTrue(transport.wait(for: \.value, toEqual: "First landing.", timeout: 10))
+    }
+
     @MainActor func testHideAndShowControlsPreservesPlaybackAndBrowsing() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let menu = app.buttons["reader.chapters"]

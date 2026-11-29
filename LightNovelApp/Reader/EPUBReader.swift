@@ -42,7 +42,10 @@ struct EPUBReader: View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator, book: book)
+                    ReaderPage(navigator: navigator, book: book) {
+                        Task { await book.listenFromSelection(in: navigator, edition: edition, store: store,
+                                                              privateLockScreen: privateLockScreen) }
+                    }
                         .allowsHitTesting(book.ready)
                         .overlay {
                             if !book.ready {
@@ -499,15 +502,21 @@ private struct ReaderSettingForm<Content: View>: View {
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     let book: ReaderBook
+    let listenFromSelection: () -> Void
     func makeUIViewController(context: Context) -> ReaderPageController {
         ReaderPageController(navigator: navigator, book: book)
     }
-    func updateUIViewController(_ controller: ReaderPageController, context: Context) {}
+    func updateUIViewController(_ controller: ReaderPageController, context: Context) {
+        controller.onListenFromSelection = listenFromSelection
+    }
 }
 
 final class ReaderPageController: UIViewController {
     private let navigator: EPUBNavigatorViewController
     private let book: ReaderBook
+    var onListenFromSelection: (() -> Void)?
+
+    @objc func listenFromSelection() { onListenFromSelection?() }
 
     init(navigator: EPUBNavigatorViewController, book: ReaderBook) {
         self.navigator = navigator
@@ -722,6 +731,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
             preferences.pageMargins = ReaderTextSetting.pageMargins.normalized(pageMargins) / Self.pageGutter
             let configuration = EPUBNavigatorViewController.Configuration(
                 preferences: preferences,
+                editingActions: EditingAction.defaultActions + [
+                    EditingAction(title: "Listen from here", action: #selector(ReaderPageController.listenFromSelection))
+                ],
                 contentInset: [.compact: (8, 8), .regular: (8, 8)],
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(Self.pageGutter))
@@ -908,9 +920,27 @@ final class ReaderBook: EPUBNavigatorDelegate {
                        in: edition, store: store, privateLockScreen: privateLockScreen)
     }
 
+    func listenFromSelection(in reader: EPUBNavigatorViewController, edition: Edition, store: LibraryStore,
+                             privateLockScreen: Bool = true) async {
+        guard reader === navigator, ready, !changingChapter, !savingPlace, !follow.jumpingChapter,
+              let page = VisiblePassage.settledPage(in: reader.view) else { return }
+        let selected = try? await VisiblePassage.sample(in: page, selectedText: true)
+        guard reader === navigator, !changingChapter, !savingPlace, !follow.jumpingChapter,
+              VisiblePassage.settledPage(in: reader.view) === page else { return }
+        guard let index = selected?.index(in: edition) else {
+            notice = "Select text from a narrated sentence and try again."
+            return
+        }
+        let destination = Destination.selection(.listen, failureMessage: "The selected sentence could not be located.")
+        let committed = await navigate(to: index, destination: destination, in: edition, store: store,
+                                       privateLockScreen: privateLockScreen, selectedPage: page)
+        if committed, reader === navigator { reader.clearSelection() }
+    }
+
+    @discardableResult
     private func navigate(to target: Int, destination: Destination, in edition: Edition, store: LibraryStore,
-                          privateLockScreen: Bool = true) async {
-        guard let reader = navigator, ready, !changingChapter, !savingPlace else { return }
+                          privateLockScreen: Bool = true, selectedPage: WKWebView? = nil) async -> Bool {
+        guard let reader = navigator, ready, !changingChapter, !savingPlace else { return false }
         var restoreFollowOnFailure = false
         switch destination {
         case .previous: player?.pause()
@@ -926,7 +956,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             }
         }
         await pendingMove?.value
-        guard navigator === reader else { return }
+        guard navigator === reader else { return false }
 
         // A failed lookup in another chapter should preserve a detached reader’s place.
         var browsedLocation: BrowsePosition?
@@ -934,13 +964,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
             browsedLocation = await captureBrowsePosition(in: reader)
         }
         var changedChapter = false
-        let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter)
-        guard navigator === reader else { return }
+        let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter, selectedPage: selectedPage)
+        guard navigator === reader else { return false }
         let previous = player?.position ?? store.position(in: edition)
         guard restored, store.setPosition(target, in: edition) else {
             if restored || changedChapter, let browsedLocation, follow.attachment == attachment {
                 await restoreBrowsePosition(browsedLocation, in: reader, attachment: attachment)
-                guard navigator === reader else { return }
+                guard navigator === reader else { return false }
             }
             if restored {
                 notice = "Your reading position could not be saved."
@@ -950,7 +980,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 case .selection(_, let message): notice = message
                 }
             }
-            return
+            return false
         }
         restoreFollowOnFailure = false
         player?.pause()
@@ -966,6 +996,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 if player?.isPlaying == true { followAudio() }
             }
         }
+        return true
     }
 
     private struct BrowsePosition {
@@ -1029,11 +1060,17 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private func showPassage(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController,
-                             changedChapter: inout Bool) async -> Bool {
+                             changedChapter: inout Bool, selectedPage: WKWebView?) async -> Bool {
         guard let chapter = Self.startingChapter(in: reader.publication, edition: edition, position: target)
         else { return false }
         let anchor = edition.passages[target].anchor
         guard let script = try? SavedPassage.script(for: anchor) else { return false }
+        // An edit-menu action belongs to the document where the reader selected text.
+        if let selectedPage {
+            guard VisiblePassage.settledPage(in: reader.view) === selectedPage else { return false }
+            let shown = try? await selectedPage.evaluateJavaScript(script)
+            return shown as? Bool == true && VisiblePassage.settledPage(in: reader.view) === selectedPage
+        }
         // Readium's location callback and the web view can settle at different times.
         for _ in 0..<100 {
             guard navigator === reader, !Task.isCancelled else { return false }

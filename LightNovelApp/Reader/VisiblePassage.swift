@@ -8,6 +8,7 @@ struct VisiblePassage: Decodable {
     struct Hit: Decodable {
         let selector: String
         let offset: Int
+        let end: Int?
     }
 
     let href: String
@@ -48,8 +49,8 @@ struct VisiblePassage: Decodable {
     }
 
     @MainActor
-    static func sample(in page: WKWebView) async throws -> Self {
-        let result = try await page.evaluateJavaScript(sample)
+    static func sample(in page: WKWebView, selectedText: Bool = false) async throws -> Self {
+        let result = try await page.evaluateJavaScript(selectedText ? selection : sample)
         guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(Self.self, from: data)
@@ -83,16 +84,14 @@ struct VisiblePassage: Decodable {
         for hit in hits {
             if let match = byBlock[hit.selector]?.first(where: {
                 let anchor = edition.passages[$0].anchor
-                return anchor.offset <= hit.offset && hit.offset - anchor.offset < anchor.length
-            }) { return (match, hit.offset) }
+                let beginsBeforeEnd = hit.end.map { anchor.offset < $0 } ?? (anchor.offset <= hit.offset)
+                return beginsBeforeEnd && hit.offset - anchor.offset < anchor.length
+            }) { return (match, max(hit.offset, edition.passages[match].anchor.offset)) }
         }
         return nil
     }
 
-    // Hit-test visible base characters, ranking them by distance from the reading band.
-    // A caret returned by WebKit can be outside the viewport (for example over an image).
-    static let sample = #"""
-    (() => {
+    private static let documentOffsets = #"""
       const href = window.readium?.link?.href;
       if (!href || getComputedStyle(document.documentElement).getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
       const blockNames = "\#(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ","))";
@@ -129,6 +128,48 @@ struct VisiblePassage: Decodable {
         }
         return runs.get(block).get(node);
       }
+    """#
+
+    // Intersect the ordered native selection with base text in the current document.
+    static let selection = #"""
+    (() => {
+      \#(documentOffsets)
+      const selected = getSelection();
+      if (!selected?.rangeCount || selected.isCollapsed) return null;
+      const range = selected.getRangeAt(0);
+      function record(node) {
+        if (!node.parentElement || node.parentElement.closest("rt,rp,rtc,[aria-hidden=true]")) return;
+        const block = node.parentElement.closest(blockNames);
+        if (!block) return;
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.length;
+        if (start >= end) return;
+        const base = baseOffset(block, node);
+        if (base === undefined) return;
+        const key = selector(block), previous = hits.at(-1);
+        if (previous?.selector === key && previous.end === base + start) previous.end = base + end;
+        else hits.push({selector: key, offset: base + start, end: base + end});
+      }
+      const root = range.commonAncestorContainer;
+      if (root.nodeType === Node.TEXT_NODE) record(root);
+      else {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            if (!range.intersectsNode(node) || node.matches?.("rt,rp,rtc,[aria-hidden=true]")) return NodeFilter.FILTER_REJECT;
+            return node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+        });
+        let node;
+        while ((node = walker.nextNode())) record(node);
+      }
+      return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
+    })()
+    """#
+
+    // Rank visible base characters by distance from the reading band.
+    static let sample = #"""
+    (() => {
+      \#(documentOffsets)
       const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
       const target = vertical ? 0.5 : 0.57;
       for (const axis of [target, 0.42, 0.65, 0.3, 0.78, 0.16, 0.9, 0.04, 0.97]) {
