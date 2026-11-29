@@ -1,7 +1,12 @@
 import Foundation
 
+struct PremiumAttemptHistory: Equatable, Sendable {
+    var attempts: Set<String> = []
+    var excerptAttempts: Set<String> = []
+}
+
 enum PremiumLocalBudget: Equatable, Sendable {
-    case available(microdollars: Int)
+    case available(microdollars: Int, history: PremiumAttemptHistory = .init())
     case unavailable
 
     private static let limit = 1_000_000
@@ -21,7 +26,9 @@ enum PremiumLocalBudget: Equatable, Sendable {
             let bytes = try Data(contentsOf: file)
             let record = try JSONDecoder().decode(Record.self, from: bytes)
             guard (0...limit).contains(record.spent) else { return .unavailable }
-            return .available(microdollars: limit - record.spent)
+            let history = PremiumAttemptHistory(attempts: record.attempts,
+                                                excerptAttempts: record.excerptAttempts ?? record.attempts)
+            return .available(microdollars: limit - record.spent, history: history)
         } catch CocoaError.fileReadNoSuchFile {
             return .available(microdollars: limit)
         } catch {

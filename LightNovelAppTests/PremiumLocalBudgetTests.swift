@@ -17,7 +17,8 @@ final class PremiumLocalBudgetTests: XCTestCase {
             let bytes = Data(#"{"consent":true,"retain":false,"attempts":["demo"],"spent":\#(spent)\#(fields)}"#.utf8)
             try bytes.write(to: file)
             let balance = await PremiumLocalBudget.read(from: file)
-            XCTAssertEqual(balance, .available(microdollars: 1_000_000 - spent))
+            XCTAssertEqual(balance, .available(microdollars: 1_000_000 - spent,
+                                               history: .init(attempts: ["demo"], excerptAttempts: ["demo"])))
             XCTAssertEqual(try Data(contentsOf: file), bytes)
         }
     }

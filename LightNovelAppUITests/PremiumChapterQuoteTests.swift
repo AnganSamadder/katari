@@ -6,6 +6,9 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library", "--premium-qa"]
+        // A historical attempt for the first chapter of the bundled English demo with FixtureVoice.
+        let request = "3f1df95abd73cfdc70f10a381d26fc72a32c3c20a1679e4db46cc0f5b9e5ca31"
+        app.launchEnvironment["KATARI_QA_BUDGET_JSON"] = #"{"consent":true,"retain":false,"spent":5360,"attempts":["\#(request)"]}"#
         app.launch()
         let demo = app.buttons["shelf.demo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 15))
@@ -46,6 +49,8 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let selector = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "voice FixtureVoice")).firstMatch
         XCTAssertTrue(selector.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["The last crossing"].exists)
+        let priorRequest = app.staticTexts["premium.recordedAttempt"]
+        XCTAssertTrue(priorRequest.exists)
         let details = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Request details")).firstMatch
         details.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Request 1")).firstMatch.exists)
@@ -62,6 +67,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         menu.tap()
         app.buttons["Premium voice"].tap()
         XCTAssertTrue(selector.waitForExistence(timeout: 10))
+        XCTAssertTrue(priorRequest.exists)
         quote.buttons["Done"].tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
     }

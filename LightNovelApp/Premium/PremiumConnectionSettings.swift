@@ -19,9 +19,14 @@ enum PremiumEnvironment {
         #endif
     }()
 
-    static let budgetFile: URL = {
+    static let budgetURL: URL = {
         let root = URL.applicationSupportDirectory.appending(path: "Premium-v1", directoryHint: .isDirectory)
         #if READER_QA
+        if CommandLine.arguments.contains("--premium-qa"),
+           let fixture = ProcessInfo.processInfo.environment["KATARI_QA_BUDGET_JSON"],
+           let url = URL(string: "data:application/json;base64," + Data(fixture.utf8).base64EncodedString()) {
+            return url
+        }
         return root.appending(path: "QA/authorization.json")
         #else
         return root.appending(path: "Live/authorization.json")
