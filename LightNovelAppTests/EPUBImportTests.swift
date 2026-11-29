@@ -1946,7 +1946,7 @@ extension EPUBImportTests {
     @MainActor func testQuietFocusPaintsSharedRubyInAnImportedTextOnlyChapter() async throws {
         let html = """
             <html><head><style>p { font-size: 30px } ruby > rt:only-child { font-size: 20px }</style></head>
-            <body><p id="focus-line"><ruby>夜だ。朝だ。<rt>よるだ。あさだ。</rt></ruby></p></body></html>
+            <body><p>港。</p><p id="focus-line"><ruby>夜だ。朝だ。<rt>よるだ。あさだ。</rt></ruby></p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: "LanternFerryJA")
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
@@ -1954,7 +1954,9 @@ extension EPUBImportTests {
         let index = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote == "夜だ。" })
         let book = ReaderBook()
         book.applyTheme(.paper, darkSystem: false)
-        let opened = await book.open(edition: edition, files: store.files(for: edition), position: index, textOnly: true)
+        // Open on a separate passage so neither ruby half ever receives the saved-position mark in the reference.
+        let opening = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote == "港。" })
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: opening, textOnly: true)
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -1970,11 +1972,6 @@ extension EPUBImportTests {
         while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(book.ready)
         let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
-        // A saved position can have an ordinary mark. Take the reference while the page is at rest.
-        _ = try await page.evaluateJavaScript("""
-            CSS.highlights.get("katari-current")?.clear(); CSS.highlights.delete("katari-current");
-            window.katariClearRubyPaint?.();
-            """)
         let boxes = """
             (() => { const ruby = document.querySelector('#focus-line ruby'), rt = ruby.querySelector('rt').firstChild;
               return [[ruby.firstChild,0,3],[ruby.firstChild,3,6],[rt,0,4],[rt,4,8]].map(([node,start,end]) => {
@@ -1982,13 +1979,21 @@ extension EPUBImportTests {
                 const b = range.getBoundingClientRect(); return [b.x,b.y,b.width,b.height];
               }); })()
             """
-        let reference = try await glyphImages(in: page, boxes: boxes)
+        func renderedGlyphs() async throws -> [Data] {
+            _ = try await page.callAsyncJavaScript("""
+                await document.fonts.ready;
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+            return try await glyphImages(in: page, boxes: boxes)
+        }
+        let reference = try await renderedGlyphs()
         player.play()
         for step in 0...1 {
             if step == 1 { output.finished?(.completed) }
             XCTAssertEqual(player.position, index + step)
             await book.follow.update(in: reader, player: player, reattach: true)?.value
-            let frame = try await glyphImages(in: page, boxes: boxes)
+            let frame = try await renderedGlyphs()
             for group in frame.indices {
                 try assertGlyphPaint(frame[group], matches: reference[group], ink: group % 2 == step ? "#25242B" : "#6A6467",
                                      paper: "#F6F1E8", referenceInk: "#25242B", label: "Imported Text only, step \(step), group \(group)")
