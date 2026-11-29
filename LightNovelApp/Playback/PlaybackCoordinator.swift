@@ -1,7 +1,7 @@
 import AVFoundation
 import Observation
 
-enum SpeechResult { case completed, cancelled, unavailable }
+enum PlaybackResult { case completed, cancelled, unavailable }
 
 @MainActor
 protocol PlaybackOutput: AnyObject {
@@ -9,10 +9,10 @@ protocol PlaybackOutput: AnyObject {
     func deactivate()
     func stop()
     var clipTime: Double? { get }
-    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (Bool) -> Void)
+    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void)
     func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,
                   finished: @escaping @MainActor @Sendable (Bool) -> Void)
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void)
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void)
 }
 
 @MainActor @Observable
@@ -257,10 +257,14 @@ final class PlaybackCoordinator {
     func previewCachedSample(_ chapter: PremiumGeneratedChapter) {
         guard chapter.editionID == edition.id, let first = chapter.clips.first,
               !expireSleep(), let token = startPreview(.cached(chapter)) else { return }
-        output.previewClip(first.url) { [weak self] success in
+        output.previewClip(first.url) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
-            self.stopCachedPreview()
-            if !success && self.message == nil { self.message = "The cached sample could not be played." }
+            if result == .cancelled {
+                self.interrupt()
+            } else {
+                self.stopCachedPreview()
+                if result == .unavailable && self.message == nil { self.message = "The cached sample could not be played." }
+            }
         }
     }
 

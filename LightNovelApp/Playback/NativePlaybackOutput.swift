@@ -4,9 +4,10 @@ import AVFoundation
 final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
-    private var speechFinished: (@MainActor (SpeechResult) -> Void)?
+    private var speechFinished: (@MainActor (PlaybackResult) -> Void)?
     private var activated = false
     private var sampleEngine: AVAudioEngine?
+    private var sampleConfigurationObserver: NSObjectProtocol?
     private var clip: AVAudioPlayer?
     private var clipFinished: (@MainActor (Bool) -> Void)?
     private var ticker: Task<Void, Never>?
@@ -33,6 +34,10 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
     }
 
     func stop() {
+        if let sampleConfigurationObserver {
+            NotificationCenter.default.removeObserver(sampleConfigurationObserver)
+            self.sampleConfigurationObserver = nil
+        }
         sampleEngine?.stop()
         sampleEngine = nil
         ticker?.cancel()
@@ -46,13 +51,13 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         synthesizer?.stopSpeaking(at: .immediate)
     }
 
-    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
         stop()
         do {
             let file = try AVAudioFile(forReading: url)
             let rate = file.processingFormat.sampleRate
             guard rate.isFinite, rate >= 1, rate * 8 <= Double(UInt32.max), file.length > 0 else {
-                finished(false)
+                finished(.unavailable)
                 return
             }
             let frames = AVAudioFrameCount(min(file.length, AVAudioFramePosition(rate * 8)))
@@ -62,16 +67,28 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
             try engine.connectNode(node, to: engine.mainMixerNode, format: file.processingFormat)
             try engine.start()
             sampleEngine = engine
+            sampleConfigurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+            ) { [weak self, weak engine] _ in
+                Task { @MainActor in
+                    guard let self, let engine, self.sampleEngine === engine else { return }
+                    self.stop()
+                    finished(.cancelled)
+                }
+            }
             node.scheduleSegment(file, startingFrame: 0, frameCount: frames, at: nil,
                                  completionCallbackType: .dataPlayedBack) { @Sendable [weak self, weak engine] _ in
                 Task { @MainActor in
                     guard let self, let engine, self.sampleEngine === engine else { return }
-                    finished(true)
+                    let result: PlaybackResult = engine.isRunning ? .completed : .cancelled
+                    self.stop()
+                    finished(result)
                 }
             }
             try node.playAudio()
         } catch {
-            finished(false)
+            stop()
+            finished(.unavailable)
         }
     }
 
@@ -111,7 +128,7 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         }
     }
 
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
         guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(.unavailable); return }
         let line = AVSpeechUtterance(string: text)
         line.voice = voice
@@ -130,7 +147,7 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         finishSpeech(utterance, result: .cancelled)
     }
 
-    private nonisolated func finishSpeech(_ completed: AVSpeechUtterance, result: SpeechResult) {
+    private nonisolated func finishSpeech(_ completed: AVSpeechUtterance, result: PlaybackResult) {
         Task { @MainActor [weak self] in
             guard let self, self.utterance === completed else { return }
             let finished = self.speechFinished

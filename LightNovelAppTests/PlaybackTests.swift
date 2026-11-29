@@ -7,9 +7,9 @@ final class PlaybackTests: XCTestCase {
     final class Output: PlaybackOutput {
         var active = false
         var failActivation = false
-        var sampleFinished: (@MainActor @Sendable (Bool) -> Void)?
+        var sampleFinished: (@MainActor @Sendable (PlaybackResult) -> Void)?
         var sampleURL: URL?
-        func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+        func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
             sampleURL = url
             sampleFinished = finished
         }
@@ -27,7 +27,7 @@ final class PlaybackTests: XCTestCase {
         var spoken: [String] = []
         var rates: [Double] = []
         var voices: [String] = []
-        var finished: (@MainActor @Sendable (SpeechResult) -> Void)?
+        var finished: (@MainActor @Sendable (PlaybackResult) -> Void)?
 
         func activate() throws {
             if failActivation { throw CocoaError(.featureUnsupported) }
@@ -35,7 +35,7 @@ final class PlaybackTests: XCTestCase {
         }
         func deactivate() { active = false }
         func stop() { sampleFinished = nil; finished = nil; clipTime = nil; clipProgress = nil; clipFinished = nil }
-        func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
+        func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
             XCTAssertTrue(active)
             voices.append(voiceID)
             spoken.append(text)
@@ -68,8 +68,8 @@ final class PlaybackTests: XCTestCase {
         defer { output.stop(); output.deactivate() }
         let ended = expectation(description: "Rendered the bounded sample")
         let start = ContinuousClock.now
-        output.previewClip(clip.url) { success in
-            XCTAssertTrue(success)
+        output.previewClip(clip.url) { result in
+            XCTAssertEqual(result, .completed)
             XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(7.5))
             ended.fulfill()
         }
@@ -94,7 +94,7 @@ final class PlaybackTests: XCTestCase {
         player.previewCachedSample(chapter)
         XCTAssertEqual(output.sampleURL, chapter.clips.first?.url)
         XCTAssertTrue(player.isPreviewingSample)
-        output.sampleFinished?(true)
+        output.sampleFinished?(.completed)
         XCTAssertFalse(player.hasPreview)
         XCTAssertFalse(player.isPlaying)
         XCTAssertTrue(player.playPremiumChapter(chapter))
@@ -105,16 +105,16 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(output.clipStarts.last, 7.25)
         player.previewCachedSample(chapter)
-        stale(true)
+        stale(.completed)
         XCTAssertTrue(player.isPreviewingSample)
-        player.interrupt()
+        output.sampleFinished?(.cancelled)
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(player.hasPreview)
         player.play()
         player.previewCachedSample(chapter)
         player.setSleep(minutes: 1)
         instant = instant.advanced(by: .seconds(61))
-        output.sampleFinished?(true)
+        output.sampleFinished?(.completed)
         XCTAssertNil(player.sleepTimer)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.position, 1)
