@@ -1863,7 +1863,8 @@ extension EPUBImportTests {
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <style>\(SavedPassage.stylesheet)
             body { margin: 30px; font: 32px serif; color: var(--reference); }
-            p { width: 290px; height: 370px; } ruby > rt:only-child { font-size: 22px; }
+            html > head:first-child + body p { width: 290px; height: 370px; font-weight: bold; }
+            ruby > rt:only-child { font-size: 22px; }
             </style><p id="line">前<ruby>夜だ。朝だ。<rt data-katari-reading-block="#line"
             data-katari-reading-parts="0:4:0:4 4:4:4:4">よるだ。あさだ。</rt></ruby><em>後</em></p>
             """, baseURL: nil)

@@ -69,6 +69,8 @@ enum SavedPassage {
         :root.katari-quiet[style] ruby[data-katari-ruby-current] * {
           color: var(--katari-ink) !important;
         }
+        /* Keep a local filter available to WebKit without inserting siblings of head or body. */
+        :root.katari-quiet head:has(> svg[data-katari-focus-filter]) { display: contents !important; }
         :root.katari-quiet [data-katari-focus-glyphs] {
           filter: var(--katari-ink-filter) !important;
           background-color: transparent !important;
@@ -279,13 +281,13 @@ enum SavedPassage {
               window.katariFocusFilterSerial = (window.katariFocusFilterSerial ?? 0) + 1;
               id = "katari-focus-ink-" + window.katariFocusFilterSerial;
             } while (document.getElementById(id));
-            svg = svgElement("svg", {width: 0, height: 0, "aria-hidden": "true"});
+            svg = svgElement("svg", {width: 0, height: 0, "aria-hidden": "true", "data-katari-focus-filter": ""});
             svg.style.cssText = "position:absolute;pointer-events:none";
             filter = svgElement("filter", {id, primitiveUnits: "objectBoundingBox", "color-interpolation-filters": "sRGB",
                 x: "0%", y: "0%", width: "100%", height: "100%"});
             svg.append(filter);
             // Outside body so Text only can hide publisher SVGs without hiding this filter.
-            document.documentElement.prepend(svg);
+            document.head.append(svg);
             block.style.setProperty("--katari-ink-filter", "url(#" + id + ")");
             block.setAttribute("data-katari-focus-glyphs", "");
           }
