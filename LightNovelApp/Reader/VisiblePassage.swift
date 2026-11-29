@@ -66,7 +66,19 @@ struct VisiblePassage: Decodable {
         let result = try await page.callAsyncJavaScript(#"""
             \#(Self.documentOffsets)
             if (href !== expectedHref) return null;
-            const media = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("\#(Self.pageMediaSelector)");
+            const selectorForMedia = "\#(Self.pageMediaSelector)";
+            const x = innerWidth / 2, y = innerHeight / 2;
+            let media = document.elementFromPoint(x, y)?.closest(selectorForMedia);
+            if (!media) {
+                // A tall, narrow plate can fill the reading band without crossing its center.
+                let nearest = Infinity;
+                for (const element of document.querySelectorAll(selectorForMedia)) {
+                    const r = element.getBoundingClientRect();
+                    if (!r.width || !r.height || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+                    const distance = Math.hypot(Math.max(0, r.left - x, x - r.right), Math.max(0, r.top - y, y - r.bottom));
+                    if (distance < nearest) { nearest = distance; media = element; }
+                }
+            }
             if (!media) return null;
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             for (const forward of [true, false]) {

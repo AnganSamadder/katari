@@ -535,8 +535,8 @@ extension EPUBImportTests {
         let filler = (1...90).map { "<p>The ferry stops at landing \($0).</p>" }.joined()
         let chapter = """
             <html><head><title>The last crossing</title></head><body><figure><img id="plate" src="../Images/landing.jpg" alt="Pier"
-            style="width: 100%; height: 3000px; max-height: none"/></figure>
-            <h1>The last crossing</h1><p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
+            style="width: 25%; height: 3000px; max-height: none; float: left"/></figure>
+            <h1 style="clear: both">The last crossing</h1><p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
             """
         let archive = try await EPUBArchive(url: fixture("LanternFerry"))
         var opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)
@@ -574,7 +574,10 @@ extension EPUBImportTests {
         }
         let page = try await expectPage("document.querySelector('#plate')?.complete === true")
         _ = try await page.evaluateJavaScript("document.getElementById('plate').scrollIntoView({block:'center', behavior:'instant'})")
-        _ = try await expectPage("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.id === 'plate'")
+        _ = try await expectPage("""
+            (() => { const r = document.getElementById('plate').getBoundingClientRect();
+                return r.top < 0 && r.bottom > innerHeight && r.right < innerWidth / 2; })()
+            """)
         let before = try await VisiblePassage.sample(in: page)
         XCTAssertNil(before.characterAnchor(in: edition))
         let neighbor = try await before.besideMedia(in: page, edition: edition)
