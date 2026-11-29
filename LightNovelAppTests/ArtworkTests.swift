@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import LightNovelApp
@@ -46,11 +47,23 @@ struct ArtworkTests {
         #expect(state.route.inspected(in: rewound) == nil)
         #expect(ArtRoute.inspect(editionID: "ja", id: second.id).inspected(in: reached) == nil)
         state.zoom = 3
+        state.center = .bottomTrailing
         state.back()
         #expect(state.route == .list)
         #expect(state.zoom == 1)
+        #expect(state.center == .center)
         state.back()
         #expect(state.route == .latest)
+    }
+
+    @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {
+        let wide = PlateViewport(canvas: CGSize(width: 400, height: 200), extent: CGSize(width: 800, height: 400))
+        let folded = PlateViewport(canvas: CGSize(width: 200, height: 300), extent: CGSize(width: 600, height: 300))
+        let center = wide.center(at: CGPoint(x: 300, y: 0), preserving: .center)
+        #expect(center == UnitPoint(x: 0.625, y: 0.25))
+        #expect(folded.offset(for: center) == CGPoint(x: 275, y: 0))
+        let afterPan = folded.center(at: CGPoint(x: 125, y: 0), preserving: center)
+        #expect(wide.offset(for: afterPan) == CGPoint(x: 100, y: 0))
     }
 
     @Test func loaderDownsamplesLocalRasterAndKeepsSizeSpecificCache() async throws {
