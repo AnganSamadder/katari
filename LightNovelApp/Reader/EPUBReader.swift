@@ -75,7 +75,7 @@ struct EPUBReader: View {
                         Task { await showFigure(plate) }
                     }
                 } else if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator, book: book) {
+                    ReaderPage(navigator: navigator, book: book, concealChapter: mode == .artOnly) {
                         Task { await book.listenFromSelection(in: navigator, edition: edition, store: store,
                                                               privateLockScreen: privateLockScreen) }
                     }
@@ -731,9 +731,10 @@ private struct ReaderSettingForm<Content: View>: View {
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     let book: ReaderBook
+    let concealChapter: Bool
     let listenFromSelection: () -> Void
     func makeUIViewController(context: Context) -> ReaderPageController {
-        ReaderPageController(navigator: navigator, book: book)
+        ReaderPageController(navigator: navigator, book: book, concealChapter: concealChapter)
     }
     func updateUIViewController(_ controller: ReaderPageController, context: Context) {
         controller.onListenFromSelection = listenFromSelection
@@ -746,13 +747,15 @@ private struct ReaderPage: UIViewControllerRepresentable {
 final class ReaderPageController: UIViewController {
     private let navigator: EPUBNavigatorViewController
     private let book: ReaderBook
+    private let concealChapter: Bool
     var onListenFromSelection: (() -> Void)?
 
     @objc func listenFromSelection() { onListenFromSelection?() }
 
-    init(navigator: EPUBNavigatorViewController, book: ReaderBook) {
+    init(navigator: EPUBNavigatorViewController, book: ReaderBook, concealChapter: Bool = false) {
         self.navigator = navigator
         self.book = book
+        self.concealChapter = concealChapter
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -779,6 +782,9 @@ final class ReaderPageController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         addChild(navigator)
+        // Art-only reopen still restores its reading position before the gallery is ready.
+        navigator.view.isHidden = concealChapter
+        navigator.view.accessibilityElementsHidden = concealChapter
         navigator.view.frame = view.bounds
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navigator.view)
