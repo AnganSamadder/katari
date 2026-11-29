@@ -64,7 +64,8 @@ final class PlaybackTests: XCTestCase {
             Task { try await PremiumTestNarration.response(for: chunk) }
         }
         let output = Output()
-        let player = PlaybackCoordinator(edition: book, position: 0, output: output, selectVoice: { "device" }, savePosition: { _ in true })
+        var canSave = true
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output, selectVoice: { "device" }, savePosition: { _ in canSave })
         XCTAssertTrue(player.playPremiumChapter(chapter))
         output.clipTime = 0.75
         player.interrupt()
@@ -85,8 +86,26 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.position, 0)
         output.clipFinished?(true)
         XCTAssertEqual(player.position, 0)
+        canSave = false
+        output.clipTime = 17.9
+        output.clipProgress?(17.9)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertFalse(player.isPlaying)
+        canSave = true
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, chapter.clips.first?.timings.first?.start)
+        output.clipFinished?(true)
+        output.clipFinished?(true)
         output.clipProgress?(17.9)
         XCTAssertEqual(player.position, 1)
+        canSave = false
+        output.clipFinished?(true)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNotNil(player.premiumChapter)
+        canSave = true
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, chapter.clips.last?.timings.last?.start)
         output.clipFinished?(true)
         XCTAssertEqual(player.position, 2)
         XCTAssertFalse(player.isPlaying)

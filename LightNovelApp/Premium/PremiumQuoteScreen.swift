@@ -4,6 +4,8 @@ struct PremiumQuoteScreen: View {
     let edition: Edition
     let position: Int
     let player: PlaybackCoordinator?
+    var didStartPlayback: () -> Void = {}
+    @State private var job: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -11,7 +13,7 @@ struct PremiumQuoteScreen: View {
             Group {
                 if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
                     if connection.status == .connected && connection.allowsCloudText {
-                        ChapterEstimate(edition: edition, position: position, player: player, connection: connection)
+                        ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
                             .defaultAppStorage(store)
                     } else {
                         Text("To review a chapter estimate, connect a key and allow cloud text submission in Shelf Settings → Premium voice.")
@@ -23,7 +25,15 @@ struct PremiumQuoteScreen: View {
             }
             .navigationTitle("Premium voice")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        job?.cancel()
+                        dismiss()
+                    }
+                }
+            }
+            .interactiveDismissDisabled(job != nil)
         }
     }
 }
@@ -47,8 +57,9 @@ private struct ChapterEstimate: View {
     let position: Int
     let player: PlaybackCoordinator?
     let connection: PremiumConnection
+    let didStartPlayback: () -> Void
+    @Binding var job: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
-    @State private var job: Task<Void, Never>?
     @State private var requests = 0
     @State private var status: String?
     @State private var revision = 0
@@ -182,6 +193,7 @@ private struct ChapterEstimate: View {
                 #endif
                 try check()
                 if player.playPremiumChapter(chapter) {
+                    didStartPlayback()
                     dismiss()
                     return
                 }

@@ -161,7 +161,7 @@ final class PlaybackCoordinator {
         output.playClip(clip.url, at: clipOffset, rate: rate) { [weak self] seconds in
             guard let self, self.generation == token, !self.expireSleep(),
                   let timing = clip.timings.last(where: { $0.start <= seconds }), timing.passage != self.position else { return }
-            if !self.commitPosition(timing.passage) { self.pause() }
+            self.saveClipPosition(timing.passage, in: chapter)
         } finished: { [weak self, weak chapter] success in
             guard let self, let chapter, self.generation == token, !self.expireSleep() else { return }
             guard success, let last = clip.timings.last else {
@@ -170,25 +170,37 @@ final class PlaybackCoordinator {
                 self.message = "Chapter audio stopped. Play to continue with device voice."
                 return
             }
-            self.clipIndex += 1
-            self.clipOffset = 0
-            if chapter.clips.indices.contains(self.clipIndex), let next = chapter.clips[self.clipIndex].timings.first {
-                if next.passage != self.position && !self.commitPosition(next.passage) { self.pause(); return }
+            let nextClip = self.clipIndex + 1
+            if chapter.clips.indices.contains(nextClip), let next = chapter.clips[nextClip].timings.first {
+                guard self.saveClipPosition(next.passage, in: chapter) else { return }
+                self.clipIndex = nextClip
+                self.clipOffset = 0
                 self.startClip(chapter)
             } else {
-                self.pause()
-                self.premiumChapter = nil
                 let next = last.passage + 1
                 if self.edition.passages.indices.contains(next) {
-                    guard self.commitPosition(next) else { return }
+                    guard self.saveClipPosition(next, in: chapter) else { return }
+                    self.pause()
+                    self.premiumChapter = nil
                     if self.sleepTimer == .chapterEnd(next) { self.clearSleep() } else { self.play() }
                 } else {
+                    guard self.saveClipPosition(last.passage, in: chapter) else { return }
+                    self.pause()
+                    self.premiumChapter = nil
                     self.clearSleep()
-                    guard self.position == last.passage || self.commitPosition(last.passage) else { return }
                     self.message = "End of book"
                 }
             }
         }
+    }
+
+    @discardableResult
+    private func saveClipPosition(_ passage: Int, in chapter: PremiumGeneratedChapter) -> Bool {
+        guard passage != position, !commitPosition(passage) else { return true }
+        pause()
+        // Retry from the last saved passage, including after the final clip.
+        if let saved = clipLocation(position, in: chapter) { (clipIndex, clipOffset) = saved }
+        return false
     }
 
     private func activateOutput() -> Bool {

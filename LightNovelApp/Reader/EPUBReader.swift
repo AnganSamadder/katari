@@ -197,7 +197,10 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
-                        Button("Premium voice", systemImage: "waveform") { showingPremium = true }
+                        Button("Premium voice", systemImage: "waveform") {
+                            book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
+                            showingPremium = true
+                        }
                         if inline == .illustrations {
                             Button("Close illustrations", systemImage: "xmark", action: closePanel)
                         } else if mode != .artOnly {
@@ -395,7 +398,7 @@ struct EPUBReader: View {
             }
         }
         .sheet(isPresented: $showingPremium) {
-            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition), player: book.player)
+            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition), player: book.player, didStartPlayback: book.followAudio)
         }
         .sheet(item: $passageList, onDismiss: openSelection) { list in
             switch list {
