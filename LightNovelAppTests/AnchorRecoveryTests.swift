@@ -58,10 +58,34 @@ struct AnchorRecoveryTests {
     }
 
     private func replaceEditionIndex(_ edition: Edition) throws {
-        let db = try context(LibrarySchemaV2.self)
+        let db = try context(LibrarySchemaV3.self)
         let book = try #require(try db.fetch(FetchDescriptor<LibraryBook>()).first { $0.editionID == edition.id })
         book.editionData = try JSONEncoder().encode(edition)
         try db.save()
+    }
+
+    @Test func upgradingV2KeepsSavedAnchorsAndLeavesUnopenedBooksUnselected() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let original = edition()
+        do {
+            let db = try context(LibrarySchemaV2.self)
+            let book = try LibraryBook(edition: original, directoryID: directoryID)
+            book.bookmarks = [2]
+            db.insert(book)
+            db.insert(try ReaderLocations(book: book, edition: original))
+            try db.save()
+        }
+        do {
+            let store = try open()
+            #expect(store.shelfResumePosition(in: original) == nil)
+            #expect(store.positionRecovery(in: original)?.resolution == .exact(0))
+            #expect(store.bookmarks(in: original) == [2])
+            store.markOpened(original)
+        }
+        let reopened = try open()
+        #expect(reopened.shelfResumePosition(in: original) == 0)
+        #expect(reopened.bookmarks(in: original) == [2])
     }
 
     @Test func migratesDiskFixtureAndUsesAnchorsAfterReindexing() throws {
@@ -162,7 +186,7 @@ struct AnchorRecoveryTests {
         try writeV1(position: 2, bookmarks: [1], corruptSecondBook: true)
         #expect(throws: DecodingError.self) { try open() }
         do {
-            let db = try context(LibrarySchemaV2.self)
+            let db = try context(LibrarySchemaV3.self)
             #expect(try db.fetchCount(FetchDescriptor<ReaderLocations>()) == 0)
             let books = try db.fetch(FetchDescriptor<LibraryBook>())
             #expect(books.count == 2)

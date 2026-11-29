@@ -79,6 +79,9 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(store.shelfResumePosition(in: first), 0)
         XCTAssertFalse(store.setPosition(1, in: first))
         XCTAssertEqual(store.shelfResumePosition(in: first), 0)
+        let afterFailure = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(afterFailure.shelfResumePosition(in: first), 0)
+        XCTAssertNil(afterFailure.shelfResumePosition(in: second))
         failSave = false
         store.markOpened(second)
         XCTAssertNil(store.shelfResumePosition(in: first))
@@ -86,9 +89,17 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(store.shelfResumePosition(in: first), 1)
         let reopened = try LibraryStore(root: root, prepare: Self.prepare)
         XCTAssertEqual(reopened.shelfResumePosition(in: first), 1)
+        XCTAssertEqual(reopened.shelfResumePosition(in: second), 0)
+        failSave = true
+        XCTAssertThrowsError(try store.remove(second))
+        let afterFailedRemoval = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(afterFailedRemoval.shelfResumePosition(in: second), 0)
+        failSave = false
         try store.remove(second)
         let reimported = try await store.importBook(source("Harbor")).edition
         XCTAssertNil(store.shelfResumePosition(in: reimported))
+        let afterReimport = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertNil(afterReimport.shelfResumePosition(in: reimported))
     }
 
     @MainActor

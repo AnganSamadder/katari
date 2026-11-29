@@ -312,6 +312,15 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(read.frame.height, 44)
         XCTAssertGreaterThanOrEqual(listen.frame.height, 44)
 
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "A folded ticket lay beneath the lantern.", timeout: 15))
+        XCTAssertEqual(chapter.label, "The last crossing")
+        XCTAssertTrue(read.isHittable)
+        XCTAssertEqual(listen.label, "Continue Listening")
+        XCTAssertFalse(app.buttons["player.toggle"].exists)
+
         read.tap()
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 30))
         options.tap()

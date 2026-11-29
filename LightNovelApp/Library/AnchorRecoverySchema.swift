@@ -8,10 +8,24 @@ enum LibrarySchemaV2: VersionedSchema {
     static var models: [any PersistentModel.Type] { LibrarySchema.models + [ReaderLocations.self] }
 }
 
+enum LibrarySchemaV3: VersionedSchema {
+    static let versionIdentifier = Schema.Version(3, 0, 0)
+    static var models: [any PersistentModel.Type] { LibrarySchemaV2.models + [ShelfSelection.self] }
+}
+
+@Model
+final class ShelfSelection {
+    @Attribute(.unique) private(set) var key: String
+    var editionID: String?
+
+    init() { key = "current" }
+}
+
 enum LibraryMigration: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self, LibrarySchemaV2.self] }
+    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self, LibrarySchemaV2.self, LibrarySchemaV3.self] }
     static var stages: [MigrationStage] {
-        [.lightweight(fromVersion: LibrarySchema.self, toVersion: LibrarySchemaV2.self)]
+        [.lightweight(fromVersion: LibrarySchema.self, toVersion: LibrarySchemaV2.self),
+         .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self)]
     }
 }
 
