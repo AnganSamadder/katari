@@ -874,7 +874,7 @@ extension EPUBImportTests {
             let scroll = web.scrollView
             let rightEdge = scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right
             let x = min(rightEdge, max(-scroll.adjustedContentInset.left, scroll.contentOffset.x + dx + shift))
-            scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+            scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: true)
             let deadline = ContinuousClock.now + .seconds(8)
             var previouslyAtTarget = false
             var visible: [String] = []
