@@ -34,6 +34,20 @@ struct ShelfSettings: View {
                 Section("Privacy") {
                     Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
                         .accessibilityIdentifier("settings.private-lock-screen")
+                    NavigationLink("Data and privacy") {
+                        List {
+                            Section("Your library") {
+                                Text("Your imported books, bookmarks, collections and reading positions are stored on this device.")
+                            }
+                            Section("Device voices") {
+                                Text("Device narration reads passages aloud using a voice installed on this device.")
+                            }
+                            Section("Remove a book") {
+                                Text("Tap a book’s title on the Shelf, choose Remove Book, then confirm. This removes the imported copy and its saved reading data. Your source EPUB in Files is kept.")
+                            }
+                        }
+                        .navigationTitle("Data and privacy")
+                    }
                 }
                 Section {
                     NavigationLink("Help") { ReaderHelp() }
