@@ -75,11 +75,11 @@ final class ShelfImportTests: XCTestCase {
         let confirm = app.sheets["Remove The Lantern Ferry?"].buttons.matching(identifier: "Remove Book").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
-        XCTAssertTrue(app.staticTexts["No books on your Shelf"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Your first book"].waitForExistence(timeout: 10))
         XCTAssertEqual(try Data(contentsOf: source), bytes)
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.staticTexts["No books on your Shelf"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Your first book"].waitForExistence(timeout: 10))
     }
 
     @MainActor func testReaderHelpOpensFromSettingsAndReturnsToShelf() {
@@ -238,6 +238,11 @@ final class ShelfImportTests: XCTestCase {
         app.launch()
         let demo = app.buttons["shelf.demo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Your first book"].isHittable)
+        XCTAssertTrue(app.buttons["shelf.import"].isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "shelf.import").count, 1)
+        XCTAssertTrue(app.buttons["shelf.demo.japanese"].exists)
+        attachShelf(app, named: "Empty Shelf")
         demo.tap()
         let results = app.navigationBars["Import Results"]
         XCTAssertTrue(results.waitForExistence(timeout: 15))
@@ -247,24 +252,41 @@ final class ShelfImportTests: XCTestCase {
 
         let book = app.buttons["shelf.book-details"]
         XCTAssertTrue(book.waitForExistence(timeout: 8))
-        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+        XCTAssertEqual(book.label.components(separatedBy: "The Lantern Ferry").count, 2)
+        XCTAssertEqual(book.label.components(separatedBy: "Aki Mori").count, 2)
+        XCTAssertEqual(app.buttons.matching(identifier: "shelf.import").count, 1)
+        attachShelf(app, named: "Shelf with demo book")
         book.tap()
         let details = app.navigationBars["The Lantern Ferry"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["Author"].value as? String, "Aki Mori")
-        details.buttons["Done"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText(" Revisited\n")
+        app.buttons["Save Metadata"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        XCTAssertEqual(book.label.components(separatedBy: "Revisited").count, 2)
+        attachShelf(app, named: "Shelf with edited title")
 
         app.terminate()
         app.launchArguments = ["--qa-library"]
         app.launch()
         XCTAssertTrue(book.waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
-        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+        XCTAssertTrue(book.label.contains("Revisited"))
         app.buttons["shelf.import"].tap()
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
         XCTAssertTrue(book.isHittable)
+    }
+
+    @MainActor private func attachShelf(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

@@ -31,20 +31,17 @@ struct ShelfView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 header
-                if store.editions.isEmpty && store.collections.isEmpty {
-                    emptyShelf
-                } else {
+                if !store.editions.isEmpty || !store.collections.isEmpty {
                     organization
-                    if store.visibleEditions.isEmpty {
-                        if store.collectionID == nil && store.searchText.isEmpty {
-                            emptyShelf
-                        } else {
-                            ContentUnavailableView(
-                                store.searchText.isEmpty ? "Empty collection" : "No matching books",
-                                systemImage: store.searchText.isEmpty ? "books.vertical" : "magnifyingglass"
-                            )
-                        }
-                    }
+                }
+                if showsFirstBook {
+                    emptyShelf
+                } else if store.visibleEditions.isEmpty {
+                    ContentUnavailableView(
+                        store.searchText.isEmpty ? "Empty collection" : "No matching books",
+                        systemImage: store.searchText.isEmpty ? "books.vertical" : "magnifyingglass"
+                    )
+                } else {
                     ForEach(store.visibleEditions) { edition in
                         bookRow(edition)
                     }
@@ -83,9 +80,7 @@ struct ShelfView: View {
         }
         .sheet(isPresented: $showingSettings) { ShelfSettings(store: store) }
         .scrollPosition(id: $store.shelfPosition)
-        .background(colorScheme == .dark
-            ? Color(red: 0.09, green: 0.11, blue: 0.15)
-            : Color(red: 0.96, green: 0.95, blue: 0.91))
+        .background(Color(readerHex: palette.surface))
         .fileImporter(isPresented: $picking, allowedContentTypes: [.epub], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): startImport(urls)
@@ -146,12 +141,23 @@ struct ShelfView: View {
         }
     }
 
+    private var showsFirstBook: Bool {
+        store.editions.isEmpty && (store.collections.isEmpty || (store.collectionID == nil && store.searchText.isEmpty))
+    }
+
+    private var palette: (surface: String, ink: String, context: String) {
+        ReaderTheme.system.colors(darkSystem: colorScheme == .dark)
+    }
+
+    private var importButton: some View {
+        Button("Import EPUB", systemImage: "square.and.arrow.down") { picking = true }
+            .disabled(importing != nil)
+            .accessibilityIdentifier("shelf.import")
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Button("Import EPUB", systemImage: "plus") { picking = true }
-                .buttonStyle(.bordered)
-                .disabled(importing != nil)
-                .accessibilityIdentifier("shelf.import")
+            if !showsFirstBook { importButton.buttonStyle(.bordered) }
             if let updateNotice { Text(updateNotice).font(.callout) }
             if let importing {
                 ProgressView { Text("Importing \(importing)") }
@@ -160,8 +166,28 @@ struct ShelfView: View {
     }
 
     private var emptyShelf: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("No books on your Shelf").font(.title2).fontDesign(.serif)
+        VStack(spacing: 16) {
+            Image(systemName: "books.vertical")
+                .font(.system(size: 54, weight: .ultraLight))
+                .foregroundStyle(Color(readerHex: palette.context))
+                .accessibilityHidden(true)
+            Text("Your first book").font(.system(.title, design: .serif))
+            Text("Import an EPUB to read and listen on this device.")
+                .foregroundStyle(Color(readerHex: palette.context))
+                .multilineTextAlignment(.center)
+            importButton
+                .buttonStyle(.borderedProminent)
+                .tint(Color(readerHex: palette.ink))
+                .foregroundStyle(Color(readerHex: palette.surface))
+                .controlSize(.large)
+            demoButtons
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+
+    private var demoButtons: some View {
+        VStack(spacing: 4) {
             ForEach(["LanternFerry", "LanternFerryJA"], id: \.self) { name in
                 if let url = Bundle.main.url(forResource: name, withExtension: "epub") {
                     Button(name == "LanternFerry" ? "Try the demo" : "Try the Japanese demo") {
@@ -172,6 +198,9 @@ struct ShelfView: View {
                 }
             }
         }
+        .buttonStyle(.borderless)
+        .tint(Color(readerHex: palette.ink))
+        .controlSize(.large)
     }
 
     private var organization: some View {
@@ -216,15 +245,19 @@ struct ShelfView: View {
     }
 
     private func bookRow(_ edition: Edition) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let title = store.title(for: edition)
+        let author = store.author(for: edition)
+        return VStack(alignment: .leading, spacing: 10) {
             Divider()
             Button {
                 details = edition
             } label: {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(spacing: 16) {
+                    BookJacket(title: title, author: author, editionID: edition.id)
+                        .frame(width: 84)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(store.title(for: edition)).font(.title2).fontDesign(.serif)
-                        Text(store.author(for: edition)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(title).font(.title2).fontDesign(.serif)
+                        Text(author).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote)
