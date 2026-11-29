@@ -119,7 +119,16 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
                             "Request details (", "USD ", "Remaining local budget:"]
             return prefixes.map { prefix in
                 let row = list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-                if !row.exists { list.swipeUp() }
+                // Stop as soon as the row is available. A downward flick at the top dismisses a sheet.
+                for _ in 0..<5 where !row.exists {
+                    let upper = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                    let lower = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                    if prefix == prefixes.first {
+                        upper.press(forDuration: 0.1, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.2)
+                    } else {
+                        lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+                    }
+                }
                 XCTAssertTrue(row.exists, prefix)
                 return row.label
             }
@@ -133,7 +142,6 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
             XCTAssertTrue(message.waitForExistence(timeout: 10))
             XCTAssertEqual(message.label, "Offline. Try again when connected.")
             XCTAssertTrue(approve.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-            for _ in 0..<3 where !app.staticTexts["The last crossing"].isHittable { list.swipeDown() }
             XCTAssertEqual(quoteTerms(), original)
         }
         for _ in 0..<3 where !approve.isHittable { list.swipeUp() }
