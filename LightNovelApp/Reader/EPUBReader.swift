@@ -230,7 +230,12 @@ struct EPUBReader: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .onChange(of: beside, initial: true) { fitsCompanion = beside }
+            .onChange(of: beside, initial: true) {
+                // The window is already resizing. Move the artwork once, without a second sheet animation.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { fitsCompanion = beside }
+            }
         }
         .sheet(item: $editingText, onDismiss: {
             if followingBeforeEditing && !book.follow.active { book.followAudio() }
