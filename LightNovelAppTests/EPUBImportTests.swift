@@ -945,12 +945,15 @@ extension EPUBImportTests {
         XCTAssertTrue(book.follow.active)
         let editingRevision = book.follow.browseRevision
         let resize = Task { await book.applyTextSetting(.size, value: 2, in: edition) }
-        let resizeDeadline = ContinuousClock.now + .seconds(5)
-        while (!book.changingChapter || book.follow.active) && ContinuousClock.now < resizeDeadline {
-            try await Task.sleep(for: .milliseconds(5))
+        func waitForPendingResize(line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while (!book.changingChapter || book.follow.active) && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertTrue(book.changingChapter, line: line)
+            XCTAssertFalse(book.follow.active, line: line)
         }
-        XCTAssertTrue(book.changingChapter)
-        XCTAssertFalse(book.follow.active)
+        try await waitForPendingResize()
         let dismissEditor = Task { await book.finishTextEditing(followingAt: editingRevision) }
         book.follow.beginBrowsing()
         await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
@@ -967,10 +970,11 @@ extension EPUBImportTests {
         book.followAudio()
         let undisturbedRevision = book.follow.browseRevision
         let nextResize = Task { await book.applyTextSetting(.size, value: 1.6, in: edition) }
-        await Task.yield()
+        try await waitForPendingResize()
         await book.finishTextEditing(followingAt: undisturbedRevision)
-        await nextResize.value
+        XCTAssertFalse(book.changingChapter, "Dismissing the editor must await the pending resize")
         XCTAssertTrue(book.follow.active)
+        await nextResize.value
         book.player?.pause()
     }
 
