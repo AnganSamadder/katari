@@ -68,6 +68,7 @@ struct ElevenLabsNarration {
     private init() {}
 
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition,
+                                    didStart: @escaping @MainActor @Sendable () -> Void = {},
                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         // The environment is disabled for test runners and synthetic launches in Release.
         guard let connection = PremiumEnvironment.connection else { throw PremiumConnectionError.unavailable }
@@ -86,13 +87,14 @@ struct ElevenLabsNarration {
         guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
         return try await Self().generate(approved: approved, edition: edition, connection: connection,
                                          ledger: PremiumEnvironment.budgetURL, keyWithConsent: vault.authorizedNarrationKey,
-                                         isOffline: { monitor.currentPath.status == .unsatisfied }, checkSelection: checkSelection)
+                                         isOffline: { monitor.currentPath.status == .unsatisfied }, didStart: didStart, checkSelection: checkSelection)
     }
     #endif
 
     @MainActor func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
                              ledger: URL, keyWithConsent: @escaping @MainActor @Sendable () throws -> String,
                              isOffline: @escaping @MainActor @Sendable () -> Bool,
+                             didStart: @escaping @MainActor @Sendable () -> Void = {},
                              checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         try checkSelection()
         guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
@@ -111,7 +113,9 @@ struct ElevenLabsNarration {
                     guard !isOffline() else { throw PremiumTransportError.offline }
                     let key = try keyWithConsent()
                     guard key == approvedKey else { throw PremiumConnectionError.unavailable }
-                    return try start(chunk: chunk, voice: approved.voice, model: approved.model, key: key)
+                    let request = try start(chunk: chunk, voice: approved.voice, model: approved.model, key: key)
+                    didStart()
+                    return request
                 }
             }
         } catch PremiumDispatchError.accessDenied {

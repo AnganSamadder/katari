@@ -7,6 +7,17 @@ final class PlaybackTests: XCTestCase {
     final class Output: PlaybackOutput {
         var active = false
         var failActivation = false
+        var clipTime: Double?
+        var clipStarts: [Double] = []
+        var clipProgress: (@MainActor @Sendable (Double) -> Void)?
+        var clipFinished: (@MainActor @Sendable (Bool) -> Void)?
+        func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,
+                      finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+            clipTime = seconds
+            clipStarts.append(seconds)
+            clipProgress = progress
+            clipFinished = finished
+        }
         var spoken: [String] = []
         var rates: [Double] = []
         var voices: [String] = []
@@ -17,7 +28,7 @@ final class PlaybackTests: XCTestCase {
             active = true
         }
         func deactivate() { active = false }
-        func stop() { finished = nil }
+        func stop() { finished = nil; clipTime = nil; clipProgress = nil; clipFinished = nil }
         func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
             XCTAssertTrue(active)
             voices.append(voiceID)
@@ -36,6 +47,78 @@ final class PlaybackTests: XCTestCase {
         return Edition(id: "book", title: "Book", author: "", language: "ja",
                        chapters: [], passages: passages, artwork: [])
     }
+
+    #if READER_QA
+    func testGeneratedPlaybackKeepsPositionAcrossClipsPauseSpeedSeekAndChapterSleep() async throws {
+        var book = edition
+        book.passages[0].spokenText = String(repeating: "字", count: 2_401)
+        book.chapters = [.init(href: "one.xhtml", title: "One", firstPassage: 0), .init(href: "two", title: "Two", firstPassage: 2)]
+        book.passages[2].anchor.spineIndex = 1
+        book.passages[2].anchor.href = "two"
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "V", model: .flash)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: book,
+                                                                ledger: root.appending(path: "ledger"),
+                                                                workspace: .init(temporaryRoot: root), checkAuthorization: {}) { chunk in
+            Task { try await PremiumTestNarration.response(for: chunk) }
+        }
+        let output = Output()
+        var canSave = true
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output, selectVoice: { "device" }, savePosition: { _ in canSave })
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        output.clipTime = 0.75
+        player.interrupt()
+        XCTAssertFalse(player.isPlaying)
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, 0.75)
+        output.clipTime = 1.5
+        player.setRate(1.5)
+        XCTAssertEqual(output.clipStarts.last, 1.5)
+        let stale = try XCTUnwrap(output.clipFinished)
+        player.seek(to: 1)
+        XCTAssertEqual(output.clipStarts.last, chapter.clips.last?.timings.last?.start)
+        stale(true)
+        XCTAssertEqual(player.position, 1)
+        player.seek(to: 0)
+        player.sleepAtChapterEnd()
+        output.clipFinished?(true)
+        XCTAssertEqual(player.position, 0)
+        output.clipFinished?(true)
+        XCTAssertEqual(player.position, 0)
+        canSave = false
+        output.clipTime = 17.9
+        output.clipProgress?(17.9)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertFalse(player.isPlaying)
+        canSave = true
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, chapter.clips.first?.timings.first?.start)
+        output.clipFinished?(true)
+        output.clipFinished?(true)
+        output.clipProgress?(17.9)
+        XCTAssertEqual(player.position, 1)
+        canSave = false
+        output.clipFinished?(true)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNotNil(player.premiumChapter)
+        canSave = true
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, chapter.clips.last?.timings.last?.start)
+        output.clipFinished?(true)
+        XCTAssertEqual(player.position, 2)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertNil(player.premiumChapter)
+        XCTAssertTrue(output.spoken.isEmpty)
+        XCTAssertTrue(player.seek(to: 0))
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertNil(player.premiumChapter)
+        XCTAssertEqual(output.spoken.last, book.passages[0].spokenText)
+    }
+    #endif
 
     func testResumeAdvanceSeekAndIgnoreOldSpeech() throws {
         let output = Output()

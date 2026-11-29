@@ -1,0 +1,47 @@
+#if READER_QA
+import Foundation
+
+/// Local audio for exercising explicit chapter approval in QA builds.
+enum PremiumTestNarration {
+    @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
+                                     didStart: @escaping @MainActor @Sendable () -> Void,
+                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
+        guard CommandLine.arguments.contains("--premium-qa"), PremiumEnvironment.budgetURL.isFileURL else {
+            throw PremiumConnectionError.unavailable
+        }
+        return try await connection.duringNarration {
+            try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: PremiumEnvironment.budgetURL,
+                                                       checkAuthorization: checkSelection) { chunk in
+                didStart()
+                return Task { try await response(for: chunk) }
+            }
+        }
+    }
+
+    @concurrent static func response(for chunk: PremiumChapterQuote.Chunk) async throws -> Data {
+        try Task.checkCancellation()
+        let seconds = 18
+        let samples = seconds * 8_000
+        var wave = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wave.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + samples * 2))
+        wave.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(8_000)); append(UInt32(16_000)); append(UInt16(2)); append(UInt16(16))
+        wave.append(contentsOf: "data".utf8)
+        append(UInt32(samples * 2))
+        for index in 0..<samples { append(Int16(sin(Double(index) * .pi * 880 / 8_000) * 600)) }
+        let tokens = chunk.text.unicodeScalars.map(String.init)
+        let stride = Double(seconds) * 0.8 / Double(tokens.count)
+        let starts = tokens.indices.map { Double($0) * stride }
+        return try JSONSerialization.data(withJSONObject: [
+            "audio_base64": wave.base64EncodedString(),
+            "alignment": ["characters": tokens, "character_start_times_seconds": starts,
+                          "character_end_times_seconds": starts.map { $0 + stride }]
+        ])
+    }
+}
+#endif

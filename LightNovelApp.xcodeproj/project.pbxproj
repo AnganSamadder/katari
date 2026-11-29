@@ -15,6 +15,7 @@
 		19CDA336B96D085D3D9F933C /* ReaderBookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03003227DEC54CAF7D011F1B /* ReaderBookTests.swift */; };
 		1A6B660A094814DF01ACC1EB /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; productRef = 51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */; };
 		1B27F4CE0634B301DA86A140 /* PremiumChapterQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B6D134B9DB42FA62B0EC9D /* PremiumChapterQuote.swift */; };
+		1FB023F7FAFE3A0C23041E8E /* PremiumTestNarration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */; };
 		216079E1E107892F7A0F7681 /* PremiumConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E1D8089133E0BAEAD854D3 /* PremiumConnectionTests.swift */; };
 		24DEA841C90FEF7748850251 /* PlaybackSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */; };
 		272FF4EBB713F96D69CAB2E2 /* ElevenLabsNarrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4194ABD05810DE6C8D896C02 /* ElevenLabsNarrationTests.swift */; };
@@ -107,6 +108,7 @@
 		05D587A76D036D2F36B32DA7 /* ShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfView.swift; sourceTree = "<group>"; };
 		07747B13FF9A4C802D4C2A7E /* EPUBTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBTimeline.swift; sourceTree = "<group>"; };
 		14283F5728672449FB60772F /* ReadingPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingPreferences.swift; sourceTree = "<group>"; };
+		154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumTestNarration.swift; sourceTree = "<group>"; };
 		170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlaybackOutput.swift; sourceTree = "<group>"; };
 		19FD3F9D1DEF64FC9C3CB556 /* PlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTests.swift; sourceTree = "<group>"; };
 		1ADFFFD59DBF37999CC13B1F /* ArtImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtImageLoader.swift; sourceTree = "<group>"; };
@@ -310,6 +312,7 @@
 				B3B469C31AE3C81677732F9E /* PremiumNarrationClip.swift */,
 				F1FA444D1922AC725ED59688 /* PremiumQuoteScreen.swift */,
 				BBB9600E5161E86B4069ECA0 /* PremiumRequestReservations.swift */,
+				154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */,
 			);
 			path = Premium;
 			sourceTree = "<group>";
@@ -633,6 +636,7 @@
 				39AECF9C2302EC237DF5F497 /* PremiumNarrationClip.swift in Sources */,
 				8FBEBBE4719A73CEC5475F41 /* PremiumQuoteScreen.swift in Sources */,
 				7955B52E489DFA509D0E903C /* PremiumRequestReservations.swift in Sources */,
+				1FB023F7FAFE3A0C23041E8E /* PremiumTestNarration.swift in Sources */,
 				8C8EF27A4B160123C2172EAB /* ReachedArtwork.swift in Sources */,
 				EABF713F02CAC3E1466EA540 /* ReaderAudioFollow.swift in Sources */,
 				E90EC20CC5CEF21A350B6BA4 /* ReadingPreferences.swift in Sources */,

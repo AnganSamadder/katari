@@ -47,6 +47,9 @@ struct PlaybackPanel: View {
                         Text("Passage \(player.position + 1) of \(edition.passages.count)")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
+                        if player.premiumChapter != nil {
+                            Text("Premium narration").accessibilityIdentifier("player.premium")
+                        }
                         if let message = player.message { Text(message) }
                         if player.needsDeviceVoice {
                             Text("To install a voice for \(edition.language), open Settings → Accessibility → Read & Speak → Voices.")
@@ -110,7 +113,7 @@ struct PlaybackPanel: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(isPresented: $showingPremium) {
-                PremiumQuoteScreen(edition: edition, position: player?.position ?? store.position(in: edition))
+                PremiumQuoteScreen(edition: edition, position: player?.position ?? store.position(in: edition), player: player)
             }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {

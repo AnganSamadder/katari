@@ -31,7 +31,7 @@ final class PremiumConnection {
     private(set) var credentialRevision = UUID()
     @ObservationIgnored private var narrationCancellations: [UUID: () -> Void] = [:]
     private let revocationFile: URL?
-    private var rejectedCredential = false
+    private(set) var rejectedCredential = false
     private let vault: any PremiumKeyVault
     private let validate: (String) async throws -> Void
 

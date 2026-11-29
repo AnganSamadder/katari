@@ -114,10 +114,12 @@ actor PremiumAudioWorkspace {
 
 /// Owns the temporary audio files for one completed generation. Keep this object alive during playback.
 final class PremiumGeneratedChapter: Sendable {
+    let editionID: String
     let clips: [PremiumNarrationClip]
     private let directory: URL
 
-    private init(clips: [PremiumNarrationClip], directory: URL) {
+    private init(editionID: String, clips: [PremiumNarrationClip], directory: URL) {
+        self.editionID = editionID
         self.clips = clips
         self.directory = directory
     }
@@ -152,7 +154,7 @@ final class PremiumGeneratedChapter: Sendable {
                 }
             }
             try Task.checkCancellation()
-            return PremiumGeneratedChapter(clips: clips, directory: directory)
+            return PremiumGeneratedChapter(editionID: approved.editionID, clips: clips, directory: directory)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error

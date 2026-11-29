@@ -28,6 +28,9 @@ enum PremiumEnvironment {
            let url = URL(string: "data:application/json;base64," + Data(fixture.utf8).base64EncodedString()) {
             return url
         }
+        if let value = ProcessInfo.processInfo.environment["KATARI_QA_NARRATION_RUN"], let run = UUID(uuidString: value) {
+            return FileManager.default.temporaryDirectory.appending(path: "KatariPremiumQA/\(run.uuidString)/authorization.json")
+        }
         return root.appending(path: "QA/authorization.json")
         #else
         return root.appending(path: "Live/authorization.json")
