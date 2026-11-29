@@ -161,10 +161,12 @@ final class EPUBTimeline {
                     guard reading.range.location >= cursor, NSMaxRange(reading.range) <= NSMaxRange(display) else { continue }
                     spoken += source.substring(with: NSRange(location: cursor, length: reading.range.location - cursor))
                     spoken += reading.pronunciation
+                    let passageOffset = runStart - block.start + display.location
                     if let start = reading.annotationOffset {
-                        let passageOffset = runStart - block.start + display.location
                         let slice = "\(passageOffset):\(display.length):\(start):\(reading.pronunciation.utf16.count)"
                         slices[ObjectIdentifier(reading.annotation), default: []].append(slice)
+                    } else {
+                        reading.annotation.attributes["data-katari-reading-owner"] = String(passageOffset)
                     }
                     cursor = NSMaxRange(reading.range)
                 }
