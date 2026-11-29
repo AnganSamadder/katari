@@ -29,31 +29,57 @@ import SwiftUI
     }
 }
 
-struct IllustrationsSheet: View {
+enum IllustrationLayout {
+    static func fitsBesideReader(size: CGSize, typeSize: DynamicTypeSize, hasDivision: Bool) -> Bool {
+        let paneWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
+        return !hasDivision && !typeSize.isAccessibilitySize && size.width > size.height &&
+            size.width >= 2 * paneWidth + 1 && size.height >= 320
+    }
+}
+
+struct IllustrationsView: View {
     let edition: Edition
     let store: LibraryStore
-    @State var state = ArtPanelState()
+    let state: ArtPanelState
+    let canGoToFigure: Bool
+    var closeCompanion: (() -> Void)? = nil
     let goToFigure: (ReachedArtwork.Plate) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if !ReachedArtwork.hasVerifiedIndex(edition) {
-                    ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
-                                           description: Text("Reopen this book to update its illustration index."))
-                } else {
-                    let files = store.files(for: edition)
-                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
-                             state: state, goToFigure: goToFigure)
-                        .id(files.directory)
+        if let closeCompanion {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Illustrations").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
+                .padding(.horizontal)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationTitle("Illustrations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        } else {
+            NavigationStack {
+                content
+                    .navigationTitle("Illustrations")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
             }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if ReachedArtwork.hasVerifiedIndex(edition) {
+            let files = store.files(for: edition)
+            ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
+                     state: state, canGoToFigure: canGoToFigure, goToFigure: goToFigure)
+                .id(files.directory)
+        } else {
+            ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
+                                   description: Text("Reopen this book to update its illustration index."))
         }
     }
 }
@@ -63,6 +89,7 @@ struct ArtPanel: View {
     let files: EditionFiles
     let position: Int?
     let state: ArtPanelState
+    let canGoToFigure: Bool
     let goToFigure: (ReachedArtwork.Plate) -> Void
 
     var body: some View {
@@ -155,6 +182,7 @@ struct ArtPanel: View {
                 Spacer()
                 if plate.figureHref != nil {
                     Button("Go to figure") { goToFigure(plate) }
+                        .disabled(!canGoToFigure)
                 }
             }
             .frame(minHeight: 44)

@@ -17,6 +17,9 @@ struct EPUBReader: View {
     }
 
     @State private var showingIllustrations = false
+    @State private var artState = ArtPanelState()
+    @State private var fitsCompanion = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
     @State private var contentsSelection: ReadiumShared.Link?
@@ -40,7 +43,9 @@ struct EPUBReader: View {
     @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
+
+    private var reader: some View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
@@ -114,7 +119,7 @@ struct EPUBReader: View {
                             Task { await book.jumpBack(in: edition, store: store) }
                         }
                         .accessibilityIdentifier("reader.jumpBack")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!canBrowse)
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -169,7 +174,11 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
-                        Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
+                        if fitsCompanion && showingIllustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closeArtwork)
+                        } else {
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
+                        }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
@@ -181,7 +190,7 @@ struct EPUBReader: View {
                             Button(chapter.title) { Task { await book.go(to: chapter) } }
                         }
                     }
-                    .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                    .disabled(!canBrowse)
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
@@ -202,62 +211,87 @@ struct EPUBReader: View {
                     .padding(.trailing)
                 }
             }
-            .sheet(item: $editingText, onDismiss: {
-                if followingBeforeEditing && !book.follow.active { book.followAudio() }
-                followingBeforeEditing = false
-            }) { editor in
-                switch editor {
-                case let .measure(setting):
-                    let preference: Binding<Double> = switch setting {
-                    case .size: $fontScale
-                    case .lineSpacing: $lineSpacing
-                    case .pageMargins: $pageMargins
-                    }
-                    ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
-                        guard value != preference.wrappedValue else { return }
-                        preference.wrappedValue = value
-                        await book.applyTextSetting(setting, value: value, in: edition)
-                    }
-                case .typeface:
-                    ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
-                        guard choice != publisherFont else { return }
-                        publisherFont = choice
-                        await book.applyPublisherFont(choice, in: edition)
-                    }
-                }
-            }
-            .sheet(isPresented: $showingIllustrations, onDismiss: {
-                guard let plate = selectedFigure else { return }
-                selectedFigure = nil
-                Task { await book.openFigure(plate, in: edition, store: store) }
-            }) {
-                IllustrationsSheet(edition: edition, store: store) { plate in
-                    selectedFigure = plate
-                    showingIllustrations = false
-                }
-            }
-            .sheet(isPresented: $showingContents, onDismiss: {
-                guard let link = contentsSelection else { return }
-                contentsSelection = nil
-                Task { await book.openContentsLink(link) }
-            }) {
-                PublisherContents(links: book.publisherContents) { link in
-                    contentsSelection = link
-                    showingContents = false
-                }
-            }
-            .sheet(item: $passageList, onDismiss: openSelection) { list in
-                switch list {
-                case .bookmarks:
-                    PassageBookmarks(edition: edition, store: store, book: book) { select($0, $1, from: list) }
-                case .find:
-                    FindInBook(edition: edition) { select($0, $1, from: list) }
-                }
-            }
-            .alert("Reader", isPresented: Binding(
-                get: { book.notice != nil }, set: { if !$0 { book.notice = nil } }
-            )) { Button("OK") {} } message: { Text(book.notice ?? "") }
         }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let beside = IllustrationLayout.fitsBesideReader(
+                size: geometry.size, typeSize: typeSize,
+                hasDivision: geometry.reservedRegions(kind: .division).contains(where: \.isActive))
+            HStack(spacing: 0) {
+                reader.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if fitsCompanion && showingIllustrations {
+                    Divider()
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
+                        Task { await book.openFigure(plate, in: edition, store: store) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .onChange(of: beside, initial: true) {
+                // The window is already resizing. Move the artwork once, without a second sheet animation.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { fitsCompanion = beside }
+            }
+        }
+        .sheet(item: $editingText, onDismiss: {
+            if followingBeforeEditing && !book.follow.active { book.followAudio() }
+            followingBeforeEditing = false
+        }) { editor in
+            switch editor {
+            case let .measure(setting):
+                let preference: Binding<Double> = switch setting {
+                case .size: $fontScale
+                case .lineSpacing: $lineSpacing
+                case .pageMargins: $pageMargins
+                }
+                ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
+                    guard value != preference.wrappedValue else { return }
+                    preference.wrappedValue = value
+                    await book.applyTextSetting(setting, value: value, in: edition)
+                }
+            case .typeface:
+                ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
+                    guard choice != publisherFont else { return }
+                    publisherFont = choice
+                    await book.applyPublisherFont(choice, in: edition)
+                }
+            }
+        }
+        .sheet(isPresented: compactArtSheet, onDismiss: {
+            guard let plate = selectedFigure else { return }
+            selectedFigure = nil
+            Task { await book.openFigure(plate, in: edition, store: store) }
+        }) {
+            IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
+                selectedFigure = plate
+                closeArtwork()
+            }
+        }
+        .sheet(isPresented: $showingContents, onDismiss: {
+            guard let link = contentsSelection else { return }
+            contentsSelection = nil
+            Task { await book.openContentsLink(link) }
+        }) {
+            PublisherContents(links: book.publisherContents) { link in
+                contentsSelection = link
+                showingContents = false
+            }
+        }
+        .sheet(item: $passageList, onDismiss: openSelection) { list in
+            switch list {
+            case .bookmarks:
+                PassageBookmarks(edition: edition, store: store, book: book) { select($0, $1, from: list) }
+            case .find:
+                FindInBook(edition: edition) { select($0, $1, from: list) }
+            }
+        }
+        .alert("Reader", isPresented: Binding(
+            get: { book.notice != nil }, set: { if !$0 { book.notice = nil } }
+        )) { Button("OK") {} } message: { Text(book.notice ?? "") }
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
@@ -289,6 +323,21 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private var otherReaderModal: Bool {
+        editingText != nil || showingContents || passageList != nil || book.notice != nil
+    }
+
+    private var compactArtSheet: Binding<Bool> {
+        Binding(get: { showingIllustrations && !fitsCompanion && !otherReaderModal }, set: { shown in
+            if !shown && !fitsCompanion && !otherReaderModal { closeArtwork() }
+        })
+    }
+
+    private func closeArtwork() {
+        showingIllustrations = false
+        artState = ArtPanelState()
     }
 
     private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {
@@ -831,13 +880,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 return false
             }
             if await self.revealElement(plate.id, figure: true, chapter: chapter, in: reader, allowed: eligible), eligible() {
-                self.figureReturn = previous
+                // Keep the page where this illustration visit began, even across further figure jumps.
+                if self.figureReturn == nil { self.figureReturn = previous }
                 return true
             }
             if self.navigator === reader && self.follow.attachment == attachment {
                 let returned = await self.restoreBrowsePosition(previous, in: reader, attachment: attachment)
                 guard self.navigator === reader, self.follow.attachment == attachment else { return false }
-                if !returned { self.figureReturn = previous }
+                if !returned && self.figureReturn == nil { self.figureReturn = previous }
                 if wasFollowing { self.followAudio() }
             }
             return false
@@ -848,19 +898,29 @@ final class ReaderBook: EPUBNavigatorDelegate {
                                in reader: EPUBNavigatorViewController, allowed: @MainActor () -> Bool = { true }) async -> Bool {
         @MainActor func place() async -> Bool {
             guard allowed(), let page = VisiblePassage.settledPage(in: reader.view) else { return false }
-            let moved = try? await page.callAsyncJavaScript("""
-                if (window.readium?.link?.href !== href) return false;
-                const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
-                                       : document.getElementById(target);
-                if (!element || !element.getClientRects().length) return false;
-                if (figure && (!element.complete || element.naturalWidth === 0)) return false;
-                element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
-                if (!figure) return true;
-                const box = element.getBoundingClientRect();
-                return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth &&
-                       box.bottom > 0 && box.top < innerHeight;
-                """, arguments: ["href": chapter.href, "target": target, "figure": figure], in: nil, contentWorld: .page)
-            return moved as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            func locate(scroll: Bool) async -> Bool {
+                let visible = try? await page.callAsyncJavaScript("""
+                    if (window.readium?.link?.href !== href) return false;
+                    const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
+                                           : document.getElementById(target);
+                    if (!element || !element.getClientRects().length) return false;
+                    if (figure && (!element.complete || element.naturalWidth === 0)) return false;
+                    if (scroll) element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
+                    if (!figure) return true;
+                    const box = element.getBoundingClientRect();
+                    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth &&
+                           box.bottom > 0 && box.top < innerHeight;
+                    """, arguments: ["href": chapter.href, "target": target, "figure": figure, "scroll": scroll],
+                    in: nil, contentWorld: .page)
+                return visible as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            }
+            guard await locate(scroll: true) else { return false }
+            guard figure else { return true }
+            // WebKit can report the target onscreen before UIKit settles the new scroll offset.
+            try? await Task.sleep(for: .milliseconds(60))
+            guard navigator === reader, !Task.isCancelled, allowed(),
+                  VisiblePassage.settledPage(in: reader.view) === page else { return false }
+            return await locate(scroll: false)
         }
         if await place() { return true }
         guard navigator === reader, allowed(), await reader.go(to: chapter) else { return false }

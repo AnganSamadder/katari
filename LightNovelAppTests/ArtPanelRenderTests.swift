@@ -49,7 +49,7 @@ struct ArtPanelRenderTests {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let host = UIHostingController(rootView: Color.clear.sheet(isPresented: .constant(true)) {
-            IllustrationsSheet(edition: imported, store: store, state: state) { _ in }
+            IllustrationsView(edition: imported, store: store, state: state, canGoToFigure: true) { _ in }
         })
         window.rootViewController = host
         window.isHidden = false

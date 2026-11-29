@@ -1052,13 +1052,53 @@ final class EPUBReaderTests: XCTestCase {
         }
         continueAfterFailure = true
         await rotate(to: .landscapeLeft)
+        let closeCompanion = app.buttons["Close illustrations"]
+        XCTAssertTrue(closeCompanion.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let reader = app.webViews.firstMatch
+        XCTAssertTrue(reader.isHittable)
+        XCTAssertLessThanOrEqual(reader.frame.maxX, canvas.frame.minX + 1)
+        XCTAssertTrue(menu.isEnabled)
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
         await rotate(to: .portrait)
+        XCTAssertTrue(app.navigationBars["Illustrations"].buttons["Done"].waitForExistence(timeout: 10))
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
         app.buttons["Fit"].tap()
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
         zoom.tap()
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
+        await rotate(to: .landscapeLeft)
+        let figure = app.buttons["Go to figure"]
+        XCTAssertTrue(figure.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        figure.tap()
+        let jumpBack = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(jumpBack.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertTrue(reader.images["Harbor map"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        jumpBack.tap()
+        XCTAssertTrue(reader.staticTexts["The ferry departs."].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        closeCompanion.tap()
+        XCTAssertTrue(canvas.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["reader.jumpBack"].isEnabled)
+        menu.tap()
+        app.buttons["Illustrations"].tap()
+        XCTAssertTrue(app.buttons["Inspect"].waitForExistence(timeout: 10))
+        XCTAssertFalse(canvas.exists)
+
+        // A reader settings sheet takes precedence if the companion no longer fits.
+        app.buttons["Inspect"].tap()
+        menu.tap()
+        app.buttons["Text size"].tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        device.orientation = .portrait
+        let portraitEditor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.height > app.frame.width && cancel.isHittable
+        }, object: nil)
+        await fulfillment(of: [portraitEditor], timeout: 10)
+        let done = app.navigationBars["Illustrations"].buttons["Done"]
+        XCTAssertFalse(done.exists && done.isHittable)
+        cancel.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Fit"].isHittable)
     }
 
     @MainActor func testUnavailableIllustrationHasAVisibleLabelInTheReader() async throws {

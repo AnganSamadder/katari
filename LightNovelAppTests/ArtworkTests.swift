@@ -56,6 +56,22 @@ struct ArtworkTests {
         #expect(state.route == .latest)
     }
 
+    @Test func companionNeedsRoomForBothPanesAtTheCurrentTextSize() {
+        func fits(_ width: CGFloat, _ height: CGFloat, _ typeSize: DynamicTypeSize = .large,
+                  divided: Bool = false) -> Bool {
+            IllustrationLayout.fitsBesideReader(size: CGSize(width: width, height: height),
+                                                typeSize: typeSize, hasDivision: divided)
+        }
+        #expect(fits(601, 320))
+        #expect(!fits(600, 320))
+        #expect(!fits(720, 319))
+        #expect(!fits(650, 800))
+        #expect(!fits(720, 350, .xxLarge))
+        #expect(fits(721, 350, .xxLarge))
+        #expect(!fits(960, 480, .accessibility1))
+        #expect(!fits(960, 480, divided: true))
+    }
+
     @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {
         let wide = PlateViewport(canvas: CGSize(width: 400, height: 200), extent: CGSize(width: 800, height: 400))
         let folded = PlateViewport(canvas: CGSize(width: 200, height: 300), extent: CGSize(width: 600, height: 300))
