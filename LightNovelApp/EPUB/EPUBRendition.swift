@@ -153,8 +153,10 @@ final class EPUBRendition {
             }
             if node.name == "svg" {
                 // Keep cover semantics when replacing the publisher's SVG subtree with a raster.
+                let excludedIDs = package.frontMatterFragments[path] ?? []
                 func marksCover(_ element: EPUBElement) -> Bool {
                     element.roles.contains("doc-cover") || element.epubTypes.contains("cover")
+                        || element.attributes["id"].map(excludedIDs.contains) == true
                         || element.elements.contains(where: marksCover)
                 }
                 if marksCover(node) { attrs["epub:type"] = node.epubTypes.union(["cover"]).sorted().joined(separator: " ") }

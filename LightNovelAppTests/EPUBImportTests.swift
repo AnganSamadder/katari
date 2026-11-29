@@ -1760,12 +1760,14 @@ extension EPUBImportTests {
             <section ops:type="cover"><figure><img src="../Images/landing.jpg" alt="Slipcase"/></figure></section>
             <figure id="poster"><img src="../Images/landing.jpg" alt="Poster jacket"/></figure>
             <figure><svg aria-label="Foldout jacket"><image role="doc-cover" href="../Images/landing.jpg"/></svg></figure>
+            <figure><svg aria-label="Harbor jacket"><image id="jacket-art" href="../Images/landing.jpg"/></svg></figure>
             <figure><img src="../Images/landing.jpg" alt="The boat landing"/></figure><p>She stepped ashore.</p>
             </body></html>
             """
         let landmarks = """
             <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol>
             <li><a epub:type="frontmatter cover" href="ch1.xhtml#poster">Book jacket</a></li>
+            <li><a epub:type="cover" href="ch1.xhtml#jacket-art">Alternate jacket</a></li>
             </ol></nav></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
@@ -1777,7 +1779,7 @@ extension EPUBImportTests {
         XCTAssertTrue(ReachedArtwork(edition: edition, position: 0).plates.isEmpty)
         let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
         let root = try await parseEPUBXML(archive.read(edition.chapters[0].href))
-        XCTAssertEqual(root.descendants("img").count, 6)
+        XCTAssertEqual(root.descendants("img").count, 7)
     }
 
     @MainActor
