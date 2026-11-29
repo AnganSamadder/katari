@@ -360,7 +360,8 @@ struct ShelfView: View {
 
     private func open(_ edition: Edition, destination: ShelfDestination) {
         cancelPreparation()
-        if destination != .shelfPlayback { closeShelfPlayer() }
+        // A rebuilt copy can invalidate the saved anchor. Release the old remote controls before rebuilding.
+        if edition.needsRenditionUpdate || destination != .shelfPlayback { closeShelfPlayer() }
         updateNotice = nil
         guard edition.needsRenditionUpdate else {
             present(edition, destination: destination)

@@ -121,8 +121,13 @@ final class PlaybackPanelTests: XCTestCase {
         app.buttons["Done"].tap()
         let listen = app.buttons["shelf.listen"]
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
+        let shelfToggle = app.buttons["shelf.current-playback"]
+        shelfToggle.tap()
+        let missingVoice = "No compatible device voice is installed for qaa."
+        XCTAssertTrue(app.staticTexts[missingVoice].waitForExistence(timeout: 10))
+        XCTAssertEqual(shelfToggle.label, "Play")
         listen.tap()
-        XCTAssertTrue(app.staticTexts["No compatible device voice is installed for qaa."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[missingVoice].waitForExistence(timeout: 10))
         let next = app.buttons["Next passage"]
         for _ in 0..<7 {
             if app.staticTexts[target].exists { break }
