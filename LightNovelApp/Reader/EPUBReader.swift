@@ -23,7 +23,6 @@ struct EPUBReader: View {
     @State private var companion: Companion?
     @State private var artState = ArtPanelState()
     @State private var fitsCompanion = false
-    @State private var measuredCompanionFits = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -249,20 +248,11 @@ struct EPUBReader: View {
                     }
                 }
             }
-            .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
-                measuredCompanionFits = beside
-                @MainActor func applyLayout() {
-                    guard measuredCompanionFits == beside, fitsCompanion != beside else { return }
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { fitsCompanion = beside }
-                }
-                // Presenting a sheet during UIKit's rotation can leave its animation unfinished.
-                if companion != nil, let transition = book.navigator?.transitionCoordinator,
-                   transition.animate(alongsideTransition: nil, completion: { _ in applyLayout() }) {
-                    return
-                }
-                applyLayout()
+            .onChange(of: book.sizeTransition == nil ? layout.fitsBesideReader : nil, initial: true) { _, beside in
+                guard let beside else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { fitsCompanion = beside }
             }
         }
         .sheet(item: $editingText, onDismiss: {
@@ -655,6 +645,17 @@ final class ReaderPageController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // SwiftUI can report the new geometry before the rotation finishes. Starting a sheet
+        // transition in that interval can leave UIKit waiting for the animation to complete.
+        book.sizeTransition = coordinator
+        @MainActor func finish() {
+            if book.sizeTransition === coordinator { book.sizeTransition = nil }
+        }
+        if !coordinator.animate(alongsideTransition: nil, completion: { _ in finish() }) { finish() }
+    }
+
     override func loadView() {
         let page = PageView()
         page.turn = { [weak self] in self?.accessibilityScroll($0) ?? false }
@@ -692,6 +693,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var navigator: EPUBNavigatorViewController?
     private(set) var openFailed = false
     private(set) var ready = false
+    var sizeTransition: (any UIViewControllerTransitionCoordinator)?
     private(set) var changingChapter = false
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
@@ -707,6 +709,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private var restoration: Task<Void, Never>?
 
     func close() {
+        sizeTransition = nil
         follow.detach()
         publisherContents = []
         player?.close()
