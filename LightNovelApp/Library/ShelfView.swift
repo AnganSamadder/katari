@@ -134,7 +134,9 @@ struct ShelfView: View {
                 openAfterDetails = (edition, destination)
                 details = nil
             }
-            BookDetails(store: store, edition: edition, actions: actions, remove: {
+            BookDetails(store: store, edition: edition, actions: actions, applyVoice: { id in
+                playback.setBookVoice(id, for: edition, store: store)
+            }, remove: {
                 try store.remove(edition)
                 if playback.player?.edition.id == edition.id { playback.close() }
                 details = nil

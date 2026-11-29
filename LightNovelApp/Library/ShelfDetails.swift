@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 @MainActor
@@ -5,12 +6,14 @@ struct BookDetails: View {
     let store: LibraryStore
     let edition: Edition
     let actions: ShelfBookActions
+    let applyVoice: (String?) -> Void
     let remove: () throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var author = ""
     @State private var series = ""
+    @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var confirmRemoval = false
     @State private var error: String?
 
@@ -30,6 +33,24 @@ struct BookDetails: View {
                     Button("Save Metadata") {
                         store.updateMetadata(for: edition, title: title, author: author, series: series)
                     }
+                }
+                if !edition.passages.isEmpty {
+                    Section("Voice") {
+                        Picker("Reading voice", selection: Binding(get: { store.voice(in: edition) }, set: applyVoice)) {
+                            Text("Device default").tag(nil as String?)
+                            ForEach(voices, id: \.identifier) { voice in
+                                Text("\(voice.name) · \(voice.language)").tag(Optional(voice.identifier))
+                            }
+                            if let saved = store.voice(in: edition), !voices.contains(where: { $0.identifier == saved }) {
+                                Text("Saved voice unavailable").tag(Optional(saved))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("details.voice")
+                    }
+                    .onAppear(perform: refreshVoices)
+                    .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)
+                        .receive(on: RunLoop.main)) { _ in refreshVoices() }
                 }
                 if !store.collections.isEmpty {
                     Section("Collections") {
@@ -74,6 +95,10 @@ struct BookDetails: View {
                 Text(error ?? store.message ?? "")
             }
         }
+    }
+
+    private func refreshVoices() {
+        voices = PlaybackCoordinator.voiceChoices(language: edition.language)
     }
 }
 
