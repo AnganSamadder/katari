@@ -86,6 +86,30 @@ struct PremiumNarrationClip: Sendable {
     }
 }
 
+/// The app owns one workspace per process. On first use, clear audio left by an interrupted session.
+actor PremiumAudioWorkspace {
+    static let shared = PremiumAudioWorkspace(temporaryRoot: FileManager.default.temporaryDirectory)
+    private let root: URL
+    private var prepared = false
+
+    init(temporaryRoot: URL) {
+        root = temporaryRoot.appending(path: "KatariGeneratedChapters-v1", directoryHint: .isDirectory)
+    }
+
+    func makeDirectory() throws -> URL {
+        let manager = FileManager.default
+        if !prepared {
+            do { try manager.removeItem(at: root) }
+            catch CocoaError.fileNoSuchFile {}
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            prepared = true
+        }
+        let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+}
+
 /// Owns the temporary audio files for one completed generation. Keep this object alive during playback.
 final class PremiumGeneratedChapter: Sendable {
     let clips: [PremiumNarrationClip]
@@ -100,12 +124,12 @@ final class PremiumGeneratedChapter: Sendable {
 
     @concurrent static func generate(
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
-        temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        workspace: PremiumAudioWorkspace = .shared,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
         startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) -> Task<Data, Error>
     ) async throws -> PremiumGeneratedChapter {
-        let directory = temporaryRoot.appending(path: "premium-chapter-" + UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Task.checkCancellation()
+        let directory = try await workspace.makeDirectory()
         do {
             let clips = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
                                                                           checkAuthorization: checkAuthorization) { chunk in

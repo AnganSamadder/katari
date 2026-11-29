@@ -55,7 +55,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         let multi = try response(audio, alignment: ["malformed"], normalized: alignment)
         let single = try response(audio)
         var chapter: PremiumGeneratedChapter? = try await PremiumGeneratedChapter.generate(
-            approved: quote, edition: edition, ledger: ledger, temporaryRoot: root, checkAuthorization: {}
+            approved: quote, edition: edition, ledger: ledger, workspace: PremiumAudioWorkspace(temporaryRoot: root), checkAuthorization: {}
         ) { chunk in Task { chunk.passages.count == 1 ? single : multi } }
         let clips = try XCTUnwrap(chapter?.clips)
         XCTAssertEqual(clips.count, 2)
@@ -66,8 +66,9 @@ final class PremiumNarrationClipTests: XCTestCase {
             XCTAssertTrue(try AVAudioPlayer(contentsOf: clip.url).prepareToPlay())
             XCTAssertEqual(try Data(contentsOf: clip.url), audio)
         }
+        let location = clips[0].url.deletingLastPathComponent()
         chapter = nil
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["authorization.json"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.path))
     }
 
     func testInvalidAudioStopsLaterRequestsRetainsBothAttemptsAndRemovesTemporaryFiles() async throws {
@@ -76,7 +77,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         let valid = try response(wave()), invalid = try response(Data([1, 2, 3]))
         let ledger = root.appending(path: "authorization.json")
         do {
-            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, temporaryRoot: root,
+            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, workspace: PremiumAudioWorkspace(temporaryRoot: root),
                                                           checkAuthorization: {}) { chunk in
                 XCTAssertLessThan(chunk.passages.lowerBound, 2)
                 return Task { chunk.passages.lowerBound == 0 ? valid : invalid }
@@ -85,7 +86,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         } catch PremiumAudioError.malformedResponse {}
         let balance = await PremiumLocalBudget.read(from: ledger)
         XCTAssertEqual(balance, .available(microdollars: 1_000_000 - 1_203 * 40, history: .init(attempts: Set(quote.requestIDs.prefix(2)))))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["authorization.json"])
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "KatariGeneratedChapters-v1").path).isEmpty)
     }
 
     func testMultiPassageAlignmentRejectsDifferentBytesMissingBoundariesAndInvalidTimes() async throws {
@@ -106,6 +107,64 @@ final class PremiumNarrationClipTests: XCTestCase {
             } catch PremiumAudioError.malformedResponse {}
         }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    func testRawAlignmentWinsWhenBothCandidatesMatch() async throws {
+        let root = try directory(), edition = book(["One", "Two"])
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let tokens = ["One", "\n", "Two"]
+        let raw = times(tokens, [0, 0.2, 0.4], [0.2, 0.4, 0.9])
+        let normalized = times(tokens, [0, 0.3, 0.7], [0.3, 0.7, 0.95])
+        let clip = try await PremiumNarrationClip.prepare(response(wave(), alignment: raw, normalized: normalized),
+                                                          for: quote.chunks[0], in: root)
+        XCTAssertEqual(clip.timings, [.init(passage: 0, start: 0), .init(passage: 1, start: 0.4)])
+    }
+
+    func testCallerCancellationReachesSecondRequestAndRemovesFirstClip() async throws {
+        let root = try directory(), edition = book([String(repeating: "a", count: 1_200), "Two"])
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root)
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let ledger = root.appending(path: "authorization.json"), valid = try response(wave())
+        let (starts, started) = AsyncStream<Void>.makeStream()
+        let caller = Task {
+            defer { started.finish() }
+            return try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger,
+                                                              workspace: workspace, checkAuthorization: {}) { chunk in
+                guard chunk.passages.lowerBound == 1 else { return Task { valid } }
+                started.yield(())
+                return Task {
+                    try await Task.sleep(for: .seconds(5))
+                    XCTFail("Provider task missed cancellation")
+                    return valid
+                }
+            }
+        }
+        var iterator = starts.makeAsyncIterator()
+        let didStart: Void? = await iterator.next()
+        XCTAssertNotNil(didStart)
+        caller.cancel()
+        do { _ = try await caller.value; XCTFail("Cancelled chapter returned audio") }
+        catch is CancellationError {}
+        let balance = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(balance, .available(microdollars: 1_000_000 - quote.microdollars,
+                                           history: .init(attempts: Set(quote.requestIDs))))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "KatariGeneratedChapters-v1").path).isEmpty)
+    }
+
+    func testNextSessionClearsAbandonedAudioOnlyFromItsOwnWorkspace() async throws {
+        let root = try directory()
+        let unrelated = root.appending(path: "keep")
+        try Data([1]).write(to: unrelated)
+        let firstSession = PremiumAudioWorkspace(temporaryRoot: root)
+        let first = try await firstSession.makeDirectory()
+        let another = try await firstSession.makeDirectory()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        let nextSession = PremiumAudioWorkspace(temporaryRoot: root)
+        let current = try await nextSession.makeDirectory()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: another.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: current.path))
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([1]))
     }
 
     func testResponseAndAudioSizeLimitsAndInvalidBase64() async throws {
