@@ -54,6 +54,14 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         return rendering
     }
 
+    // WebKit can round the offset by one CSS pixel after a programmatic scroll settles.
+    private static let offsetTolerance = 1.0
+
+    private func movedWithinViewport(_ current: [Double], since previous: [Double]) -> Bool {
+        guard current.count == 4, previous.count == 4, current.suffix(2) == previous.suffix(2) else { return false }
+        return abs(current[0] - previous[0]) > Self.offsetTolerance || abs(current[1] - previous[1]) > Self.offsetTolerance
+    }
+
     func locationChanged(in reader: EPUBNavigatorViewController) {
         guard active else { return }
         movementCheck?.cancel()
@@ -68,7 +76,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 let observedRevision = revision
                 let current = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double]
                 guard !Task.isCancelled, revision == observedRevision, let current else { return }
-                if page !== lastPage || (current != lastViewport && current.suffix(2) == lastViewport.suffix(2)) {
+                if page !== lastPage || movedWithinViewport(current, since: lastViewport) {
                     detach()
                 }
                 return
@@ -116,7 +124,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 if let lastViewport, !request.recenter, !jumped {
                     let current = try? await page.evaluateJavaScript(viewportJS) as? [Double]
                     guard request.revision == revision else { return }
-                    if page !== lastPage || (current != lastViewport && current?.suffix(2) == lastViewport.suffix(2)) {
+                    if page !== lastPage || (current.map { movedWithinViewport($0, since: lastViewport) } == true) {
                         detach()
                         return
                     }
@@ -131,7 +139,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                         (() => {
                           const expected = \(expected), now = \(viewportJS);
                           if (expected && expected[2] === now[2] && expected[3] === now[3] &&
-                              (expected[0] !== now[0] || expected[1] !== now[1])) return "browsing";
+                              (Math.abs(expected[0] - now[0]) > \(Self.offsetTolerance) || Math.abs(expected[1] - now[1]) > \(Self.offsetTolerance))) return "browsing";
                           return (\(script)) ? \(viewportJS) : null;
                         })()
                         """
