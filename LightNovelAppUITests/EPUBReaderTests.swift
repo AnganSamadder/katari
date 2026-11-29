@@ -617,7 +617,8 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Audio controls"].tap()
         let enter = app.buttons["Nightstand"]
         XCTAssertTrue(enter.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertGreaterThanOrEqual(enter.frame.height, 44)
+        // Accessibility converts window coordinates to points and can introduce rounding error.
+        XCTAssertGreaterThanOrEqual(enter.frame.height, 44 - 0.001)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
         let toggle = screen.buttons["player.toggle"]
