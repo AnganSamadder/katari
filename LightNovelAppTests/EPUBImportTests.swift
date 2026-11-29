@@ -1540,3 +1540,51 @@ extension EPUBImportTests {
         }
     }
 }
+
+extension EPUBImportTests {
+    @MainActor func testOrderedTextSelectionResolvesTheDisplayedOccurrence() async throws {
+        let html = """
+            <html><body><p id="line">🚢 A boat. <em>The same boat.</em> <span>The same boat.</span></p>
+            <p>  <strong>Another shore.</strong></p><p aria-hidden="true">Excluded.</p></body></html>
+            """
+        let dir = try staging()
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: dir)
+        let chapter = edition.chapters[0].href
+        let archive = try await EPUBArchive(url: EditionFiles(directory: dir).rendition)
+        let data = try await archive.read(chapter)
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString(String(decoding: data, as: UTF8.self), baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.callAsyncJavaScript("""
+            window.readium = {link:{href}};
+            document.documentElement.style.setProperty("--katari-passage-ready", 1);
+            window.a = document.querySelector('em').firstChild;
+            window.b = document.querySelector('span').firstChild;
+            window.p = document.querySelectorAll('p')[1];
+            return true;
+            """, arguments: ["href": chapter], in: nil, contentWorld: .page)
+        let duplicate = edition.passages.indices.filter { edition.passages[$0].anchor.quote == "The same boat." }
+        XCTAssertEqual(duplicate.count, 2)
+        let first = try XCTUnwrap(duplicate.first), second = try XCTUnwrap(duplicate.last)
+        func resolve(_ setup: String) async throws -> Int? {
+            _ = try await web.evaluateJavaScript(setup)
+            return try await VisiblePassage.sample(in: web, selectedText: true).index(in: edition)
+        }
+        let later = try await resolve("getSelection().setBaseAndExtent(b, 8, b, 1)")
+        XCTAssertEqual(later, second)
+        let backwards = try await resolve("getSelection().setBaseAndExtent(b, 4, a, 6)")
+        XCTAssertEqual(backwards, first)
+        let elementBoundary = try await resolve("getSelection().selectAllChildren(p)")
+        XCTAssertEqual(elementBoundary, edition.passages.firstIndex { $0.anchor.quote == "Another shore." })
+        let hidden = try await resolve("getSelection().selectAllChildren(document.querySelector('[aria-hidden=true]'))")
+        XCTAssertNil(hidden)
+        let wrongChapter = try await resolve("readium.link.href = 'Text/absent.xhtml'; getSelection().selectAllChildren(p)")
+        XCTAssertNil(wrongChapter)
+        _ = try await web.evaluateJavaScript("getSelection().collapse(b, 0)")
+        let collapsed = try await web.evaluateJavaScript(VisiblePassage.selection)
+        XCTAssertTrue(collapsed is NSNull)
+    }
+}
