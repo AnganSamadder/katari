@@ -31,11 +31,14 @@ final class FilesBatchTests: XCTestCase {
         let retained = [english.identifier, japanese.identifier]
         let failedAttempt = unreadable.identifier
         app.buttons["Retry Failed Files"].tap()
-        let replaced = NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND label == %@",
-                                   "import.outcome.", failedAttempt, damaged)
-        XCTAssertTrue(app.staticTexts.matching(replaced).firstMatch.waitForExistence(timeout: 12))
-        XCTAssertEqual([english.identifier, japanese.identifier], retained)
+        XCTAssertTrue(app.staticTexts[failedAttempt].waitForNonExistence(timeout: 12))
+        XCTAssertTrue(unreadable.waitForExistence(timeout: 10))
+        XCTAssertNotEqual(unreadable.identifier, failedAttempt)
         XCTAssertEqual(unreadable.label, damaged)
+        XCTAssertEqual([english.identifier, japanese.identifier], retained)
+        XCTAssertEqual([english.label, japanese.label], [added, added])
+        let outcomes = NSPredicate(format: "identifier BEGINSWITH %@", "import.outcome.")
+        XCTAssertEqual(app.staticTexts.matching(outcomes).count, 3)
         results.buttons["Done"].tap()
         assertBothBooks(in: app)
 
