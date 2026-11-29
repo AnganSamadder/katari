@@ -4,15 +4,13 @@ import Observation
 @MainActor @Observable
 final class PremiumSessionAudio {
     private var files: [PremiumStoredClip] = []
+    private let downloads: PremiumDownloads?
     private let byteLimit: Int
     private(set) var revision = 0
 
-    init(byteLimit: Int = 96_000_000) {
+    init(byteLimit: Int = 96_000_000, downloads: PremiumDownloads? = nil) {
+        self.downloads = downloads
         self.byteLimit = byteLimit
-    }
-
-    func containsEdition(_ editionID: String) -> Bool {
-        files.contains { $0.editionID == editionID }
     }
 
     func remember(_ file: PremiumStoredClip) {
@@ -24,7 +22,7 @@ final class PremiumSessionAudio {
         revision += 1
     }
 
-    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false) async throws -> [String: PremiumStoredClip] {
+    private func sessionClips(for quote: PremiumChapterQuote, promote: Bool = false) async throws -> [String: PremiumStoredClip] {
         var hits: [String: PremiumStoredClip] = [:]
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) {
             guard let file = files.first(where: { $0.requestID == key }) else { continue }
@@ -47,17 +45,28 @@ final class PremiumSessionAudio {
         return Dictionary(uniqueKeysWithValues: current.map { ($0.requestID, $0) })
     }
 
+    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false, firstOnly: Bool = false) async throws -> [String: PremiumStoredClip] {
+        let session = try await sessionClips(for: quote, promote: promote)
+        let saved = try await downloads?.pinnedClips(for: quote, excluding: Set(session.keys), firstOnly: firstOnly) ?? [:]
+        try Task.checkCancellation()
+        let current = files.filter { session[$0.requestID] === $0 }
+        return saved.merging(current.map { ($0.requestID, $0) }) { _, temporary in temporary }
+    }
+
     func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
                   history: PremiumAttemptHistory) async throws -> PremiumChapterQuote {
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model, history: history)
-        let hits = try await verifiedClips(for: quote)
-        guard !hits.isEmpty else { return quote }
+        let session = try await sessionClips(for: quote)
+        let saved = try await downloads?.verifiedSizes(for: quote, excluding: Set(session.keys)) ?? [:]
+        let current = files.filter { session[$0.requestID] === $0 }
+        let sizes = saved.merging(current.map { ($0.requestID, $0.clip.byteCount) }) { _, temporary in temporary }
+        guard !sizes.isEmpty else { return quote }
         return try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model,
-                                                     history: history, cachedBytesByRequest: hits.mapValues { $0.clip.byteCount })
+                                                     history: history, cachedBytesByRequest: sizes)
     }
 
     func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
-        let hits = try await verifiedClips(for: quote, promote: true)
+        let hits = try await verifiedClips(for: quote, promote: true, firstOnly: true)
         return quote.requestIDs.lazy.compactMap { hits[$0] }.first
     }
 

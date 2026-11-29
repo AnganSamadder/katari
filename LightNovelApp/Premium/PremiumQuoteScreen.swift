@@ -91,11 +91,8 @@ private struct ChapterEstimate: View {
         let current = PremiumEstimateSelection(editionID: edition.id, position: position, voice: voice, model: model)
         let scope = current.taskSelection(using: loaded, quote: try? result?.get())
         let authorized = connection.status == .connected && connection.allowsCloudText
-        let canEstimate = authorized || connection.sessionAudio.containsEdition(edition.id)
         List {
-            if !canEstimate {
-                setupPrompt
-            } else if loaded == scope, let result {
+            if loaded == scope, let result {
                 if case let .success(quote) = result, quote.missingIndices.isEmpty, let player {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
@@ -120,6 +117,8 @@ private struct ChapterEstimate: View {
                     if !authorized { cachedSize(quote) }
                     previewButton(quote, player: player)
                 }
+            } else if !authorized {
+                setupPrompt
             } else {
                 ProgressView("Calculating chapter estimate")
             }
@@ -141,7 +140,7 @@ private struct ChapterEstimate: View {
             player?.stopCachedPreview()
         }
         .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision, authorized: authorized, generating: generating)) {
-            guard canEstimate, !generating else { return }
+            guard !generating else { return }
             do {
                 let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetURL)
                 let history: PremiumAttemptHistory
@@ -157,7 +156,10 @@ private struct ChapterEstimate: View {
             } catch let error as PremiumQuoteError {
                 guard !Task.isCancelled else { return }
                 result = .failure(error)
-            } catch { return }
+            } catch {
+                guard !Task.isCancelled else { return }
+                result = .failure(.unavailable)
+            }
             refreshedRevision = revision
             loaded = scope
         }
@@ -272,7 +274,7 @@ private struct ChapterEstimate: View {
                         status = player.message ?? "Chapter audio could not start."
                     }
                 } else {
-                    status = "Temporary audio is unavailable. Use device voice to continue."
+                    status = "Cached audio is unavailable. Use device voice to continue."
                     revision += 1
                 }
             } catch { return }

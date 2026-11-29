@@ -23,7 +23,7 @@ protocol PremiumKeyVault {
 
 @MainActor @Observable
 final class PremiumConnection {
-    let sessionAudio = PremiumSessionAudio()
+    let sessionAudio: PremiumSessionAudio
     enum Status { case disconnected, connected, storageUnavailable }
     private(set) var status = Status.disconnected
     private(set) var validating = false
@@ -36,7 +36,8 @@ final class PremiumConnection {
     private let vault: any PremiumKeyVault
     private let validate: (String) async throws -> Void
 
-    init(vault: any PremiumKeyVault, revocationFile: URL? = nil, validate: @escaping (String) async throws -> Void) {
+    init(vault: any PremiumKeyVault, revocationFile: URL? = nil, downloads: PremiumDownloads? = nil, validate: @escaping (String) async throws -> Void) {
+        sessionAudio = PremiumSessionAudio(downloads: downloads)
         self.revocationFile = revocationFile
         self.vault = vault
         self.validate = validate

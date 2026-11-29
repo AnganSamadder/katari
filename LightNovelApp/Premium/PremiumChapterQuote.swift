@@ -9,12 +9,13 @@ enum PremiumModel: String, Sendable {
 }
 
 enum PremiumQuoteError: LocalizedError {
-    case invalidVoice, unavailable, chapterLimit
+    case invalidVoice, unavailable, chapterLimit, overlappingAttempts
 
     var errorDescription: String? {
         switch self {
         case .invalidVoice: "Enter a provider voice ID of 1–64 letters (A–Z, a–z) or digits in Premium voice settings."
         case .unavailable: "This chapter has no complete narration estimate."
+        case .overlappingAttempts: "Previous narration requests overlap. Use device voice to continue."
         case .chapterLimit: "This chapter exceeds the limit of 14,400 characters or 12 requests. Use device voice to continue."
         }
     }
@@ -76,11 +77,30 @@ struct PremiumChapterQuote: Equatable, Sendable {
             throw PremiumQuoteError.unavailable
         }
 
-        let chunks = try makeChunks(in: range, edition: edition)
-        var missingHistory = history
-        missingHistory.attempts.subtract(cachedBytesByRequest.keys)
-        let attempted = try hasAttempt(in: range, chunks: chunks, edition: edition, chapter: chapter,
-                                       voice: voice, model: model, history: missingHistory)
+        func key(_ chunk: Chunk) -> String {
+            chunk.requestID(editionID: edition.id, language: edition.language, voice: voice, model: model)
+        }
+        let excerptKeys = history.attempts.intersection(history.excerptAttempts)
+        let regular = try makeChunks(in: range, edition: edition)
+        var chunks = try recoveringExcerpts(in: range, edition: edition, regular: regular, excerptKeys: excerptKeys, key: key)
+        var possibleAttempts = Set((regular + chunks).map(key))
+        // A trailing empty spine item used to separate the chapter's final spoken passage.
+        if !history.attempts.isEmpty, let chapter, chapter + 1 < edition.chapters.count,
+           range.upperBound == edition.passages.count, range.count > 1 {
+            var split: [Chunk] = []
+            for bounds in [range.dropLast(), range.suffix(1)] {
+                let original = try makeChunks(in: bounds, edition: edition)
+                possibleAttempts.formUnion(original.map(key))
+                split += try recoveringExcerpts(in: bounds, edition: edition, regular: original, excerptKeys: excerptKeys, key: key)
+            }
+            let splitKeys = Set(split.map(key))
+            possibleAttempts.formUnion(splitKeys)
+            if !history.attempts.isDisjoint(with: splitKeys.subtracting(chunks.map(key))) {
+                chunks = split
+            }
+        }
+        guard chunks.count <= 12 else { throw PremiumQuoteError.chapterLimit }
+        let attempted = !history.attempts.subtracting(cachedBytesByRequest.keys).isDisjoint(with: possibleAttempts)
         let quote = Self(editionID: edition.id, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
                     passages: range, chunks: chunks, voice: voice, model: model, cachedBytesByRequest: cachedBytesByRequest)
         guard quote.cachedRequestIDs.isSubset(of: quote.requestIDs) else { throw PremiumReservationError.stale }
@@ -139,47 +159,34 @@ struct PremiumChapterQuote: Equatable, Sendable {
         return chunks
     }
 
-    private static func hasAttempt(in range: Range<Int>, chunks: [Chunk], edition: Edition, chapter: Int?,
-                                   voice: String, model: PremiumModel, history: PremiumAttemptHistory) throws -> Bool {
-        guard !history.attempts.isEmpty else { return false }
-        func matches(_ chunk: Chunk, keys: Set<String>) -> Bool {
-            keys.contains(chunk.requestID(editionID: edition.id, language: edition.language, voice: voice, model: model))
-        }
-        if chunks.contains(where: { matches($0, keys: history.attempts) }) { return true }
-
-        // The excerpt format took at most 12 passages from a selected position within one source document.
-        let excerptKeys = history.attempts.intersection(history.excerptAttempts)
-        func matchesExcerpt(in bounds: Range<Int>) throws -> Bool {
-            guard !excerptKeys.isEmpty else { return false }
-            for start in bounds {
-                try Task.checkCancellation()
-                var lines: [String] = []
-                var count = 0
-                for passage in edition.passages[start..<bounds.upperBound].prefix(12) {
-                    let line = passage.spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let size = line.unicodeScalars.count + 1
-                    guard passage.anchor.href == edition.passages[start].anchor.href, !line.isEmpty,
-                          count + size <= 1_200, line.utf8.count <= 4_800 else { break }
-                    lines.append(line)
-                    count += size
-                }
-                if !lines.isEmpty {
-                    let excerpt = Chunk(passages: start...(start + lines.count - 1), passageTexts: lines)
-                    if matches(excerpt, keys: excerptKeys) { return true }
-                }
+    private static func recoveringExcerpts(in range: Range<Int>, edition: Edition, regular: [Chunk],
+                                           excerptKeys: Set<String>, key: (Chunk) -> String) throws -> [Chunk] {
+        guard !excerptKeys.isEmpty else { return regular }
+        var chunks: [Chunk] = []
+        var cursor = range.lowerBound
+        for start in range {
+            try Task.checkCancellation()
+            var lines: [String] = []
+            var count = 0
+            for passage in edition.passages[start..<range.upperBound].prefix(12) {
+                let line = passage.spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let size = line.unicodeScalars.count + 1
+                guard passage.anchor.href == edition.passages[start].anchor.href, !line.isEmpty,
+                      count + size <= 1_200, line.utf8.count <= 4_800 else { break }
+                lines.append(line)
+                count += size
             }
-            return false
+            guard !lines.isEmpty else { continue }
+            let end = start + lines.count
+            let excerpt = Chunk(passages: start...(end - 1), passageTexts: lines)
+            guard excerptKeys.contains(key(excerpt)) else { continue }
+            guard start >= cursor else { throw PremiumQuoteError.overlappingAttempts }
+            chunks += try makeChunks(in: cursor..<start, edition: edition)
+            chunks.append(excerpt)
+            guard chunks.count <= 12 else { throw PremiumQuoteError.chapterLimit }
+            cursor = end
         }
-        if try matchesExcerpt(in: range) { return true }
-
-        // A trailing empty spine item used to put the last spoken passage in a separate quote.
-        guard let chapter, chapter + 1 < edition.chapters.count, range.upperBound == edition.passages.count,
-              range.count > 1 else { return false }
-        let last = range.upperBound - 1
-        let prefix = range.lowerBound..<last
-        let split = try makeChunks(in: prefix, edition: edition) + makeChunks(in: last..<range.upperBound, edition: edition)
-        if split.contains(where: { matches($0, keys: history.attempts) }) { return true }
-        // Only starts within 12 passages of the old boundary can yield a different excerpt.
-        return try matchesExcerpt(in: prefix.suffix(12))
+        guard !chunks.isEmpty else { return regular }
+        return chunks + (try makeChunks(in: cursor..<range.upperBound, edition: edition))
     }
 }
