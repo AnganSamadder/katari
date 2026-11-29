@@ -989,8 +989,8 @@ final class EPUBReaderTests: XCTestCase {
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
         let app = try await openMarkerReader(firstChapter: """
-            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
             <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
             <p>The ferry departs.</p>
             """)
         let options = app.buttons["reader.chapters"]
@@ -1007,8 +1007,13 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
         let saved = try XCTUnwrap(layout.label.components(separatedBy: " · ").last)
-        layout.tap()
-        app.buttons["Stacked"].tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        choose("Stacked")
         addTeardownBlock { @MainActor in
             if !options.exists {
                 app.terminate()
