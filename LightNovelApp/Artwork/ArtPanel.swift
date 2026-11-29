@@ -29,11 +29,69 @@ import SwiftUI
     }
 }
 
-enum IllustrationLayout {
-    static func fitsBesideReader(size: CGSize, typeSize: DynamicTypeSize, hasDivision: Bool) -> Bool {
-        let paneWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
-        return !hasDivision && !typeSize.isAccessibilitySize && size.width > size.height &&
-            size.width >= 2 * paneWidth + 1 && size.height >= 320
+struct IllustrationLayout {
+    let fitsBesideReader: Bool
+    private(set) var singlePaneInsets = EdgeInsets()
+    private(set) var leadingPaneWidth: CGFloat?
+    private(set) var divisionWidth: CGFloat = 0
+
+    init(size: CGSize, typeSize: DynamicTypeSize, divisions: [CGRect]) {
+        let minWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
+        let minHeight: CGFloat = typeSize >= .xxLarge ? 270 : 210
+        let bounds = CGRect(origin: .zero, size: size)
+        for frame in divisions {
+            let division = frame.intersection(bounds)
+            guard !division.isNull else { continue }
+            if division.height >= size.height * 0.8 && division.width < size.width / 2 {
+                let leading = division.minX
+                let trailing = size.width - division.maxX
+                if leading >= trailing { singlePaneInsets.trailing = size.width - leading }
+                else { singlePaneInsets.leading = division.maxX }
+
+                fitsBesideReader = !typeSize.isAccessibilitySize && min(leading, trailing) >= minWidth &&
+                    size.height >= minHeight
+                leadingPaneWidth = leading
+                divisionWidth = division.width
+                return
+            }
+            if division.width >= size.width * 0.8 && division.height < size.height / 2 {
+                let top = division.minY
+                let bottom = size.height - division.maxY
+                if top >= bottom { singlePaneInsets.bottom = size.height - top }
+                else { singlePaneInsets.top = division.maxY }
+                fitsBesideReader = false
+                return
+            }
+        }
+        fitsBesideReader = !typeSize.isAccessibilitySize && size.width > size.height &&
+            size.width >= 2 * minWidth + 1 && size.height >= 320
+    }
+
+    init(geometry: GeometryProxy, typeSize: DynamicTypeSize) {
+        // SwiftUI returns active frames in leading-relative coordinates, including their margins.
+        let divisions = geometry.reservedRegions(kind: .division).map(\.frame)
+        self.init(size: geometry.size, typeSize: typeSize, divisions: divisions)
+    }
+}
+
+struct ReaderArtworkPanes<Reader: View, Artwork: View>: View {
+    let layout: IllustrationLayout
+    let showingArtwork: Bool
+    @ViewBuilder let reader: Reader
+    @ViewBuilder let artwork: Artwork
+
+    var body: some View {
+        let inline = layout.fitsBesideReader && showingArtwork
+        HStack(spacing: 0) {
+            reader.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: inline ? layout.leadingPaneWidth : nil)
+            if inline {
+                if layout.leadingPaneWidth != nil { Color.clear.frame(width: layout.divisionWidth) }
+                else { Divider() }
+                artwork.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(inline ? EdgeInsets() : layout.singlePaneInsets)
     }
 }
 
