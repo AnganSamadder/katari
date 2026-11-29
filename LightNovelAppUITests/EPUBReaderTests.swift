@@ -886,6 +886,10 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testInspectReachedIllustrationsAndReturnToTheSavedPassage() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
         let app = try await openMarkerReader(firstChapter: """
             <p>The ferry waits.</p>
             <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>

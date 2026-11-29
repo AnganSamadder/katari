@@ -158,6 +158,16 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
+                        if fitsCompanion && companion == .illustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                        } else {
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
+                        }
+                        if fitsCompanion && companion == .audio {
+                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                        } else {
+                            Button("Audio controls", systemImage: "headphones") { companion = .audio }
+                        }
                         Menu {
                             Picker("Theme", selection: $theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
@@ -178,16 +188,6 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
-                        if fitsCompanion && companion == .illustrations {
-                            Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
-                        } else {
-                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
-                        }
-                        if fitsCompanion && companion == .audio {
-                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
-                        } else {
-                            Button("Audio controls", systemImage: "headphones") { companion = .audio }
-                        }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
