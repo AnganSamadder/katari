@@ -39,6 +39,7 @@
 		977BF638415BD191092D2F1D /* EPUBArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53C9ACDC974E6EA4B7FCA507 /* EPUBArchive.swift */; };
 		9C778C1C72B56D395482B220 /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; productRef = 819E39CC0813E94C51E53DE1 /* ReadiumShared */; };
 		9D9D49BE679CDCB90E9D657F /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D587A76D036D2F36B32DA7 /* ShelfView.swift */; };
+		A0C16671FCA62CBAA081C308 /* ShelfSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BFDA07BEEFE5544DF55EA84 /* ShelfSettings.swift */; };
 		A17B66227BE4BE08DE5EACCA /* AnchorRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FD8B8788FF2A78145D8F718 /* AnchorRecoveryTests.swift */; };
 		B3D9A5CFED1B65B32D8D7F8D /* EPUBImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5415294C522C227C4965A977 /* EPUBImporter.swift */; };
 		B531199C65546119A43377FD /* PassageBookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3B1A6174596E4F755B713C /* PassageBookmarks.swift */; };
@@ -101,6 +102,7 @@
 		54A9A0A14909157DCB3DC138 /* SavedPassage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPassage.swift; sourceTree = "<group>"; };
 		58C1FEB45A10FA4236DBC8A1 /* EPUBMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBMarkup.swift; sourceTree = "<group>"; };
 		5B7D4695735FC1B02EB28905 /* VisiblePassage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisiblePassage.swift; sourceTree = "<group>"; };
+		5BFDA07BEEFE5544DF55EA84 /* ShelfSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfSettings.swift; sourceTree = "<group>"; };
 		5C3298AE5925CE10C99AB3C5 /* ArtPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtPanel.swift; sourceTree = "<group>"; };
 		75AD2ED6B57D04725C49C874 /* PlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackCoordinator.swift; sourceTree = "<group>"; };
 		760B50B56D2588DF86CB9675 /* EPUBReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBReaderTests.swift; sourceTree = "<group>"; };
@@ -285,6 +287,7 @@
 			isa = PBXGroup;
 			children = (
 				14283F5728672449FB60772F /* ReadingPreferences.swift */,
+				5BFDA07BEEFE5544DF55EA84 /* ShelfSettings.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -556,6 +559,7 @@
 				D5C1A5FEE970368523674BD5 /* RecoverySheet.swift in Sources */,
 				81F40D85ADFA7A2A627D13E3 /* SavedPassage.swift in Sources */,
 				3CC3AB1C7431D98EDAD50223 /* ShelfDetails.swift in Sources */,
+				A0C16671FCA62CBAA081C308 /* ShelfSettings.swift in Sources */,
 				9D9D49BE679CDCB90E9D657F /* ShelfView.swift in Sources */,
 				8969F1219E835A3C97C5B208 /* VisiblePassage.swift in Sources */,
 			);

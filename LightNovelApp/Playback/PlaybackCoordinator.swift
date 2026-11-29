@@ -239,10 +239,14 @@ final class PlaybackCoordinator {
         return true
     }
 
+    static let speedPresets = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2]
+
+    static func boundedRate(_ value: Double) -> Double? {
+        value.isFinite ? min(2, max(0.5, value)) : nil
+    }
+
     func setRate(_ value: Double) {
-        guard value.isFinite else { return }
-        let newRate = min(2, max(0.5, value))
-        guard newRate != rate else { return }
+        guard let newRate = Self.boundedRate(value), newRate != rate else { return }
         rate = newRate
         if isPlaying {
             pause()

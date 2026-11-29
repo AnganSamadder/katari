@@ -831,6 +831,59 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(timer.label, "Sleep timer")
     }
 
+    @MainActor func testShelfNarrationDefaultsReachNewSessionsAndSharePrivacyChanges() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let listenHere = app.buttons["reader.listenHere"]
+        XCTAssertTrue(listenHere.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        app.buttons["Done"].tap()
+        let settings = app.buttons["shelf.settings"]
+        settings.tap()
+        let defaultRate = app.buttons["settings.speech-rate"]
+        XCTAssertTrue(defaultRate.waitForExistence(timeout: 10))
+        let previousRate = try XCTUnwrap(defaultRate.value as? String)
+        let rate = previousRate == "1.75×" ? "1.25×" : "1.75×"
+        defaultRate.tap()
+        app.buttons[rate].tap()
+        let privacy = app.switches["settings.private-lock-screen"]
+        let previousPrivacy = try XCTUnwrap(privacy.value as? String)
+        privacy.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(privacy.value as? String, previousPrivacy == "1" ? "0" : "1")
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+
+        app.buttons["shelf.listen"].tap()
+        let speed = app.buttons["player.speed"]
+        XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · " + rate, timeout: 10))
+        app.buttons["player.toggle"].tap()
+        speed.tap()
+        app.buttons["0.5×"].tap()
+        XCTAssertEqual(speed.label, "Speed · 0.5×")
+        app.buttons["Playback options"].tap()
+        app.buttons["Hide book details on Lock Screen"].tap()
+        app.buttons["Done"].tap()
+
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(listenHere.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listenHere.tap()
+        let toggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        app.buttons["reader.chapters"].tap()
+        XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · " + rate, timeout: 10))
+        speed.tap()
+        app.buttons[rate].tap()
+        app.buttons["Done"].tap()
+
+        settings.tap()
+        XCTAssertEqual(defaultRate.value as? String, rate)
+        XCTAssertEqual(privacy.value as? String, previousPrivacy)
+        defaultRate.tap()
+        app.buttons[previousRate].tap()
+        app.buttons["Done"].tap()
+    }
+
     @MainActor func testNarrationSpeedInListenPanelAndReader() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))

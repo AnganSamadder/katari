@@ -76,12 +76,12 @@ struct ShelfView: View {
         .navigationTitle("Shelf")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Reading settings", systemImage: "gearshape") { showingSettings = true }
+                Button("Settings", systemImage: "gearshape") { showingSettings = true }
                     .accessibilityIdentifier("shelf.settings")
                     .disabled(preparation != nil)
             }
         }
-        .sheet(isPresented: $showingSettings) { NavigationStack { ReadingSettings() } }
+        .sheet(isPresented: $showingSettings) { ShelfSettings() }
         .scrollPosition(id: $store.shelfPosition)
         .background(colorScheme == .dark
             ? Color(red: 0.09, green: 0.11, blue: 0.15)
