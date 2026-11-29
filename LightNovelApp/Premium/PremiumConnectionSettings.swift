@@ -20,22 +20,30 @@ enum PremiumEnvironment {
         #endif
     }()
 
+    private static let storageDirectory: URL = {
+        let root = URL.applicationSupportDirectory.resolvingSymlinksInPath().appending(path: "Premium-v1", directoryHint: .isDirectory)
+        #if READER_QA
+        if let value = ProcessInfo.processInfo.environment["KATARI_QA_NARRATION_RUN"], let run = UUID(uuidString: value) {
+            return FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: "KatariPremiumQA/\(run.uuidString)")
+        }
+        return root.appending(path: "QA")
+        #else
+        return root.appending(path: "Live")
+        #endif
+    }()
+
     static let budgetURL: URL = {
-        let root = URL.applicationSupportDirectory.appending(path: "Premium-v1", directoryHint: .isDirectory)
         #if READER_QA
         if CommandLine.arguments.contains("--premium-qa"),
            let fixture = ProcessInfo.processInfo.environment["KATARI_QA_BUDGET_JSON"],
            let url = URL(string: "data:application/json;base64," + Data(fixture.utf8).base64EncodedString()) {
             return url
         }
-        if let value = ProcessInfo.processInfo.environment["KATARI_QA_NARRATION_RUN"], let run = UUID(uuidString: value) {
-            return FileManager.default.temporaryDirectory.appending(path: "KatariPremiumQA/\(run.uuidString)/authorization.json")
-        }
-        return root.appending(path: "QA/authorization.json")
-        #else
-        return root.appending(path: "Live/authorization.json")
         #endif
+        return storageDirectory.appending(path: "authorization.json")
     }()
+
+    static let downloads = PremiumDownloads(directory: storageDirectory.appending(path: "Downloads"))
 
     static let preferenceStore: UserDefaults? = {
         #if READER_QA
@@ -118,6 +126,9 @@ struct PremiumConnectionSettings: View {
                 } footer: {
                     Text("Allow passages to be sent to ElevenLabs for narration. Only enable this for books you have permission to share. Each chapter requires separate approval.")
                 }
+            }
+            Section {
+                NavigationLink("Premium downloads") { PremiumDownloadsScreen(store: PremiumEnvironment.downloads) }
             }
         }
         .navigationTitle("Premium voice")

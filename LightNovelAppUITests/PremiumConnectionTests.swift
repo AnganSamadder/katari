@@ -10,6 +10,18 @@ final class PremiumConnectionSettingsTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Premium voice"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testDownloadsAreAvailableWithoutConnecting() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-library"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        openConnection(app)
+        app.buttons["Premium downloads"].tap()
+        XCTAssertTrue(app.staticTexts["No saved premium clips"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Delete all saved clips"].exists)
+    }
+
     @MainActor func testQAConnectionRejectsThenConnectsAndConfirmsDisconnect() {
         continueAfterFailure = false
         let app = XCUIApplication()
