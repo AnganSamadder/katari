@@ -132,6 +132,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
             let message = app.staticTexts["premium.status"]
             XCTAssertTrue(message.waitForExistence(timeout: 10))
             XCTAssertEqual(message.label, "Offline. Try again when connected.")
+            XCTAssertTrue(approve.wait(for: \.isEnabled, toEqual: true, timeout: 10))
             for _ in 0..<3 where !app.staticTexts["The last crossing"].isHittable { list.swipeDown() }
             XCTAssertEqual(quoteTerms(), original)
         }
