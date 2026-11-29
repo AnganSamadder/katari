@@ -51,6 +51,7 @@ struct ShelfSettings: View {
                 }
                 Section {
                     NavigationLink("Help") { ReaderHelp() }
+                    NavigationLink("About \(BrandConfig.displayName)") { AboutApp() }
                     Button("Reset preferences", role: .destructive) { confirmingReset = true }
                 }
             }
