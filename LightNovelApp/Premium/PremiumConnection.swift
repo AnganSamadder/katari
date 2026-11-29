@@ -14,8 +14,10 @@ enum PremiumConnectionError: LocalizedError {
 }
 
 protocol PremiumKeyVault {
-    func read() throws -> String?
+    /// nil when no credential exists. Older credentials have permission off.
+    func storedCloudTextPermission() throws -> Bool?
     func save(_ key: String) throws
+    func setCloudTextAllowed(_ allowed: Bool) throws
     func remove() throws
 }
 
@@ -24,6 +26,7 @@ final class PremiumConnection {
     enum Status { case disconnected, connected, storageUnavailable }
     private(set) var status = Status.disconnected
     private(set) var validating = false
+    private(set) var allowsCloudText = false
     private let vault: any PremiumKeyVault
     private let validate: (String) async throws -> Void
 
@@ -34,8 +37,14 @@ final class PremiumConnection {
     }
 
     func refresh() {
-        do { status = try vault.read() == nil ? .disconnected : .connected }
-        catch { status = .storageUnavailable }
+        do {
+            let permission = try vault.storedCloudTextPermission()
+            status = permission == nil ? .disconnected : .connected
+            allowsCloudText = permission ?? false
+        } catch {
+            status = .storageUnavailable
+            allowsCloudText = false
+        }
     }
 
     func connect(_ input: String) async throws {
@@ -51,20 +60,36 @@ final class PremiumConnection {
         try Task.checkCancellation()
         try vault.save(key)
         status = .connected
+        allowsCloudText = false
+    }
+
+    func setCloudTextAllowed(_ allowed: Bool) throws {
+        guard status == .connected else { throw PremiumConnectionError.unavailable }
+        do { try vault.setCloudTextAllowed(allowed) }
+        catch {
+            refresh()
+            throw error
+        }
+        allowsCloudText = allowed
     }
 
     func disconnect() throws {
         guard !validating else { throw PremiumConnectionError.unavailable }
         try vault.remove()
+        allowsCloudText = false
         status = .disconnected
     }
 }
 
 #if READER_QA
 final class FixturePremiumVault: PremiumKeyVault {
-    private var key: String?
-    func read() -> String? { key }
-    func save(_ key: String) { self.key = key }
-    func remove() { key = nil }
+    private var permission: Bool?
+    func storedCloudTextPermission() -> Bool? { permission }
+    func save(_ key: String) { permission = false }
+    func setCloudTextAllowed(_ allowed: Bool) throws {
+        guard permission != nil else { throw PremiumConnectionError.storage }
+        permission = allowed
+    }
+    func remove() { permission = nil }
 }
 #endif

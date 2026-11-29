@@ -18,10 +18,22 @@ struct PremiumConnectionSettings: View {
         #endif
     }()
 
+    private static let preferenceStore: UserDefaults? = {
+        #if READER_QA
+        let suite = "dev.local.lightnovel.reader.qa-premium-preferences"
+        let store = UserDefaults(suiteName: suite)
+        if CommandLine.arguments.contains("--qa-reset-library") { store?.removePersistentDomain(forName: suite) }
+        return store
+        #else
+        return .standard
+        #endif
+    }()
+
     @State private var key = ""
     @State private var message: String?
     @State private var validation: Task<Void, Never>?
     @State private var confirmingDisconnect = false
+    @State private var permissionChangeFailed = false
 
     var body: some View {
         Form {
@@ -65,6 +77,26 @@ struct PremiumConnectionSettings: View {
                     Text("Premium voice connection is unavailable in this build.")
                 }
             }
+            if let connection = Self.connection {
+                if let store = Self.preferenceStore {
+                    Section("Narration") {
+                        ProviderVoiceSettings().defaultAppStorage(store)
+                    }
+                }
+                Section {
+                    Toggle("Allow cloud text submission", isOn: Binding(
+                        get: { connection.allowsCloudText },
+                        set: { allowed in
+                            do { try connection.setCloudTextAllowed(allowed); message = nil }
+                            catch { permissionChangeFailed = true }
+                        }
+                    ))
+                    .disabled(connection.status != .connected)
+                    .accessibilityIdentifier("premium.consent")
+                } footer: {
+                    Text("Allow passages to be sent to ElevenLabs for narration. Only enable this for books you have permission to share. Each chapter requires separate approval.")
+                }
+            }
         }
         .navigationTitle("Premium voice")
         .alert("Disconnect ElevenLabs?", isPresented: $confirmingDisconnect) {
@@ -73,10 +105,35 @@ struct PremiumConnectionSettings: View {
                 do { try Self.connection?.disconnect(); message = nil }
                 catch { message = error.localizedDescription }
             }
-        } message: { Text("This removes the saved key from this device.") }
+        } message: { Text("This removes the saved key and its cloud text permission from this device.") }
+        .alert("Cloud text permission could not be changed", isPresented: $permissionChangeFailed) {
+            Button("OK") {}
+        } message: { Text("Check the saved key and try again.") }
         .onDisappear {
             key = ""
             validation?.cancel()
         }
+    }
+}
+
+enum PremiumModel: String {
+    case flash = "eleven_flash_v2_5"
+    case multilingual = "eleven_multilingual_v2"
+}
+
+private struct ProviderVoiceSettings: View {
+    @AppStorage("premium.voiceID") private var voiceID = ""
+    @AppStorage("premium.model") private var model = PremiumModel.flash
+
+    var body: some View {
+        TextField("Provider voice ID", text: $voiceID)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        Picker("Model", selection: $model) {
+            Text("Flash v2.5").tag(PremiumModel.flash)
+            Text("Multilingual v2").tag(PremiumModel.multilingual)
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("premium.model")
     }
 }

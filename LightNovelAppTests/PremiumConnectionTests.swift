@@ -6,20 +6,28 @@ final class PremiumConnectionTests: XCTestCase {
     private final class Vault: PremiumKeyVault {
         var saved: String?
         var fails = false
+        var permission = false
 
-        func read() throws -> String? {
+        func storedCloudTextPermission() throws -> Bool? {
             if fails { throw PremiumConnectionError.storage }
-            return saved
+            return saved == nil ? nil : permission
         }
 
         func save(_ key: String) throws {
             if fails { throw PremiumConnectionError.storage }
             saved = key
+            permission = false
+        }
+
+        func setCloudTextAllowed(_ allowed: Bool) throws {
+            guard saved != nil, !fails else { throw PremiumConnectionError.storage }
+            permission = allowed
         }
 
         func remove() throws {
             if fails { throw PremiumConnectionError.storage }
             saved = nil
+            permission = false
         }
     }
 
@@ -63,6 +71,33 @@ final class PremiumConnectionTests: XCTestCase {
         XCTAssertThrowsError(try connection.disconnect())
         XCTAssertEqual(connection.status, .connected)
         XCTAssertEqual(vault.saved, "fixture")
+    }
+
+    func testCloudTextPermissionRequiresAKeyAndIsRevokedOnDisconnect() async throws {
+        let vault = Vault()
+        let connection = PremiumConnection(vault: vault) { _ in }
+        XCTAssertThrowsError(try connection.setCloudTextAllowed(true))
+        try await connection.connect("fixture")
+        XCTAssertFalse(connection.allowsCloudText)
+        try connection.setCloudTextAllowed(true)
+        let reopened = PremiumConnection(vault: vault) { _ in }
+        XCTAssertTrue(reopened.allowsCloudText)
+        try reopened.setCloudTextAllowed(false)
+        connection.refresh()
+        XCTAssertFalse(connection.allowsCloudText)
+        try connection.setCloudTextAllowed(true)
+        vault.fails = true
+        XCTAssertThrowsError(try connection.setCloudTextAllowed(false))
+        XCTAssertEqual(connection.status, .storageUnavailable)
+        XCTAssertTrue(vault.permission)
+        vault.fails = false
+        connection.refresh()
+        XCTAssertTrue(connection.allowsCloudText)
+        try connection.disconnect()
+        XCTAssertFalse(connection.allowsCloudText)
+        try await connection.connect("replacement")
+        XCTAssertFalse(connection.allowsCloudText)
+        XCTAssertFalse(vault.permission)
     }
 
     func testAlreadyCanceledTaskDoesNotStartValidation() async throws {
