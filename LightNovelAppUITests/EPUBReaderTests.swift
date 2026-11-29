@@ -993,8 +993,11 @@ final class EPUBReaderTests: XCTestCase {
         func choose(_ control: String) {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
-            if control == "reader.textOnly" { app.buttons["reader.layout"].tap() }
             app.buttons[control].tap()
+        }
+        func choosePresentation(_ title: String) {
+            choose("reader.layout")
+            app.buttons[title].tap()
         }
         let firstFigure = app.webViews.images["Harbor ropes"].firstMatch
         XCTAssertTrue(firstFigure.waitForExistence(timeout: 15))
@@ -1004,16 +1007,16 @@ final class EPUBReaderTests: XCTestCase {
         field.typeText("ferry departs\n")
         app.buttons["find.passage.1"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        choose("reader.textOnly")
+        choosePresentation("Text only")
         XCTAssertTrue(firstFigure.waitForNonExistence(timeout: 10))
         choose("The morning ticket")
         let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded")).firstMatch
         XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         let secondFigure = app.webViews.images["A lantern at the ferry landing."].firstMatch
         XCTAssertFalse(secondFigure.exists)
-        choose("reader.textOnly")
+        choosePresentation("Show page illustrations")
         XCTAssertTrue(secondFigure.waitForExistence(timeout: 10))
-        choose("reader.textOnly")
+        choosePresentation("Text only")
         XCTAssertTrue(secondFigure.waitForNonExistence(timeout: 10))
         app.buttons["Done"].tap()
         app.buttons["shelf.read"].tap()
