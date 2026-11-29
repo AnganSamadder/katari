@@ -3,17 +3,23 @@ import SwiftUI
 @MainActor @Observable final class ArtPanelState {
     var route = ArtRoute.latest
     var returnTo = ArtRoute.latest
-    var listPosition: String?
+    var inspectedListRow: String?
     var zoom: CGFloat = 1
 
     func inspect(_ plate: ReachedArtwork.Plate) {
+        if route == .list { inspectedListRow = plate.id }
         returnTo = route
         zoom = 1
         route = .inspect(editionID: plate.editionID, id: plate.id)
     }
 
     func back() {
-        if case .inspect = route { route = returnTo } else { route = .latest }
+        if case .inspect = route {
+            route = returnTo
+        } else {
+            route = .latest
+            inspectedListRow = nil
+        }
         zoom = 1
     }
 }
@@ -93,41 +99,43 @@ struct ArtPanel: View {
     }
 
     private func list(_ plates: [ReachedArtwork.Plate]) -> some View {
-        @Bindable var state = state
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Button("Back", systemImage: "chevron.backward") { state.back() }
                 .frame(minHeight: 44)
                 .padding(.horizontal)
             Text("Reached illustrations").font(.headline).accessibilityAddTraits(.isHeader)
                 .padding(.horizontal)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(plates.enumerated(), id: \.element.id) { index, plate in
-                        Button {
-                            state.inspect(plate)
-                        } label: {
-                            HStack {
-                                Text("Illustration \(index + 1)")
-                                    .font(.subheadline.weight(.medium))
-                                if !plate.alt.isEmpty {
-                                    Text(verbatim: plate.alt).foregroundStyle(.secondary)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(plates.enumerated(), id: \.element.id) { index, plate in
+                            Button {
+                                state.inspect(plate)
+                            } label: {
+                                HStack {
+                                    Text("Illustration \(index + 1)")
+                                        .font(.subheadline.weight(.medium))
+                                    if !plate.alt.isEmpty {
+                                        Text(verbatim: plate.alt).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.forward").accessibilityHidden(true)
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.forward").accessibilityHidden(true)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .bottom) { Divider() }
+                            .id(plate.id)
                         }
-                        .buttonStyle(.plain)
-                        .overlay(alignment: .bottom) { Divider() }
-                        .id(plate.id)
                     }
+                    .padding(.horizontal)
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal)
+                .accessibilityIdentifier("illustrations.list")
+                .onAppear {
+                    if let row = state.inspectedListRow { proxy.scrollTo(row, anchor: .center) }
+                }
             }
-            .scrollPosition(id: $state.listPosition)
-            .accessibilityIdentifier("illustrations.list")
         }
     }
 

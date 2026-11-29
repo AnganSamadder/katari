@@ -1758,7 +1758,7 @@ extension EPUBImportTests {
             <figure><img role="doc-cover" src="../Images/landing.jpg" alt="Jacket portrait"/></figure>
             <figure role="doc-cover img"><img src="../Images/landing.jpg" alt="Reverse jacket"/></figure>
             <section ops:type="cover"><figure><img src="../Images/landing.jpg" alt="Slipcase"/></figure></section>
-            <figure id="poster"><img src="../Images/landing.jpg" alt="Poster jacket"/></figure>
+            <figure><a id="poster"></a><img src="../Images/landing.jpg" alt="Poster jacket"/></figure>
             <figure><svg aria-label="Foldout jacket"><image role="doc-cover" href="../Images/landing.jpg"/></svg></figure>
             <figure><svg aria-label="Harbor jacket"><image id="jacket-art" href="../Images/landing.jpg"/></svg></figure>
             <figure><svg role="img presentation" aria-label="The boat landing"><image href="../Images/landing.jpg"/></svg></figure>

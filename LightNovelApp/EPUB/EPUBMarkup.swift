@@ -29,6 +29,11 @@ final class EPUBElement {
         roles.contains("doc-cover") || roles.first == "presentation" || roles.first == "none"
     }
 
+    var startsFigure: Bool {
+        name == "figure" || epubTypes.contains("z3998:illustration") ||
+            (attributes["class"] ?? "").lowercased().split { !$0.isLetter }.contains { ["illustration", "plate", "figure"].contains($0) }
+    }
+
     var elements: [EPUBElement] {
         children.compactMap { if case let .element(node) = $0 { return node }; return nil }
     }

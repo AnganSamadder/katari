@@ -117,11 +117,16 @@ final class EPUBTimeline {
     func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
                front: Bool, coverFiles: Set<String>, excludedIDs: Set<String> = []) throws {
         var ids: [String: Int] = [:]
-        func countIDs(_ node: EPUBElement) {
-            if let id = node.attributes["id"] { ids[id, default: 0] += 1 }
-            for child in node.elements { countIDs(child) }
+        var excludedFigures: Set<ObjectIdentifier> = []
+        func indexIDs(_ node: EPUBElement, enclosingFigure: EPUBElement?) {
+            let figure = node.startsFigure ? node : enclosingFigure
+            if let id = node.attributes["id"] {
+                ids[id, default: 0] += 1
+                if excludedIDs.contains(id), let figure { excludedFigures.insert(ObjectIdentifier(figure)) }
+            }
+            for child in node.elements { indexIDs(child, enclosingFigure: figure) }
         }
-        countIDs(body)
+        indexIDs(body, enclosingFigure: nil)
         let tokenizer = NLTokenizer(unit: .sentence)
         tokenizer.setLanguage(NLLanguage(rawValue: String(language.split(separator: "-").first ?? "und")))
         var position = 0
@@ -217,9 +222,8 @@ final class EPUBTimeline {
             let visible = speak && !isTitle && node.attributes["aria-hidden"]?.lowercased() != "true"
             let types = node.epubTypes
             let classes = Set((node.attributes["class"] ?? "").lowercased().split { !$0.isLetter })
-            let isFigure = figure || node.name == "figure" || types.contains("z3998:illustration")
-                || !classes.isDisjoint(with: ["illustration", "plate", "figure"])
-            let omitArt = excluded || node.attributes["id"].map(excludedIDs.contains) == true
+            let isFigure = figure || node.startsFigure
+            let omitArt = excluded || excludedFigures.contains(ObjectIdentifier(node)) || node.attributes["id"].map(excludedIDs.contains) == true
                 || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
                 || !types.isDisjoint(with: ["cover","frontmatter","titlepage","toc","loi","backmatter","copyright-page"])
                 || node.excludesArtworkByRole || !visible || node.name == "nav"
