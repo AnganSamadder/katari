@@ -50,6 +50,9 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         details.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Request 1")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "per 1,000 characters")).firstMatch.exists)
+        let budget = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Remaining local budget: USD")).firstMatch
+        if !budget.isHittable { app.swipeUp() }
+        XCTAssertTrue(budget.exists)
         quote.buttons["Done"].tap()
         app.buttons["Done"].tap()
 
