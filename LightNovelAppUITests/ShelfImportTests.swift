@@ -1,6 +1,39 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testAboutShowsAppVersionAndBundledLicenses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let name = app.label
+        let about = app.buttons["About \(name)"]
+        if !about.isHittable { app.swipeUp() }
+        about.tap()
+        let page = app.navigationBars["About"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[name].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"Version [0-9]+(\.[0-9]+){0,2}"#)).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The Lantern Ferry")).firstMatch.exists)
+        app.buttons["Open-source licenses"].tap()
+        let licenses = app.navigationBars["Licenses"]
+        XCTAssertTrue(licenses.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["CryptoSwift"].isHittable)
+        let copyright = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Marcin Krzyżanowski")).firstMatch
+        XCTAssertTrue(copyright.isHittable)
+        let nextPackage = app.staticTexts["DifferenceKit"]
+        for _ in 0..<6 where !nextPackage.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        XCTAssertTrue(nextPackage.isHittable)
+        licenses.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        page.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+    }
+
     @MainActor func testPrivacyInstructionsLeadToRemovalAndPreserveSourceEPUB() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
