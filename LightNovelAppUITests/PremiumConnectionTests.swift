@@ -68,7 +68,13 @@ final class PremiumConnectionSettingsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Key connected"].waitForExistence(timeout: 10))
         if !consent.isHittable { app.swipeUp() }
         XCTAssertEqual(consent.value as? String, "0")
-        consent.tap()
+        XCTAssertTrue(consent.isEnabled)
+        let thumb = consent.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        thumb.tap()
+        XCTAssertEqual(consent.value as? String, "1")
+        thumb.tap()
+        XCTAssertEqual(consent.value as? String, "0")
+        thumb.tap()
         XCTAssertEqual(consent.value as? String, "1")
         let disconnect = app.buttons["Disconnect"]
         if !disconnect.isHittable { app.swipeDown() }
