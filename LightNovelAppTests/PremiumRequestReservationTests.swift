@@ -166,6 +166,46 @@ final class PremiumRequestReservationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
+    @MainActor func testChangedLedgerSurvivesAStaleReservation() async throws {
+        let file = try file(), book = edition(), approved = try await quote(book)
+        let replacement = Data(#"{"consent":false,"retain":true,"spent":80,"attempts":["earlier"]}"#.utf8)
+        var checks = 0
+        do {
+            _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
+                                                                   checkAuthorization: {
+                checks += 1
+                if checks == 2 { try replacement.write(to: file, options: .atomic) }
+            }) { _ in Self.unexpectedDispatch("Dispatched against a replaced ledger") }
+            XCTFail("Expected stale reservation")
+        } catch PremiumReservationError.stale {}
+        XCTAssertEqual(try Data(contentsOf: file), replacement)
+    }
+
+    func testCancellingCallerCancelsStartedOperationAndLeavesReservation() async throws {
+        let file = try file(), book = edition(), approved = try await quote(book)
+        let (starts, started) = AsyncStream<Void>.makeStream()
+        let caller = Task {
+            defer { started.finish() }
+            return try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
+                                                                      checkAuthorization: {}) { _ in
+                started.yield(())
+                return Task {
+                    try await Task.sleep(for: .seconds(5))
+                    XCTFail("Started operation did not receive caller cancellation")
+                }
+            }
+        }
+        var iterator = starts.makeAsyncIterator()
+        let didStart: Void? = await iterator.next()
+        XCTAssertNotNil(didStart)
+        caller.cancel()
+        do { _ = try await caller.value; XCTFail("Expected cancellation") }
+        catch is CancellationError {}
+        let balance = await PremiumLocalBudget.read(from: file)
+        XCTAssertEqual(balance, .available(microdollars: 1_000_000 - approved.microdollars,
+                                           history: .init(attempts: Set(approved.requestIDs))))
+    }
+
     func testPermissionLossAfterReservationReleasesBeforeDispatch() async throws {
         let file = try file(), book = edition(), approved = try await quote(book)
         do {
