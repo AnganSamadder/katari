@@ -1,0 +1,37 @@
+import SwiftUI
+
+struct ShelfSettings: View {
+    @AppStorage("audio.rate") private var storedRate = 1.0
+    @AppStorage("audio.private") private var privateLockScreen = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let rate = PlaybackCoordinator.boundedRate(storedRate) ?? 1
+        let presets = PlaybackCoordinator.speedPresets
+        // Preserve a previously stored speed between presets until the reader chooses another.
+        let choices = presets.contains(rate) ? presets : (presets + [rate]).sorted()
+        NavigationStack {
+            Form {
+                NavigationLink("Appearance and reading") {
+                    ReadingSettings { dismiss() }
+                }
+                Section("Narration") {
+                    Picker("Default speech rate", selection: Binding(get: { rate }, set: { storedRate = $0 })) {
+                        ForEach(choices, id: \.self) { value in
+                            Text("\(value.formatted())×").tag(value)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("settings.speech-rate")
+                }
+                Section("Privacy") {
+                    Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
+                        .accessibilityIdentifier("settings.private-lock-screen")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}

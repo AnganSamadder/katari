@@ -19,10 +19,10 @@ struct ReadingPreferences: DynamicProperty {
 }
 
 struct ReadingSettings: View {
+    let close: () -> Void
     private var preferences = ReadingPreferences()
     @ScaledMetric(relativeTo: .body) private var previewSize = 18.0
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let palette = preferences.theme.colors(darkSystem: colorScheme == .dark)
@@ -69,6 +69,6 @@ struct ReadingSettings: View {
         }
         .navigationTitle("Appearance and reading")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
     }
 }

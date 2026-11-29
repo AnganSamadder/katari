@@ -321,7 +321,7 @@ struct NarrationSpeedMenu: View {
     var body: some View {
         Menu("Speed · \(player.rate.formatted())×") {
             Picker("Narration speed", selection: Binding(get: { player.rate }, set: player.setRate)) {
-                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+                ForEach(PlaybackCoordinator.speedPresets, id: \.self) { rate in
                     Text("\(rate.formatted())×").tag(rate)
                 }
             }

@@ -10,6 +10,7 @@ final class ShelfImportTests: XCTestCase {
         func openSettings() {
             XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 15))
             settings.tap()
+            app.buttons["Appearance and reading"].tap()
             XCTAssertTrue(app.navigationBars["Appearance and reading"].waitForExistence(timeout: 10))
         }
         openSettings()
