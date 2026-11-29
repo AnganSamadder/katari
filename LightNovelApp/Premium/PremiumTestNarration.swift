@@ -11,7 +11,7 @@ enum PremiumTestNarration {
         }
         return try await connection.duringNarration {
             try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: PremiumEnvironment.budgetURL,
-                                                       checkAuthorization: checkSelection) { chunk in
+                                                       cache: connection.sessionAudio, checkAuthorization: checkSelection) { chunk in
                 didStart()
                 return Task { try await response(for: chunk) }
             }

@@ -19,7 +19,7 @@ actor PremiumRequestReservations {
     /// This keeps the last permission check and the start in one uninterrupted actor turn.
     /// A response or ambiguous failure keeps the attempt on disk, including after cancellation or relaunch.
     func submit<Response: Sendable>(
-        approved: PremiumChapterQuote, edition: Edition, ledger: URL,
+        approved: PremiumChapterQuote, edition: Edition, ledger: URL, pinned: [String: Response] = [:],
         checkAuthorization: @MainActor @Sendable () throws -> Void,
         startDispatch: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Response, Error>
     ) async throws -> [Response] {
@@ -34,8 +34,10 @@ actor PremiumRequestReservations {
         guard case let .available(remaining, history) = try PremiumLocalBudget.decoded(snapshot) else {
             throw PremiumReservationError.storage
         }
+        guard Set(pinned.keys) == approved.cachedRequestIDs else { throw PremiumReservationError.stale }
         let current = try await PremiumChapterQuote.estimate(edition: edition, position: approved.passages.lowerBound,
-                                                             voice: approved.voice, model: approved.model, history: history)
+                                                             voice: approved.voice, model: approved.model, history: history,
+                                                             cachedRequestIDs: approved.cachedRequestIDs)
         guard !current.hasRecordedAttempt else { throw PremiumReservationError.previousAttempt }
         // Swift String equality permits different UTF-8 representations. Bind approval to the exact provider payloads.
         let requestIDs = approved.requestIDs
@@ -46,6 +48,10 @@ actor PremiumRequestReservations {
         for (chunk, id) in zip(approved.chunks, requestIDs) {
             try Task.checkCancellation()
             try await checkAuthorization()
+            if let hit = pinned[id] {
+                responses.append(hit)
+                continue
+            }
             let cost = chunk.characters * approved.model.microdollarsPerCharacter
             snapshot = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: true)
             let operation: Task<Response, Error>
