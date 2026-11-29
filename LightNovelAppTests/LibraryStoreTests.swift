@@ -139,6 +139,63 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedBookRemovalPreservesSavedStateAndPlaybackUntilRetry() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var rejectSave = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if rejectSave { throw CocoaError(.fileWriteOutOfSpace) }
+            try context.save()
+        }, prepare: Self.prepare)
+        let ferry = try await store.importBook(source("Ferry")).edition
+        let harbor = try await store.importBook(source("Harbor")).edition
+        let files = store.files(for: ferry)
+        let session = BookPlaybackSession()
+        defer { session.close() }
+        store.markOpened(ferry)
+        let player = session.prepare(ferry, store: store, privateLockScreen: true)
+        XCTAssertTrue(player.seek(to: 1))
+        player.setSleep(minutes: 15)
+        let timer = try XCTUnwrap(player.sleepTimer)
+        let system = try XCTUnwrap(player.system)
+        let generation = player.generation
+        store.toggleBookmark(1, in: ferry)
+        store.setVoice("ferry-voice", in: ferry)
+        try store.saveCollection(nil, name: "Favorites")
+        let collection = try XCTUnwrap(store.collections.first)
+        store.toggleMembership(ferry, in: collection)
+        store.toggleMembership(harbor, in: collection)
+
+        rejectSave = true
+        XCTAssertThrowsError(try session.removeBook(ferry, from: store))
+        XCTAssertTrue(session.player === player)
+        XCTAssertTrue(player.system === system)
+        XCTAssertEqual(player.generation, generation, "Failed removal must leave the playback output untouched")
+        XCTAssertEqual(player.sleepTimer, timer)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(Set(collection.editionIDs), [ferry.id, harbor.id])
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.currentShelfBook?.id, ferry.id)
+        XCTAssertEqual(reopened.position(in: ferry), 1)
+        XCTAssertEqual(reopened.bookmarks(in: ferry), [1])
+        XCTAssertEqual(reopened.voice(in: ferry), "ferry-voice")
+        XCTAssertEqual(Set(try XCTUnwrap(reopened.collections.first).editionIDs), [ferry.id, harbor.id])
+        XCTAssertEqual(try Data(contentsOf: files.original), Data("Ferry".utf8))
+        XCTAssertEqual(try Data(contentsOf: files.rendition), Data("Ferry".utf8))
+
+        rejectSave = false
+        try session.removeBook(ferry, from: store)
+        XCTAssertNil(session.player)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(system.perform(.next), .noActionableNowPlayingItem)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
+        let remaining = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(remaining.editions, [harbor])
+        XCTAssertEqual(remaining.collections.first?.editionIDs, [harbor.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: remaining.files(for: harbor).original.path))
+    }
+
+    @MainActor
     func testShelfPreviewUsesTheCurrentBookOrCommittedProgress() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

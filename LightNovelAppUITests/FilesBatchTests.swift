@@ -50,9 +50,11 @@ final class FilesBatchTests: XCTestCase {
         let details = app.navigationBars["The Lantern Ferry"]
         XCTAssertTrue(details.waitForExistence(timeout: 10))
         let remove = app.buttons["Remove Book"]
-        if !remove.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !remove.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        }
         remove.tap()
-        let confirm = app.sheets["Remove The Lantern Ferry?"].buttons["Remove Book"]
+        let confirm = app.alerts["Remove The Lantern Ferry?"].buttons["Remove Book"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
         let englishRow = row("The Lantern Ferry", in: app)

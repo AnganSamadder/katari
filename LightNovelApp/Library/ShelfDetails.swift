@@ -78,8 +78,7 @@ struct BookDetails: View {
                 author = store.author(for: edition)
                 series = store.series(for: edition)
             }
-            .confirmationDialog("Remove \(store.title(for: edition))?", isPresented: $confirmRemoval,
-                                titleVisibility: .visible) {
+            .alert("Remove \(store.title(for: edition))?", isPresented: $confirmRemoval) {
                 Button("Remove Book", role: .destructive) {
                     do { try remove() }
                     catch { self.error = "The book could not be removed. Please try again." }

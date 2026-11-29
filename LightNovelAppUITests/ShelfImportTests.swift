@@ -70,9 +70,11 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.tap()
         let remove = app.buttons["Remove Book"]
-        if !remove.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !remove.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        }
         remove.tap()
-        let confirm = app.sheets["Remove The Lantern Ferry?"].buttons.matching(identifier: "Remove Book").firstMatch
+        let confirm = app.alerts["Remove The Lantern Ferry?"].buttons["Remove Book"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["Your first book"].waitForExistence(timeout: 10))
@@ -80,6 +82,75 @@ final class ShelfImportTests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.staticTexts["Your first book"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testCancelingRemovalInLandscapeKeepsTheBookmarkedPassage() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+
+        app.buttons["shelf.read"].tap()
+        let contents = app.buttons["reader.chapters"]
+        XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        contents.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("blue stamp\n")
+        let quote = "A neat blue stamp marked the return crossing."
+        let match = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "find.passage.", quote)
+        let result = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+
+        let visible = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", quote)).firstMatch
+        XCTAssertTrue(visible.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        contents.tap()
+        app.buttons["Bookmarks"].tap()
+        app.buttons["bookmarks.add"].tap()
+        let saved = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "bookmarks.passage.", quote)
+        let bookmark = app.buttons.matching(saved).firstMatch
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
+        let bookmarks = app.navigationBars["Bookmarks"]
+        bookmarks.buttons["Done"].tap()
+        XCTAssertTrue(bookmarks.waitForNonExistence(timeout: 8))
+        app.buttons["Done"].tap()
+        let savedPassage = app.staticTexts["shelf.savedPassage"]
+        XCTAssertTrue(savedPassage.wait(for: \.label, toEqual: quote, timeout: 10))
+        app.buttons["shelf.book-details"].tap()
+
+        device.orientation = .landscapeRight
+        let remove = app.buttons["Remove Book"]
+        XCTAssertTrue(app.navigationBars["The Lantern Ferry"].waitForExistence(timeout: 8))
+        for _ in 0..<8 where !remove.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        }
+        remove.tap()
+        let confirmation = app.alerts["Remove The Lantern Ferry?"]
+        let cancel = confirmation.buttons["Cancel"]
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        cancel.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 8))
+        device.orientation = .portrait
+        app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(savedPassage.wait(for: \.label, toEqual: quote, timeout: 15))
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(visible.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        contents.tap()
+        app.buttons["Bookmarks"].tap()
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
     }
 
     @MainActor func testReaderHelpOpensFromSettingsAndReturnsToShelf() {
