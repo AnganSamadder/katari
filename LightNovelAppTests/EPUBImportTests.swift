@@ -1826,6 +1826,7 @@ extension EPUBImportTests {
             .replacingOccurrences(of: #"<itemref idref="two"/>"#, with: #"<itemref idref="map"/><itemref idref="two"/>"#)
         let interlude = """
             <html><body><figure><img src="../Images/landing.jpg" alt="Inner harbor"/></figure>
+            <figure><img src="../Images/landing.jpg" alt="Harbor wall"/></figure>
             <div style="height:2200px"></div><figure><img src="../Images/landing.jpg" alt="Outer harbor"/></figure></body></html>
             """
         let longSentence = "The ferry " + String(repeating: "crossed the water and ", count: 50) + "reached the shore."
@@ -1900,8 +1901,15 @@ extension EPUBImportTests {
                      return r && r.top < innerHeight && r.bottom > 0 ? window.readium.link.href : ''; })()
             """).get() as? String
         XCTAssertEqual(shown, plate.figureHref)
-        // The companion stays open. Repeating the action on an aligned figure must keep the first return.
+        // The companion stays open. Repeating the action or visiting another plate keeps the first return.
         await book.openFigure(plate, in: edition, store: store)
+        let wall = try XCTUnwrap(ReachedArtwork(edition: edition, position: start).plates.first { $0.alt == "Harbor wall" })
+        await book.openFigure(wall, in: edition, store: store)
+        let wallVisible = try await reader.evaluateJavaScript("""
+            (() => { const box = document.querySelector('img[alt="Harbor wall"]').getBoundingClientRect();
+                     return box.top < innerHeight && box.bottom > 0; })()
+            """).get()
+        XCTAssertEqual(wallVisible as? Bool, true)
         XCTAssertNil(book.notice)
         XCTAssertEqual(store.position(in: edition), start)
         await book.jumpBack(in: edition, store: store)
