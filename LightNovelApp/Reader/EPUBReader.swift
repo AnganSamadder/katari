@@ -26,6 +26,9 @@ struct EPUBReader: View {
 
     @AppStorage("reading.layout") private var layoutPreference = ReaderLayoutPreference.automatic
     @State private var companion = ReaderCompanionSelection()
+    @State private var showingNightstand = false
+    @AccessibilityFocusState private var nightstandButtonFocused: Bool
+    @State private var restoreNightstandFocus = false
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
     private var presentedCompanion: ReaderCompanionSelection {
@@ -291,25 +294,38 @@ struct EPUBReader: View {
             let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: mode == .artOnly ? .single : layoutPreference)
             let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference, textOnly: textOnly)
             let closePanel = { closeCompanion(in: layout.placement) }
-            ReaderCompanionPanes(layout: layout, selection: inline) {
-                reader(inline: inline, closePanel: closePanel)
-            } companion: {
-                if inline == .audio {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            Button("Close audio controls", systemImage: "xmark", action: closePanel)
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .padding(.horizontal)
-                        audioControls
+            Group {
+                if showingNightstand, let player = book.player {
+                    let safePane = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: .single)
+                    NightstandView(title: store.title(for: edition), player: player, onPlay: book.followAudio) {
+                        restoreNightstandFocus = true
+                        showingNightstand = false
+                        if mode != .artOnly { book.restorePageFollow(resume: true) }
                     }
+                    .padding(safePane.singlePaneInsets)
+                    .background(Color.black.ignoresSafeArea())
                 } else {
-                    IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, presentation: .companion(close: closePanel)) { plate in
-                        Task { await showFigure(plate) }
+                    ReaderCompanionPanes(layout: layout, selection: inline) {
+                        reader(inline: inline, closePanel: closePanel)
+                    } companion: {
+                        if inline == .audio {
+                            VStack(spacing: 0) {
+                                HStack {
+                                    Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    Button("Close audio controls", systemImage: "xmark", action: closePanel)
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .padding(.horizontal)
+                                audioControls
+                            }
+                        } else {
+                            IllustrationsView(edition: edition, store: store, state: artState,
+                                              canGoToFigure: canBrowse, presentation: .companion(close: closePanel)) { plate in
+                                Task { await showFigure(plate) }
+                            }
+                        }
                     }
                 }
             }
@@ -414,7 +430,7 @@ struct EPUBReader: View {
             }
         }
         .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
-        .interactiveDismissDisabled(book.savingPlace)
+        .interactiveDismissDisabled(book.savingPlace || showingNightstand)
         .onChange(of: book.savingPlace) { _, saving in
             if !saving && dismissAfterSave {
                 dismissAfterSave = false
@@ -443,6 +459,19 @@ struct EPUBReader: View {
                         }
                         .buttonStyle(.bordered)
                     }
+                    Button("Nightstand", systemImage: "moon.fill") {
+                        book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
+                        if mode != .artOnly { book.suspendPageFollow() }
+                        companion.requested = .audio
+                        showingNightstand = true
+                    }
+                    .accessibilityFocused($nightstandButtonFocused)
+                    .onAppear {
+                        if restoreNightstandFocus {
+                            restoreNightstandFocus = false
+                            nightstandButtonFocused = true
+                        }
+                    }
                     Text(edition.passages[position].anchor.quote).font(.body).fontDesign(.serif)
                 }
                 .disabled(!canBrowse || book.follow.jumpingChapter)
@@ -453,7 +482,7 @@ struct EPUBReader: View {
     }
 
     private var otherReaderModal: Bool {
-        editingText != nil || showingContents || passageList != nil || book.notice != nil
+        showingNightstand || editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
@@ -1273,12 +1302,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
         if player?.isPlaying == true { followAudio() }
     }
 
+    func preparePlayer(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+        guard player == nil else { return }
+        let session = PlaybackCoordinator(edition: edition, store: store)
+        session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
+        player = session
+    }
+
     private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
-        if player == nil {
-            let session = PlaybackCoordinator(edition: edition, store: store)
-            session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
-            player = session
-        }
+        preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
         player?.play()
     }
 

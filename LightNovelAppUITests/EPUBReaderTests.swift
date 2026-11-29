@@ -561,6 +561,103 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.label, "Pause")
     }
 
+    @MainActor func testReaderNightstandReturnsToTheInspectedArtOnlyPlate() async throws {
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The ferry departs.</p>
+            """)
+        let options = app.buttons["reader.chapters"]
+        func choose(_ item: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons[item].tap()
+        }
+        choose("Find in book")
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        choose("reader.layout")
+        app.buttons["Art only"].tap()
+        let inspect = app.buttons["Inspect"]
+        XCTAssertTrue(inspect.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        inspect.tap()
+        let zoom = app.buttons["Zoom in"]
+        XCTAssertTrue(zoom.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        zoom.tap()
+        app.buttons["Audio controls"].tap()
+        app.buttons["Nightstand"].tap()
+        let screen = app.scrollViews["nightstand.scroll"]
+        XCTAssertTrue(screen.buttons["player.toggle"].wait(for: \.label, toEqual: "Play", timeout: 10))
+        screen.buttons["Exit nightstand"].tap()
+        let audio = app.navigationBars["Audio controls"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 2 of "))
+        audio.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Zoom out"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["Go to figure"].isHittable)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+    }
+
+    @MainActor func testReaderNightstandKeepsPlaybackAndTimerAcrossRotation() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        let enter = app.buttons["Nightstand"]
+        XCTAssertTrue(enter.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        enter.tap()
+        let screen = app.scrollViews["nightstand.scroll"]
+        let toggle = screen.buttons["player.toggle"]
+        let timer = screen.buttons["player.sleep"]
+        let exit = screen.buttons["Exit nightstand"]
+        func reveal(_ control: XCUIElement) {
+            for _ in 0..<4 where !control.isHittable { screen.swipeUp() }
+            XCTAssertTrue(control.isHittable)
+        }
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 15))
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        timer.tap()
+        let fiveMinutes = screen.buttons["5 minutes"]
+        reveal(fiveMinutes)
+        fiveMinutes.tap()
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(screen.waitForExistence(timeout: 10))
+        reveal(timer)
+        XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
+        reveal(exit)
+        exit.tap()
+
+        let position = app.staticTexts["reader.audio.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 15))
+        XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
+        let sharedToggle = app.buttons["player.toggle"]
+        XCTAssertTrue(sharedToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue(app.buttons["player.sleep"].label.contains("5 min"))
+        let controls = app.scrollViews.containing(.button, identifier: "Nightstand").firstMatch
+        for _ in 0..<3 where !enter.isHittable { controls.swipeUp() }
+        enter.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Play")
+        device.orientation = .portrait
+        reveal(exit)
+        exit.tap()
+        XCTAssertTrue(app.navigationBars["Audio controls"].waitForExistence(timeout: 10))
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Resume", timeout: 10))
+        XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
+    }
+
     @MainActor func testNightstandSharesPlaybackAndTimerInAShortWindow() async throws {
         let app = try await openMarkerReader(markerCount: 3, longFirstMarker: true)
         XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))

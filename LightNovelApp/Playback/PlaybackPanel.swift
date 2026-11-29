@@ -19,7 +19,9 @@ struct PlaybackPanel: View {
             else { listenPanel }
         }
         .fullScreenCover(isPresented: $showingNightstand, onDismiss: { nightstandButtonFocused = true }) {
-            if let player { nightstand(for: player) }
+            if let player {
+                NightstandView(title: store.title(for: edition), player: player) { showingNightstand = false }
+            }
         }
         .onAppear {
             guard player == nil else { return }
@@ -127,14 +129,21 @@ struct PlaybackPanel: View {
         Button("Device voice") { choosingVoice = true }
             .frame(minHeight: 44)
     }
+}
 
-    private func nightstand(for player: PlaybackCoordinator) -> some View {
+struct NightstandView: View {
+    let title: String
+    let player: PlaybackCoordinator
+    var onPlay: () -> Void = {}
+    let exit: () -> Void
+
+    var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                Text(store.title(for: edition))
+                Text(title)
                     .font(.title2)
                     .multilineTextAlignment(.center)
-                PlaybackToggle(player: player)
+                PlaybackToggle(player: player, onNavigate: onPlay)
                     .font(.largeTitle)
                     .controlSize(.extraLarge)
                     .buttonStyle(.borderedProminent)
@@ -145,9 +154,7 @@ struct PlaybackPanel: View {
                         .multilineTextAlignment(.center)
                 }
                 SleepTimerMenu(player: player, inline: true)
-                Button {
-                    showingNightstand = false
-                } label: {
+                Button(action: exit) {
                     Text("Exit nightstand")
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
