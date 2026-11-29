@@ -459,11 +459,15 @@ struct EPUBReader: View {
                         }
                         .buttonStyle(.bordered)
                     }
-                    Button("Nightstand", systemImage: "moon.fill") {
+                    Button {
                         book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
                         if mode != .artOnly { book.suspendPageFollow() }
                         companion.requested = .audio
                         showingNightstand = true
+                    } label: {
+                        Label("Nightstand", systemImage: "moon.fill")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityFocused($nightstandButtonFocused)
                     .onAppear {

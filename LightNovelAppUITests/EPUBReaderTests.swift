@@ -610,14 +610,27 @@ final class EPUBReaderTests: XCTestCase {
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
+        app.buttons["The morning ticket"].tap()
+        let browsed = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded")).firstMatch
+        XCTAssertTrue(browsed.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        options.tap()
         app.buttons["Audio controls"].tap()
         let enter = app.buttons["Nightstand"]
         XCTAssertTrue(enter.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertGreaterThanOrEqual(enter.frame.height, 44)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
         let toggle = screen.buttons["player.toggle"]
         let timer = screen.buttons["player.sleep"]
         let exit = screen.buttons["Exit nightstand"]
+        func rotate(to orientation: UIDeviceOrientation) async {
+            device.orientation = orientation
+            let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = screen.frame
+                return !frame.isEmpty && (frame.width > frame.height) == orientation.isLandscape
+            }, object: nil)
+            await fulfillment(of: [laidOut], timeout: 10)
+        }
         func reveal(_ control: XCUIElement) {
             for _ in 0..<4 where !control.isHittable { screen.swipeUp() }
             XCTAssertTrue(control.isHittable)
@@ -630,13 +643,15 @@ final class EPUBReaderTests: XCTestCase {
         let fiveMinutes = screen.buttons["5 minutes"]
         reveal(fiveMinutes)
         fiveMinutes.tap()
-        device.orientation = .landscapeLeft
+        await rotate(to: .landscapeLeft)
         XCTAssertTrue(screen.waitForExistence(timeout: 10))
         reveal(timer)
         XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
         reveal(exit)
         exit.tap()
 
+        XCTAssertTrue(app.buttons["Close audio controls"].wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(app.navigationBars["Audio controls"].exists)
         let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 15))
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
@@ -649,13 +664,14 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
         XCTAssertEqual(toggle.label, "Play")
-        device.orientation = .portrait
+        await rotate(to: .portrait)
         reveal(exit)
         exit.tap()
         XCTAssertTrue(app.navigationBars["Audio controls"].waitForExistence(timeout: 10))
         app.navigationBars["Audio controls"].buttons["Done"].tap()
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Resume", timeout: 10))
         XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
+        XCTAssertTrue(browsed.wait(for: \.isHittable, toEqual: true, timeout: 15))
     }
 
     @MainActor func testNightstandSharesPlaybackAndTimerInAShortWindow() async throws {
