@@ -3,6 +3,33 @@ import Observation
 
 enum PlaybackResult { case completed, cancelled, unavailable }
 
+@MainActor @Observable
+final class BookPlaybackSession {
+    private(set) var player: PlaybackCoordinator?
+
+    func existingPlayer(for edition: Edition) -> PlaybackCoordinator? {
+        guard let player, player.edition.id == edition.id,
+              player.edition.renditionVersion == edition.renditionVersion else { return nil }
+        return player
+    }
+
+    func prepare(_ edition: Edition, store: LibraryStore, privateLockScreen: Bool) -> PlaybackCoordinator {
+        if let existing = existingPlayer(for: edition) { return existing }
+        close()
+        let next = PlaybackCoordinator(edition: edition, store: store)
+        next.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
+        player = next
+        return next
+    }
+
+    func close() {
+        player?.close()
+        player = nil
+    }
+
+    isolated deinit { player?.close() }
+}
+
 @MainActor
 protocol PlaybackOutput: AnyObject {
     func activate() throws

@@ -811,15 +811,16 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["End of chapter"].tap()
         XCTAssertEqual(timer.label, "Sleep at chapter end")
         app.buttons["Done"].tap()
+        let shelfToggle = app.buttons["shelf.current-playback"]
+        XCTAssertTrue(shelfToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         app.buttons["shelf.read"].tap()
         XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        listen.tap()
         let readerToggle = app.buttons["reader.toggle"]
         XCTAssertTrue(readerToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         readerToggle.tap()
         let options = app.buttons["reader.chapters"]
         options.tap()
-        XCTAssertEqual(timer.label, "Sleep timer")
+        XCTAssertEqual(timer.label, "Sleep at chapter end")
         timer.tap()
         app.buttons["5 minutes"].tap()
         options.tap()
@@ -827,8 +828,16 @@ final class EPUBReaderTests: XCTestCase {
         timer.tap()
         app.buttons["Turn off timer"].tap()
         XCTAssertEqual(readerToggle.label, "Resume")
-        options.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(shelfToggle.wait(for: \.label, toEqual: "Play", timeout: 10))
+        shelfToggle.tap()
+        XCTAssertTrue(shelfToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.buttons["shelf.listen"].tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         XCTAssertEqual(timer.label, "Sleep timer")
+        toggle.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(shelfToggle.wait(for: \.label, toEqual: "Play", timeout: 10))
     }
 
     @MainActor func testResetPreferencesRequiresConfirmationAndKeepsBookData() async throws {

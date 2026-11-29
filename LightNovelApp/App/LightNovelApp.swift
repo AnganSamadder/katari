@@ -7,6 +7,9 @@ struct LightNovelApp: App {
 
 private struct LibraryRoot: View {
     @State private var store: LibraryStore?
+    @State private var playback = BookPlaybackSession()
+    @AppStorage("audio.private") private var privateLockScreen = true
+    @AppStorage("audio.rate") private var storedRate = 1.0
     @State private var openFailed = false
     @State private var pendingDocuments: [URL] = []
     @State private var incomingMessages: [String] = []
@@ -14,7 +17,7 @@ private struct LibraryRoot: View {
     var body: some View {
         NavigationStack {
             if let store {
-                ShelfView(store: store)
+                ShelfView(store: store, playback: playback)
             } else if openFailed {
                 ContentUnavailableView {
                     Label("Library unavailable", systemImage: "books.vertical")
@@ -28,6 +31,12 @@ private struct LibraryRoot: View {
             }
         }
         .task { if store == nil && !openFailed { load() } }
+        .onPlaybackInterruption { playback.player?.interrupt() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if playback.player?.hasPreview == true { playback.player?.pause() }
+        }
+        .onChange(of: privateLockScreen) { _, value in playback.player?.system?.privateLockScreen = value }
+        .onChange(of: storedRate) { _, value in playback.player?.setRate(value) }
         .task {
             try? await PremiumAudioWorkspace.shared.prepareSession()
             try? await PremiumEnvironment.downloads.recoverInterruptedChanges()
