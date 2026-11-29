@@ -2,11 +2,11 @@
 
 ## Run on an iPhone simulator
 
-Open `LightNovelApp.xcodeproj` in Xcode 27.2 and let Swift Package Manager resolve the pinned dependencies. Select the **LightNovelApp** scheme and an iPhone simulator running iOS 27.1 or later. Choose **Product > Run** to build the Debug configuration and open the Shelf.
+Open `LightNovelApp.xcodeproj` in Xcode 27.2 and let Swift Package Manager resolve the pinned dependencies. Select the **LightNovelApp** scheme and an iPhone simulator running iOS 27.1 or later. The default **Product > Run** builds Debug and opens the Shelf. Use a separate simulator for development if you already have a Release installation with the same bundle identifier.
 
 The generated project and package lock are tracked. If you edit `project.yml`, run `xcodegen generate` from the repository root. With XcodeGen installed, `scripts/preflight.sh` lists the available SDKs, simulator runtimes and scheme destinations.
 
-On the Shelf, **Import EPUB** opens the Files picker. An empty Shelf also offers an English and a Japanese demo. Tap **Done** on the import results, then **Read** to open the book. **Reader options** includes **Find in book**, **Bookmarks** and the publisher’s **Contents** when available. **Listen** on a book with spoken passages starts device narration. Local reading and device voices work without an account. Premium narration requires a separate connection and approval before Katari sends book text.
+On the Shelf, **Import EPUB** opens the Files picker. An empty Shelf also offers an English and a Japanese demo. Tap **Done** on the import results, then **Read** to open the book. **Reader options** includes **Find in book**, **Bookmarks** and the publisher’s **Contents** when available. **Listen** on a book with spoken passages starts device narration. Local reading and device voices work without an account. To send book text for Premium narration, connect a provider key in Shelf Settings, enable **Allow cloud text submission** and approve the chapter estimate.
 
 ## Verify a Release package
 
@@ -25,4 +25,4 @@ The verified bundle is `.artifacts/$RUN_ID/LightNovelApp.app`. The same director
 
 Keep the same bundle identifier when installing an update over an existing copy. The default is `dev.local.lightnovel.reader` in `Config/Base.xcconfig`. If a checkout already uses a different `PRODUCT_BUNDLE_IDENTIFIER` in the ignored `Config/Local.xcconfig`, set `EXPECTED_BUNDLE_ID` to that identifier before running the Release check. This tells the verifier which identity to expect. The display name and icon are configured separately in `Config/Brand.xcconfig`.
 
-For an authorized physical-device build, use the Xcode project with the installation’s agreed signing team and bundle identity. Keep the existing app and its library container in place. Before downgrading, preserve the container and original EPUBs and confirm the older version can read the library schema.
+For an authorized production update on a physical iPhone, use the installation’s agreed signing team and bundle identity. In your local Xcode scheme, choose **Edit Scheme > Run > Info** and set **Build Configuration** to **Release** before running on the device. Keep the existing app and its library container in place. Before downgrading, preserve the container and original EPUBs and confirm the older version can read the library schema.
