@@ -49,7 +49,7 @@ final class PlaybackSystem {
         case .pause:
             player.pause()
         case .toggle:
-            return perform(player.isPlaying || player.previewVoiceID != nil ? .pause : .play)
+            return perform(player.isPlaying || player.hasPreview ? .pause : .play)
         case .previous, .next:
             let next = player.position + (command == .previous ? -1 : 1)
             guard player.edition.passages.indices.contains(next) else { return .noSuchContent }
@@ -63,7 +63,7 @@ final class PlaybackSystem {
         let remote = MPRemoteCommandCenter.shared()
         let hasBook = !player.edition.passages.isEmpty
         remote.playCommand.isEnabled = hasBook && !player.isPlaying
-        remote.pauseCommand.isEnabled = player.isPlaying || player.previewVoiceID != nil
+        remote.pauseCommand.isEnabled = player.isPlaying || player.hasPreview
         remote.togglePlayPauseCommand.isEnabled = hasBook
         remote.previousTrackCommand.isEnabled = player.position > 0
         remote.nextTrackCommand.isEnabled = player.position + 1 < player.edition.passages.count

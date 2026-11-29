@@ -131,6 +131,12 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let replay = app.buttons["premium.replay"]
         XCTAssertTrue(replay.waitForExistence(timeout: 15))
         XCTAssertFalse(approve.exists)
+        let preview = app.buttons["premium.preview"]
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        if !fromReader { preview.tap() }
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Preview cached sample", timeout: 15))
+        XCTAssertTrue(app.navigationBars["Premium voice"].exists)
         replay.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
         if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }

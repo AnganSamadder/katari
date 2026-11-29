@@ -1,7 +1,7 @@
 import AVFoundation
 import Observation
 
-enum SpeechResult { case completed, cancelled, unavailable }
+enum PlaybackResult { case completed, cancelled, unavailable }
 
 @MainActor
 protocol PlaybackOutput: AnyObject {
@@ -9,9 +9,10 @@ protocol PlaybackOutput: AnyObject {
     func deactivate()
     func stop()
     var clipTime: Double? { get }
+    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void)
     func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,
                   finished: @escaping @MainActor @Sendable (Bool) -> Void)
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void)
+    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void)
 }
 
 @MainActor @Observable
@@ -21,16 +22,29 @@ final class PlaybackCoordinator {
         case chapterEnd(Int)
     }
 
-    private struct VoicePreview {
-        let id: String
+    private enum PreviewSource {
+        case voice(String)
+        case cached(PremiumGeneratedChapter)
+    }
+
+    private struct Preview {
+        let source: PreviewSource
         let resumeBook: Bool
     }
 
     private(set) var premiumChapter: PremiumGeneratedChapter?
     @ObservationIgnored private var clipIndex = 0
     @ObservationIgnored private var clipOffset = 0.0
-    private var preview: VoicePreview? { didSet { system?.publish() } }
-    var previewVoiceID: String? { preview?.id }
+    private var preview: Preview? { didSet { system?.publish() } }
+    var hasPreview: Bool { preview != nil }
+    var previewVoiceID: String? {
+        if case let .voice(id) = preview?.source { return id }
+        return nil
+    }
+    var isPreviewingSample: Bool {
+        if case .cached = preview?.source { return true }
+        return false
+    }
 
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var isPlaying = false { didSet { if isPlaying != oldValue { system?.publish() } } }
@@ -46,7 +60,7 @@ final class PlaybackCoordinator {
     private let now: () -> ContinuousClock.Instant
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private(set) var system: PlaybackSystem?
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var activeVoiceID: String?
 
     init(edition: Edition, position: Int, output: any PlaybackOutput, now: @escaping () -> ContinuousClock.Instant = { .now },
@@ -86,7 +100,7 @@ final class PlaybackCoordinator {
         if preview != nil {
             needsDeviceVoice = false
             message = nil
-            stopVoicePreview()
+            stopPreview()
             return
         }
         guard replacingChapter || preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
@@ -225,17 +239,7 @@ final class PlaybackCoordinator {
             sample = String(edition.passages[position].spokenText.prefix(120))
             guard !sample.isEmpty else { return }
         }
-        let resumeBook = isPlaying || preview?.resumeBook == true
-        let hasOutput = isPlaying || preview != nil
-        needsDeviceVoice = false
-        if hasOutput {
-            stopOutput(deactivate: false)
-        } else if !activateOutput() {
-            return
-        }
-        message = nil
-        preview = VoicePreview(id: id, resumeBook: resumeBook)
-        let token = generation
+        guard let token = startPreview(.voice(id)) else { return }
         output.speak(sample, voiceID: id, rate: rate) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
             switch result {
@@ -250,7 +254,42 @@ final class PlaybackCoordinator {
         }
     }
 
+    func previewCachedSample(_ chapter: PremiumGeneratedChapter) {
+        guard chapter.editionID == edition.id, let first = chapter.clips.first,
+              !expireSleep(), let token = startPreview(.cached(chapter)) else { return }
+        output.previewClip(first.url) { [weak self] result in
+            guard let self, self.generation == token, !self.expireSleep() else { return }
+            if result == .cancelled {
+                self.interrupt()
+            } else {
+                self.stopCachedPreview()
+                if result == .unavailable && self.message == nil { self.message = "The cached sample could not be played." }
+            }
+        }
+    }
+
+    private func startPreview(_ source: PreviewSource) -> Int? {
+        let resumeBook = isPlaying || preview?.resumeBook == true
+        needsDeviceVoice = false
+        if isPlaying || hasPreview {
+            stopOutput(deactivate: false)
+        } else if !activateOutput() {
+            return nil
+        }
+        message = nil
+        preview = Preview(source: source, resumeBook: resumeBook)
+        return generation
+    }
+
+    func stopCachedPreview() {
+        if isPreviewingSample { stopPreview() }
+    }
+
     func stopVoicePreview() {
+        if previewVoiceID != nil { stopPreview() }
+    }
+
+    private func stopPreview() {
         guard let preview else { return }
         if preview.resumeBook { play() } else { pause() }
     }

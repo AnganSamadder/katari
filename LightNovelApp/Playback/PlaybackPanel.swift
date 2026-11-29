@@ -35,7 +35,7 @@ struct PlaybackPanel: View {
         .onChange(of: privateLockScreen) { _, value in player?.system?.privateLockScreen = value }
         .onPlaybackInterruption { player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            if player?.previewVoiceID != nil { player?.pause() }
+            if player?.hasPreview == true { player?.pause() }
         }
     }
 

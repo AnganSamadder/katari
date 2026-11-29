@@ -24,6 +24,7 @@ struct PremiumQuoteScreen: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         job?.cancel()
+                        player?.stopCachedPreview()
                         dismiss()
                     }
                 }
@@ -65,6 +66,7 @@ private struct ChapterEstimate: View {
     let didStartPlayback: () -> Void
     @Binding var job: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
+    @State private var loadingSample = false
     @State private var replayAvailable = false
     @State private var requests = 0
     @State private var status: String?
@@ -97,10 +99,16 @@ private struct ChapterEstimate: View {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
                         Text("Temporary audio is available for this app session. Replaying sends no text and uses no additional budget.")
-                        Button("Play cached chapter") { replay(quote, player: player) }
+                        Button(player.isPreviewingSample || loadingSample ? "Stop preview" : "Preview cached sample") {
+                            if player.isPreviewingSample || loadingSample { stopSample() }
+                            else { playCached(quote, player: player, sample: true) }
+                        }
+                        .accessibilityIdentifier("premium.preview")
+                        .disabled(job != nil && !loadingSample)
+                        Button("Play cached chapter") { playCached(quote, player: player, sample: false) }
                             .accessibilityIdentifier("premium.replay")
                             .disabled(job != nil)
-                        if let status { Text(status) }
+                        if let text = status ?? player.message { Text(text) }
                     }
                 } else if authorized {
                     switch result {
@@ -117,9 +125,19 @@ private struct ChapterEstimate: View {
         .accessibilityIdentifier("premium.chapterEstimate")
         .onChange(of: scope) { _, _ in
             job?.cancel()
+            player?.stopCachedPreview()
             status = nil
         }
-        .onDisappear { job?.cancel() }
+        .onPlaybackInterruption { cancelPendingSample() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            cancelPendingSample()
+        }
+        .onChange(of: connection.sessionAudio.revision) { stopSample() }
+        .onChange(of: connection.authorizationRevision) { stopSample() }
+        .onDisappear {
+            job?.cancel()
+            player?.stopCachedPreview()
+        }
         .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision, authorized: authorized)) {
             guard canEstimate else { return }
             do {
@@ -204,11 +222,22 @@ private struct ChapterEstimate: View {
         }
     }
 
-    private func replay(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
+    private func cancelPendingSample() {
+        if loadingSample { job?.cancel() }
+    }
+
+    private func stopSample() {
+        cancelPendingSample()
+        player?.stopCachedPreview()
+    }
+
+    private func playCached(_ quote: PremiumChapterQuote, player: PlaybackCoordinator, sample: Bool) {
         guard job == nil else { return }
         status = nil
+        loadingSample = sample
+        let generation = player.generation
         job = Task { @MainActor in
-            defer { job = nil }
+            defer { loadingSample = false; job = nil }
             do {
                 let chapter = try await connection.sessionAudio.replay(quote)
                 try Task.checkCancellation()
@@ -219,7 +248,13 @@ private struct ChapterEstimate: View {
                     revision += 1
                     return
                 }
-                if player.playPremiumChapter(chapter) {
+                if sample {
+                    guard player.generation == generation else {
+                        status = "Playback changed. Try the preview again."
+                        return
+                    }
+                    player.previewCachedSample(chapter)
+                } else if player.playPremiumChapter(chapter) {
                     didStartPlayback()
                     dismiss()
                 } else {
