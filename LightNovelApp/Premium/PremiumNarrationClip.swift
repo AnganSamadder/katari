@@ -146,17 +146,27 @@ final class PremiumStoredClip: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: clip.url.deletingLastPathComponent()) }
 
+    struct SavedAudio: Sendable {
+        let bytes: Data
+        let duration: Double
+        let timings: [PremiumNarrationClip.Timing]
+
+        init?(_ bytes: Data, duration: Double, timings: [PremiumNarrationClip.Timing], chunk: PremiumChapterQuote.Chunk) {
+            guard duration.isFinite, duration > 0, timings.map(\.passage) == Array(chunk.passages),
+                  timings.allSatisfy({ $0.start.isFinite && $0.start >= 0 && $0.start < duration }),
+                  zip(timings, timings.dropFirst()).allSatisfy({ $0.start < $1.start }),
+                  let player = try? AVAudioPlayer(data: bytes), player.duration.isFinite,
+                  abs(player.duration - duration) < 0.05, let last = timings.last, last.start < player.duration,
+                  player.prepareToPlay() else { return nil }
+            self.bytes = bytes
+            self.duration = player.duration
+            self.timings = timings
+        }
+    }
+
     /// Own a temporary copy so deleting a download cannot interrupt an already selected chapter.
-    static func restore(_ audio: Data, duration: Double, timings: [PremiumNarrationClip.Timing],
-                        chunk: PremiumChapterQuote.Chunk, requestID: String, editionID: String,
-                        directory: URL) throws -> PremiumStoredClip {
-        guard duration.isFinite, duration > 0, timings.map(\.passage) == Array(chunk.passages),
-              timings.allSatisfy({ $0.start.isFinite && $0.start >= 0 && $0.start < duration }),
-              zip(timings, timings.dropFirst()).allSatisfy({ $0.start < $1.start }),
-              let player = try? AVAudioPlayer(data: audio), player.duration.isFinite,
-              abs(player.duration - duration) < 0.05, let last = timings.last, last.start < player.duration,
-              player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
-        let clip = try PremiumNarrationClip.store(audio, duration: player.duration, timings: timings, directory: directory)
+    static func pin(_ saved: SavedAudio, requestID: String, editionID: String, directory: URL) throws -> PremiumStoredClip {
+        let clip = try PremiumNarrationClip.store(saved.bytes, duration: saved.duration, timings: saved.timings, directory: directory)
         return PremiumStoredClip(requestID: requestID, editionID: editionID, clip: clip)
     }
 
@@ -193,6 +203,7 @@ final class PremiumGeneratedChapter: Sendable {
     ) async throws -> PremiumGeneratedChapter {
         try Task.checkCancellation()
         let pinned = try await cache?.verifiedClips(for: approved, promote: true) ?? [:]
+        guard pinned.mapValues({ $0.clip.byteCount }) == approved.cachedBytesByRequest else { throw PremiumReservationError.stale }
         let files = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
                                                                        pinned: pinned, checkAuthorization: checkAuthorization) { chunk in
             let request = try startRequest(chunk)

@@ -53,37 +53,57 @@ actor PremiumDownloads {
         let identity: Metadata.Identity?
     }
 
-    func savedClips(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>,
-                    workspace: PremiumAudioWorkspace = .shared) async throws -> [String: PremiumStoredClip] {
+    private var permitsPlayback: Bool {
         let ledger = directory.deletingLastPathComponent().appending(path: "authorization.json")
-        guard sessionKeys.count < quote.chunks.count, PremiumLocalBudget.permitsSavedPlayback(at: ledger),
-              try hasDirectory() else { return [:] }
-        let started = change
-        var files: [String: PremiumStoredClip] = [:]
+        return (try? hasDirectory()) == true && PremiumLocalBudget.permitsSavedPlayback(at: ledger)
+    }
+
+    private func savedAudio(key: String, chunk: PremiumChapterQuote.Chunk, editionID: String) -> PremiumStoredClip.SavedAudio? {
+        let folder = directory.appending(path: key)
+        guard let flags = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              flags.isDirectory == true, flags.isSymbolicLink != true,
+              let metadata = Self.bytes(at: folder.appending(path: "alignment.json"), limit: 1_000_000),
+              let saved = try? JSONDecoder().decode(SavedAlignment.self, from: metadata),
+              saved.identity?.editionID == nil || saved.identity?.editionID == editionID,
+              (1...8_000_000).contains(saved.bytes),
+              let audio = Self.bytes(at: folder.appending(path: "audio"), limit: saved.bytes),
+              audio.count == saved.bytes else { return nil }
+        return PremiumStoredClip.SavedAudio(audio, duration: saved.duration, timings: saved.indices, chunk: chunk)
+    }
+
+    func verifiedSizes(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>) throws -> [String: Int] {
+        guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return [:] }
+        var sizes: [String: Int] = [:]
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) where !sessionKeys.contains(key) {
             try Task.checkCancellation()
-            let folder = directory.appending(path: key)
-            guard let flags = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-                  flags.isDirectory == true, flags.isSymbolicLink != true,
-                  let metadata = Self.bytes(at: folder.appending(path: "alignment.json"), limit: 1_000_000),
-                  let saved = try? JSONDecoder().decode(SavedAlignment.self, from: metadata),
-                  saved.identity?.editionID == nil || saved.identity?.editionID == quote.editionID,
-                  (1...8_000_000).contains(saved.bytes),
-                  let audio = Self.bytes(at: folder.appending(path: "audio"), limit: saved.bytes),
-                  audio.count == saved.bytes else { continue }
+            sizes[key] = savedAudio(key: key, chunk: chunk, editionID: quote.editionID)?.bytes.count
+        }
+        return sizes
+    }
+
+    func pinnedClips(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>, firstOnly: Bool,
+                     workspace: PremiumAudioWorkspace = .shared) async throws -> [String: PremiumStoredClip] {
+        guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return [:] }
+        let started = change
+        var files: [String: PremiumStoredClip] = [:]
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) {
+            try Task.checkCancellation()
+            if sessionKeys.contains(key) {
+                if firstOnly { break }
+                continue
+            }
+            guard let saved = savedAudio(key: key, chunk: chunk, editionID: quote.editionID) else { continue }
             let temporary = try await workspace.makeDirectory()
             do {
                 try Task.checkCancellation()
-                files[key] = try PremiumStoredClip.restore(audio, duration: saved.duration, timings: saved.indices,
-                                                           chunk: chunk, requestID: key, editionID: quote.editionID,
-                                                           directory: temporary)
+                files[key] = try PremiumStoredClip.pin(saved, requestID: key, editionID: quote.editionID, directory: temporary)
             } catch {
                 try? FileManager.default.removeItem(at: temporary)
-                if error is PremiumAudioError { continue }
                 throw error
             }
+            if firstOnly { break }
         }
-        guard started == change, PremiumLocalBudget.permitsSavedPlayback(at: ledger) else { return [:] }
+        guard started == change, permitsPlayback else { return [:] }
         return files
     }
 
