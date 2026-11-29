@@ -1829,15 +1829,32 @@ extension EPUBImportTests {
             <div style="height:2200px"></div><figure><img src="../Images/landing.jpg" alt="Outer harbor"/></figure></body></html>
             """
         let longSentence = "The ferry " + String(repeating: "crossed the water and ", count: 50) + "reached the shore."
+        let banks = (1...65).map { index in
+            "<p id='bank-\(index)'>Riverbank \(index) is where passengers board the ferry after a long walk along the shore.</p>"
+        }.joined()
+        let firstChapter = "<html><body>\(banks)</body></html>"
         let nextChapter = "<html><body><p>\(longSentence)</p><p>The boat landed.</p></body></html>"
         let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/map.xhtml": Data(interlude.utf8),
-                                          "OEBPS/Text/ch2.xhtml": Data(nextChapter.utf8)])
+                                          "OEBPS/Text/ch1.xhtml": Data(firstChapter.utf8), "OEBPS/Text/ch2.xhtml": Data(nextChapter.utf8)])
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let edition = try await store.importBook(source).edition
         let start = try XCTUnwrap(edition.spokenStart(for: edition.chapters[2]))
         let plate = try XCTUnwrap(ReachedArtwork(edition: edition, position: start).plates.first { $0.alt == "Outer harbor" })
         XCTAssertEqual(plate.figureHref, edition.chapters[1].href)
         XCTAssertEqual(plate.position, start)
+        let broken = try XCTUnwrap(ReachedArtwork(edition: edition, position: start).plates.first { $0.alt == "Inner harbor" })
+        // Keep the occurrence and its layout box, but remove its rendition image source.
+        let rendition = store.files(for: edition).rendition
+        let mapHref = try XCTUnwrap(broken.figureHref)
+        let rendered = try await EPUBArchive(url: rendition).read(mapHref)
+        var markup = String(decoding: rendered, as: UTF8.self)
+        let asset = try XCTUnwrap(markup.range(of: "../Assets/" + broken.resourcePath))
+        markup.replaceSubrange(asset, with: "../Assets/missing.jpg")
+        let archive = try await Archive(url: rendition, accessMode: .update)
+        let entries = try await archive.entries()
+        try await archive.remove(XCTUnwrap(entries.first { $0.path == mapHref }))
+        try await archive.writeEPUBMember(mapHref, Data(markup.utf8))
+
         let book = ReaderBook()
         let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
         XCTAssertTrue(opened)
@@ -1860,8 +1877,20 @@ extension EPUBImportTests {
         let player = try XCTUnwrap(book.player)
         XCTAssertTrue(player.isPlaying)
         await book.go(to: edition.chapters[0])
+        let scrolled = try await reader.evaluateJavaScript("""
+            document.getElementById("bank-42").scrollIntoView({block:"start", behavior:"instant"}); window.scrollY
+            """).get()
+        let offset = try XCTUnwrap(scrolled as? Double)
+        XCTAssertGreaterThan(offset, 500)
         let before = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
         XCTAssertEqual(before, edition.chapters[0].href)
+        await book.openFigure(broken, in: edition, store: store)
+        XCTAssertNotNil(book.notice)
+        book.notice = nil
+        let documentAfterFailure = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
+        XCTAssertEqual(documentAfterFailure, before)
+        let afterFailure = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(try XCTUnwrap(afterFailure), offset, accuracy: 2)
         await book.openFigure(plate, in: edition, store: store)
         XCTAssertNil(book.notice)
         XCTAssertTrue(book.canJumpBack)
@@ -1879,6 +1908,18 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, start)
         let returned = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
         XCTAssertEqual(returned, before)
+        let returnOffset = try await reader.evaluateJavaScript("window.scrollY").get() as? Double
+        XCTAssertEqual(try XCTUnwrap(returnOffset), offset, accuracy: 2)
+
+        await book.openFigure(plate, in: edition, store: store)
+        await book.applyTextSetting(.size, value: 1.75, in: edition)
+        await book.jumpBack(in: edition, store: store)
+        let readingPlaceVisible = try await reader.evaluateJavaScript("""
+            (() => { const box = document.getElementById("bank-42")?.getBoundingClientRect();
+                     return !!box && box.top < innerHeight && box.bottom > 0; })()
+            """).get()
+        XCTAssertEqual(readingPlaceVisible as? Bool, true)
+        XCTAssertNil(book.notice)
         XCTAssertEqual(store.position(in: edition), start)
     }
 

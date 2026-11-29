@@ -672,6 +672,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
         guard navigator === reader else { return }
         let applied = update(&preferences)
+        // Text reflow invalidates old pixel offsets. Keep the locator for Jump back.
+        figureReturn?.restoreViewport = nil
         reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
         if let page {
@@ -851,6 +853,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
                                        : document.getElementById(target);
                 if (!element || !element.getClientRects().length) return false;
+                if (figure && (!element.complete || element.naturalWidth === 0)) return false;
                 element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
                 if (!figure) return true;
                 const box = element.getBoundingClientRect();
@@ -1070,7 +1073,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private struct BrowsePosition {
         let locator: Locator
-        let restoreViewport: String?
+        var restoreViewport: String?
     }
 
     private func captureBrowsePosition(in reader: EPUBNavigatorViewController) async -> BrowsePosition? {
