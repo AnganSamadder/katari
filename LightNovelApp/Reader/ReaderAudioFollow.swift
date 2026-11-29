@@ -64,6 +64,17 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         return rendering
     }
 
+    var focusInk = SavedPassage.FocusInk(.paper, darkSystem: false, increasedContrast: false) {
+        didSet {
+            guard focusInk != oldValue else { return }
+            narratedPage?.evaluateJavaScript("""
+                if (document.documentElement.classList.contains("katari-quiet")) {
+                    \(focusInk.apply)
+                }
+                """, completionHandler: nil)
+        }
+    }
+
     func clearNarrationMark() {
         // A later Read Here or bookmark action may already own this page's highlight.
         narratedPage?.evaluateJavaScript("""
@@ -73,6 +84,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                     mark.clear();
                     CSS.highlights.delete("katari-current");
                     window.katariClearRubyPaint?.();
+                    \(SavedPassage.clearFocus)
                 }
                 delete window.katariNarrationMark;
             })()
@@ -163,7 +175,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                       request.player.isPlaying == request.narrating else { return }
                 if href == anchor.href {
                     if let script = try? SavedPassage.script(for: anchor, highlight: request.narrating || request.markWhenPaused,
-                                                            keepingInBand: !request.recenter) {
+                                                            keepingInBand: !request.recenter, focus: request.narrating ? focusInk : nil) {
                         // Check the viewport in the same WebKit turn that may move it.
                         let expected = lastViewport?.description ?? "null"
                         let move = """

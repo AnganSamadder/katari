@@ -3,6 +3,35 @@ import ReadiumNavigator
 
 /// Restores an imported UTF-16 range in the current Readium document.
 enum SavedPassage {
+    struct FocusInk: Equatable {
+        let surface: String
+        let active: String
+        let context: String
+
+        init(_ theme: ReaderTheme, darkSystem: Bool, increasedContrast: Bool) {
+            let colors = theme.colors(darkSystem: darkSystem, increasedContrast: increasedContrast)
+            surface = colors.surface
+            active = colors.ink
+            context = colors.context
+        }
+
+        var apply: String {
+            """
+            document.documentElement.style.setProperty("--katari-paper", "\(surface)");
+            document.documentElement.style.setProperty("--katari-ink", "\(active)");
+            document.documentElement.style.setProperty("--katari-context", "\(context)");
+            document.documentElement.classList.add("katari-quiet");
+            """
+        }
+    }
+
+    static let clearFocus = """
+        document.documentElement.classList.remove("katari-quiet");
+        document.documentElement.style.removeProperty("--katari-paper");
+        document.documentElement.style.removeProperty("--katari-ink");
+        document.documentElement.style.removeProperty("--katari-context");
+        """
+
     // Readium installs decoration styles after its initial chapter scroll has finished.
     static let stylesheet = """
         :root { --katari-passage-ready: 1; }
@@ -24,9 +53,27 @@ enum SavedPassage {
         /* Custom text ink also colors links. Keep local navigation visible against every palette. */
         :root[style*="--USER__textColor"] a[href] { text-decoration-line: underline !important; }
         ::highlight(katari-current) { color: HighlightText; background-color: Highlight; }
-        :root:root ruby[data-katari-ruby-current], :root:root ruby[data-katari-ruby-current] * {
+        :root:not(.katari-quiet) ruby[data-katari-ruby-current], :root:not(.katari-quiet) ruby[data-katari-ruby-current] * {
           color: HighlightText !important;
           background-color: Highlight !important;
+        }
+        /* Keep the theme surface behind glyphs even in chapters with prose directly under body. */
+        :root.katari-quiet[style] { background-color: var(--katari-paper) !important; }
+        :root.katari-quiet[style], html.katari-quiet body, html.katari-quiet body :is(\(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ",")), span, em, strong, i, b, a, ruby, rt, rb, small, sup, sub, code, cite, q) {
+          color: var(--katari-context) !important;
+        }
+        :root.katari-quiet::highlight(katari-current), :root.katari-quiet *::highlight(katari-current) {
+          color: var(--katari-ink); background-color: transparent;
+        }
+        :root.katari-quiet[style] ruby[data-katari-ruby-current],
+        :root.katari-quiet[style] ruby[data-katari-ruby-current] * {
+          color: var(--katari-ink) !important;
+        }
+        /* Keep a local filter available to WebKit without inserting siblings of head or body. */
+        :root.katari-quiet head:has(> svg[data-katari-focus-filter]) { display: contents !important; }
+        :root.katari-quiet [data-katari-focus-glyphs] {
+          filter: var(--katari-ink-filter) !important;
+          background-color: transparent !important;
         }
         [data-katari-ruby-bands] {
           position: relative !important;
@@ -67,7 +114,7 @@ enum SavedPassage {
     }
 
     static func script(for anchor: BookAnchor, visibleIn viewport: VisiblePassage.Viewport? = nil,
-                       highlight: Bool = true, keepingInBand: Bool = false) throws -> String {
+                       highlight: Bool = true, keepingInBand: Bool = false, focus: FocusInk? = nil) throws -> String {
         let data = try JSONEncoder().encode(anchor)
         let frame = try JSONEncoder().encode(viewport)
         return #"""
@@ -132,6 +179,10 @@ enum SavedPassage {
             }
           }
           if (!\#(highlight ? "true" : "false")) return true;
+          CSS.highlights.get("katari-current")?.clear();
+          window.katariClearRubyPaint?.();
+          const quiet = \#(focus != nil ? "true" : "false");
+          \#(focus?.apply ?? clearFocus)
           \#(paintRuby)
           const highlight = new Highlight();
           for (const range of ranges) highlight.add(range);
@@ -144,7 +195,6 @@ enum SavedPassage {
     // WebKit skips custom highlights on raw ruby bases. A complete group can take the
     // system highlight colors. For a partial base, paint its range behind the original text.
     private static let paintRuby = """
-        window.katariClearRubyPaint?.();
         const touched = new Set();
         for (const range of ranges) {
           let ruby = range.startContainer.parentElement.closest("ruby");
@@ -216,6 +266,56 @@ enum SavedPassage {
           const block = matches[0];
           let observer, preferences;
           const hadStyle = block.hasAttribute("style");
+          // Native CSS highlights skip raw ruby bases in WebKit. Recolor only the
+          // existing glyph alpha in the selected regions, preserving the publisher's tree.
+          let svg, filter;
+          function svgElement(name, attributes = {}) {
+            const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+            for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+            return element;
+          }
+          if (quiet && partial.length) {
+            // A reused fragment URL can leave WebKit displaying the previous sentence's cached filter.
+            let id;
+            do {
+              window.katariFocusFilterSerial = (window.katariFocusFilterSerial ?? 0) + 1;
+              id = "katari-focus-ink-" + window.katariFocusFilterSerial;
+            } while (document.getElementById(id));
+            svg = svgElement("svg", {width: 0, height: 0, "aria-hidden": "true", "data-katari-focus-filter": ""});
+            // Publisher svg sizing and margins must not add scrollable content to the chapter.
+            svg.style.cssText = "all:initial!important;position:fixed!important;top:0!important;left:0!important;" +
+                "width:0!important;height:0!important;overflow:hidden!important;pointer-events:none!important";
+            filter = svgElement("filter", {id, primitiveUnits: "objectBoundingBox", "color-interpolation-filters": "sRGB",
+                x: "0%", y: "0%", width: "100%", height: "100%"});
+            svg.append(filter);
+            // Outside body so Text only can hide publisher SVGs without hiding this filter.
+            document.head.append(svg);
+            block.style.setProperty("--katari-ink-filter", "url(#" + id + ")");
+            block.setAttribute("data-katari-focus-glyphs", "");
+          }
+          function paintGlyphs() {
+            // WebKit's filter reference box includes hanging text outside the CSS border box.
+            const bounds = block.getBoundingClientRect();
+            const contents = new Range(); contents.selectNodeContents(block);
+            const overflow = contents.getBoundingClientRect();
+            const left = Math.min(bounds.left, overflow.left), top = Math.min(bounds.top, overflow.top);
+            const width = Math.max(bounds.right, overflow.right) - left;
+            const height = Math.max(bounds.bottom, overflow.bottom) - top;
+            if (!width || !height) return;
+            const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            const mask = svgElement("feMerge", {result: "mask"});
+            const shapes = rects.map((r, index) => {
+              const result = "rect-" + index;
+              mask.append(svgElement("feMergeNode", {in: result}));
+              return svgElement("feFlood", {x: (r.left-left)/width, y: (r.top-top)/height,
+                  width: r.width/width, height: r.height/height, "flood-color": "var(--katari-ink)", result});
+            });
+            const merged = svgElement("feMerge");
+            merged.append(svgElement("feMergeNode", {in: "context"}), svgElement("feMergeNode", {in: "spoken"}));
+            filter.replaceChildren(...shapes, mask,
+                svgElement("feComposite", {in: "SourceGraphic", in2: "mask", operator: "out", result: "context"}),
+                svgElement("feComposite", {in: "mask", in2: "SourceAlpha", operator: "in", result: "spoken"}), merged);
+          }
           function paintBands() {
             const box = block.getBoundingClientRect();
             const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
@@ -235,33 +335,41 @@ enum SavedPassage {
             block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
             block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-left}px ${r.top-top}px`).join(","));
           }
+          const repaint = quiet ? paintGlyphs : paintBands;
           if (partial.length) {
-            block.setAttribute("data-katari-ruby-bands", "");
-            paintBands();
-            observer = new ResizeObserver(paintBands);
+            if (!quiet) block.setAttribute("data-katari-ruby-bands", "");
+            repaint();
+            observer = new ResizeObserver(repaint);
             observer.observe(block);
             // Readium can change the glyphs inside a fixed-size block without resizing it.
-            preferences = new MutationObserver(paintBands);
+            preferences = new MutationObserver(repaint);
             preferences.observe(document.documentElement, {attributes: true, attributeFilter: ["class", "style"]});
-            block.addEventListener("load", paintBands, true);
-            window.addEventListener("resize", paintBands);
-            document.fonts.addEventListener("loadingdone", paintBands);
+            block.addEventListener("load", repaint, true);
+            window.addEventListener("resize", repaint);
+            document.fonts.addEventListener("loadingdone", repaint);
           }
           window.katariClearRubyPaint = () => {
+            if (svg) {
+              block.removeAttribute("data-katari-focus-glyphs");
+              block.style.removeProperty("--katari-ink-filter");
+              if (!hadStyle && !block.style.length) block.removeAttribute("style");
+              svg.remove();
+            }
+            window.katariClearRubyPaint = null;
             for (const ruby of whole) ruby.removeAttribute("data-katari-ruby-current");
             if (observer) {
               observer.disconnect();
               preferences.disconnect();
-              block.removeEventListener("load", paintBands, true);
-              window.removeEventListener("resize", paintBands);
-              document.fonts.removeEventListener("loadingdone", paintBands);
+              block.removeEventListener("load", repaint, true);
+              window.removeEventListener("resize", repaint);
+              document.fonts.removeEventListener("loadingdone", repaint);
+              if (quiet) return;
               block.removeAttribute("data-katari-ruby-bands");
               for (const property of ["left","top","width","height","images","sizes","positions"]) {
                 block.style.removeProperty("--katari-ruby-" + property);
               }
               if (!hadStyle && !block.style.length) block.removeAttribute("style");
             }
-            window.katariClearRubyPaint = null;
           };
         }
         """

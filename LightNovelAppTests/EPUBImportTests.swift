@@ -1274,8 +1274,13 @@ extension EPUBImportTests {
         let target = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote.hasPrefix("Harbor lights") })
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "reading.follow")
+        let previousTheme = defaults.object(forKey: "reading.theme")
         defaults.set(true, forKey: "reading.follow")
-        defer { defaults.set(previous, forKey: "reading.follow") }
+        defaults.set("paper", forKey: "reading.theme")
+        defer {
+            defaults.set(previous, forKey: "reading.follow")
+            defaults.set(previousTheme, forKey: "reading.theme")
+        }
         let playback = BookPlaybackSession()
         let player = playback.prepare(edition, store: store, privateLockScreen: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -1309,8 +1314,27 @@ extension EPUBImportTests {
         player.play()
         let spoken = edition.passages[target].anchor.quote
         try await expectMark(spoken, ruby: true)
+        let focusPane = try XCTUnwrap(readerPane(in: host))
+        let focusPage = try XCTUnwrap(VisiblePassage.settledPage(in: focusPane))
+        func expectInks(_ surrounding: String, _ ruby: String, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            var colors: [String]?
+            repeat {
+                colors = try await focusPage.evaluateJavaScript("""
+                    ['p','ruby'].map(s => getComputedStyle(document.querySelector(s)).color)
+                    """) as? [String]
+                if colors == [surrounding, ruby] { return }
+                try await Task.sleep(for: .milliseconds(50))
+            } while ContinuousClock.now < deadline
+            XCTAssertEqual(colors, [surrounding, ruby], line: line)
+        }
+        try await expectInks("rgb(106, 100, 103)", "rgb(37, 36, 43)")
+        defaults.set("ink", forKey: "reading.theme")
+        window.traitOverrides.accessibilityContrast = .high
+        try await expectInks("rgb(196, 189, 198)", "rgb(242, 236, 226)")
         player.pause()
         try await expectMark("", ruby: false)
+        try await expectInks("rgb(242, 236, 226)", "rgb(242, 236, 226)")
         XCTAssertEqual(player.position, target)
         player.play()
         try await expectMark(spoken, ruby: true)
@@ -1780,10 +1804,245 @@ extension EPUBImportTests {
         let scale = CGFloat(bitmap.width) / web.bounds.width
         return try XCTUnwrap(boxes as? [[CGFloat]]).map { box in
             // Neighboring base and reading boxes can share a fractional edge.
-            let rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1)
+            // A hosted Readium page can inset its visible CSS viewport below the web view's safe area.
+            let inset = web.scrollView.adjustedContentInset
+            let rect = CGRect(x: box[0] + inset.left, y: box[1] + inset.top,
+                              width: box[2], height: box[3]).insetBy(dx: 1, dy: 1)
             let pixels = rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
             let crop = try XCTUnwrap(bitmap.cropping(to: pixels))
             return try XCTUnwrap(UIImage(cgImage: crop).pngData())
+        }
+    }
+
+    private func assertGlyphPaint(_ rendered: Data, matches reference: Data, ink: String, paper: String,
+                                  referenceInk: String? = nil, label: String, line: UInt = #line) throws {
+        func pixels(_ png: Data) throws -> [UInt8] {
+            let image = try XCTUnwrap(UIImage(data: png)?.cgImage)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                                                  bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                      CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let data = try XCTUnwrap(context.data?.assumingMemoryBound(to: UInt8.self))
+            return Array(UnsafeBufferPointer(start: data, count: image.width * image.height * 4))
+        }
+        let expected = try pixels(reference), observed = try pixels(rendered)
+        XCTAssertEqual(expected.count, observed.count, label, line: line)
+        guard expected.count == observed.count else { return }
+        func channels(_ color: String) throws -> [Int] {
+            let rgb = try XCTUnwrap(Int(color.dropFirst(), radix: 16))
+            return [rgb >> 16, rgb >> 8 & 255, rgb & 255]
+        }
+        let text = try channels(ink), surface = try channels(paper)
+        let originalInk = try channels(referenceInk ?? ink)
+        var solid = 0, paperPixels = 0, misplacedInk = 0, missingInk = 0
+        for i in stride(from: 0, to: expected.count, by: 4) {
+            func near(_ buffer: [UInt8], _ rgb: [Int], _ tolerance: Int) -> Bool {
+                (0..<3).allSatisfy { abs(Int(buffer[i + $0]) - rgb[$0]) <= tolerance }
+            }
+            if near(expected, originalInk, 2) {
+                solid += 1
+                if !near(observed, text, 8) { missingInk += 1 }
+            } else if near(expected, surface, 0) {
+                paperPixels += 1
+                if !near(observed, surface, 8) { misplacedInk += 1 }
+            }
+        }
+        XCTAssertGreaterThan(paperPixels, 3, label, line: line)
+        XCTAssertGreaterThan(solid, 3, label, line: line)
+        XCTAssertLessThanOrEqual(missingInk, max(2, solid / 20), label, line: line)
+        XCTAssertLessThanOrEqual(misplacedInk, 4, label, line: line)
+    }
+
+    @MainActor func testQuietFocusPaintsOnlySpokenGlyphsAcrossRubyAndProse() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 540))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>\(SavedPassage.stylesheet)
+            body { margin: 30px; font: 32px serif; color: var(--reference); }
+            svg { width: 200vw; height: 20px; margin: 31px; padding: 8px; }
+            html > head:first-child + body p { width: 290px; height: 370px; font-weight: bold; }
+            ruby > rt:only-child { font-size: 22px; }
+            </style><p id="line">前<ruby>夜だ。朝だ。<rt data-katari-reading-block="#line"
+            data-katari-reading-parts="0:4:0:4 4:4:4:4">よるだ。あさだ。</rt></ruby><em>後</em></p>
+            """, baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.evaluateJavaScript("""
+            window.readium = {link:{href:'chapter.xhtml'}};
+            window.line = document.getElementById('line');
+            window.originalRuby = line.innerHTML;
+            window.boxes = () => {
+              const base = document.createTreeWalker(line.querySelector('ruby'), NodeFilter.SHOW_TEXT).nextNode();
+              const rt = line.querySelector('rt').firstChild;
+              return [[line.firstChild,0,1],[base,0,3],[base,3,6],[rt,0,4],[rt,4,8],[line.lastChild.firstChild,0,1]]
+                .map(([node,start,end]) => {
+                  const range = new Range(); range.setStart(node,start); range.setEnd(node,end);
+                  const r = range.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
+                });
+            };
+            true
+            """)
+        let first = BookAnchor(editionID: "sample", href: "chapter.xhtml", spineIndex: 0,
+                               selector: "#line", offset: 0, length: 4, quote: "前夜だ。")
+        let next = BookAnchor(editionID: "sample", href: "chapter.xhtml", spineIndex: 0,
+                              selector: "#line", offset: 4, length: 4, quote: "朝だ。後")
+        let viewport = try await VisiblePassage.sample(in: web).viewport
+        for (theme, high, writingMode) in [(ReaderTheme.paper, false, "horizontal-tb"), (.ink, true, "vertical-rl"),
+                                           (.sepia, false, "horizontal-tb")] {
+            let palette = theme.colors(darkSystem: false, increasedContrast: high)
+            let focus = SavedPassage.FocusInk(theme, darkSystem: false, increasedContrast: high)
+            _ = try await web.evaluateJavaScript("""
+                CSS.highlights.get("katari-current")?.clear();
+                window.katariClearRubyPaint?.();
+                \(SavedPassage.clearFocus)
+                line.style.writingMode = '\(writingMode)';
+                line.style.marginInlineStart = '\(theme == .paper ? 0 : 90)px';
+                line.style.textIndent = '\(theme == .paper ? 0 : -90)px';
+                document.body.style.backgroundColor = '\(palette.surface)';
+                document.body.style.setProperty('--reference', '\(palette.ink)');
+                """)
+            let geometry = "JSON.stringify([boxes(),document.scrollingElement.scrollWidth,document.scrollingElement.scrollHeight])"
+            let originalBounds = try await web.evaluateJavaScript(geometry) as? String
+            let ink = try await glyphImages(in: web, boxes: "boxes()")
+            _ = try await web.evaluateJavaScript("document.body.style.setProperty('--reference', '\(palette.context)')")
+            let context = try await glyphImages(in: web, boxes: "boxes()")
+            for (anchor, active) in [(first, Set([0,1,3])), (next, Set([2,4,5]))] {
+                let script = try SavedPassage.script(for: anchor, visibleIn: viewport, focus: focus)
+                let marked = try await web.evaluateJavaScript(script) as? Bool
+                XCTAssertEqual(marked, true)
+                let hostSize = try await web.evaluateJavaScript("""
+                    (() => { const b = document.head.querySelector('svg').getBoundingClientRect(); return [b.width,b.height]; })()
+                    """) as? [Double]
+                XCTAssertEqual(hostSize, [0, 0])
+                let markedBounds = try await web.evaluateJavaScript(geometry) as? String
+                XCTAssertEqual(markedBounds, originalBounds, "Publisher ruby geometry during narration")
+                let rendered = try await glyphImages(in: web, boxes: "boxes()")
+                for index in rendered.indices {
+                    let speaking = active.contains(index)
+                    try assertGlyphPaint(rendered[index], matches: speaking ? ink[index] : context[index],
+                                         ink: speaking ? palette.ink : palette.context, paper: palette.surface,
+                                         label: "\(theme) \(writingMode), passage \(anchor.offset), glyph group \(index)")
+                }
+            }
+        }
+        _ = try await web.evaluateJavaScript("""
+            window.selectedBase = document.createTreeWalker(line.querySelector('ruby'), NodeFilter.SHOW_TEXT).nextNode();
+            getSelection().setBaseAndExtent(line.lastChild.firstChild, 1, selectedBase, 1);
+            """)
+        let replacement = try await web.evaluateJavaScript(SavedPassage.script(for: first, visibleIn: viewport)) as? Bool
+        XCTAssertEqual(replacement, true)
+        _ = try await web.evaluateJavaScript("window.katariClearRubyPaint?.()")
+        let restored = try await web.evaluateJavaScript("""
+            !document.documentElement.classList.contains('katari-quiet') && line.innerHTML === originalRuby &&
+            getSelection().anchorNode === line.lastChild.firstChild && getSelection().anchorOffset === 1 &&
+            getSelection().focusNode === selectedBase && getSelection().focusOffset === 1
+            """) as? Bool
+        XCTAssertEqual(restored, true)
+    }
+
+    @MainActor func testQuietFocusPaintsSharedRubyInAnImportedTextOnlyChapter() async throws {
+        let html = """
+            <html><head><style>p { font-size: 30px } ruby > rt:only-child { font-size: 20px }</style></head>
+            <body><p>港。</p><p id="focus-line"><ruby>夜だ。朝だ。<rt>よるだ。あさだ。</rt></ruby></p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: "LanternFerryJA")
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let index = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote == "夜だ。" })
+        let book = ReaderBook()
+        book.applyTheme(.paper, darkSystem: false)
+        // Open on a separate passage so neither ruby half ever receives the saved-position mark in the reference.
+        let opening = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote == "港。" })
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: opening, textOnly: true)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = ReaderPageController(navigator: reader, book: book)
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        let output = PlaybackTests.Output()
+        let player = PlaybackCoordinator(edition: edition, position: index, output: output,
+                                         selectVoice: { "test-voice" }, savePosition: { _ in true })
+        defer { player.close() }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(book.ready)
+        let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        let boxes = """
+            (() => { const ruby = document.querySelector('#focus-line ruby'), rt = ruby.querySelector('rt').firstChild;
+              return [[ruby.firstChild,0,3],[ruby.firstChild,3,6],[rt,0,4],[rt,4,8]].map(([node,start,end]) => {
+                const range = new Range(); range.setStart(node,start); range.setEnd(node,end);
+                const b = range.getBoundingClientRect(); return [b.x,b.y,b.width,b.height];
+              }); })()
+            """
+        func renderedGlyphs() async throws -> [Data] {
+            _ = try await page.callAsyncJavaScript("""
+                await document.fonts.ready;
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+            return try await glyphImages(in: page, boxes: boxes)
+        }
+        let reference = try await renderedGlyphs()
+        player.play()
+        for step in 0...1 {
+            if step == 1 { output.finished?(.completed) }
+            XCTAssertEqual(player.position, index + step)
+            await book.follow.update(in: reader, player: player, reattach: true)?.value
+            let frame = try await renderedGlyphs()
+            for group in frame.indices {
+                try assertGlyphPaint(frame[group], matches: reference[group], ink: group % 2 == step ? "#25242B" : "#6A6467",
+                                     paper: "#F6F1E8", referenceInk: "#25242B", label: "Imported Text only, step \(step), group \(group)")
+            }
+        }
+    }
+
+    @MainActor func testQuietFocusMovesAcrossMultilineParagraphsWithoutPaintingThePaper() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 360, height: 590))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        let quotes = ["From the far bank came the sound of a bell.", "The last ferry crossed the bay."]
+        web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>\(SavedPassage.stylesheet)
+            body { background: #F6F1E8; color: #25242B; } p { width: 210px; font: 26px Georgia; }
+            </style><p id="a">\(quotes[0])</p><p id="b">\(quotes[1])</p>
+            """, baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.evaluateJavaScript("""
+            window.readium = {link:{href:'chapter.xhtml'}};
+            window.lines = id => {
+              const r = new Range(); r.selectNodeContents(document.getElementById(id).firstChild);
+              return [...r.getClientRects()].map(b => [b.x,b.y,b.width,b.height]);
+            };
+            true
+            """)
+        let ids = ["a", "b"]
+        func frames() async throws -> [[Data]] {
+            var groups: [[Data]] = []
+            for id in ids { groups.append(try await glyphImages(in: web, boxes: "lines('\(id)')")) }
+            return groups
+        }
+        let ink = try await frames()
+        _ = try await web.evaluateJavaScript("document.body.style.color = '#6A6467'")
+        let context = try await frames()
+        let viewport = try await VisiblePassage.sample(in: web).viewport
+        let focus = SavedPassage.FocusInk(.paper, darkSystem: false, increasedContrast: false)
+        for spoken in ids.indices {
+            let anchor = BookAnchor(editionID: "demo", href: "chapter.xhtml", spineIndex: 0, selector: "#" + ids[spoken],
+                                    offset: 0, length: quotes[spoken].utf16.count, quote: quotes[spoken])
+            let marked = try await web.evaluateJavaScript(SavedPassage.script(for: anchor, visibleIn: viewport, focus: focus))
+            XCTAssertEqual(marked as? Bool, true)
+            let rendered = try await frames()
+            for group in ids.indices {
+                let reference = group == spoken ? ink[group] : context[group]
+                XCTAssertGreaterThan(reference.count, 1)
+                XCTAssertEqual(rendered[group], reference, "Ink and paper on each line of paragraph \(ids[group])")
+            }
         }
     }
 

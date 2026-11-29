@@ -5,12 +5,12 @@ enum ReaderTheme: String, CaseIterable, Codable, Identifiable {
     var id: Self { self }
     var label: String { self == .system ? "Follow system" : rawValue.capitalized }
 
-    func colors(darkSystem: Bool) -> (surface: String, ink: String, context: String) {
+    func colors(darkSystem: Bool, increasedContrast: Bool = false) -> (surface: String, ink: String, context: String) {
         switch self {
-        case .system: (darkSystem ? ReaderTheme.ink : .paper).colors(darkSystem: darkSystem)
-        case .paper: ("#F6F1E8", "#25242B", "#6A6467")
-        case .ink: ("#171B25", "#F2ECE2", "#A39DA5")
-        case .sepia: ("#F1E3CB", "#352923", "#716156")
+        case .system: (darkSystem ? ReaderTheme.ink : .paper).colors(darkSystem: darkSystem, increasedContrast: increasedContrast)
+        case .paper: ("#F6F1E8", "#25242B", increasedContrast ? "#504B4E" : "#6A6467")
+        case .ink: ("#171B25", "#F2ECE2", increasedContrast ? "#C4BDC6" : "#A39DA5")
+        case .sepia: ("#F1E3CB", "#352923", increasedContrast ? "#55473E" : "#716156")
         }
     }
 }
