@@ -247,6 +247,7 @@ struct ShelfView: View {
     private func bookRow(_ edition: Edition) -> some View {
         let title = store.title(for: edition)
         let author = store.author(for: edition)
+        let position = store.shelfResumePosition(in: edition)
         return VStack(alignment: .leading, spacing: 10) {
             Divider()
             Button {
@@ -268,18 +269,39 @@ struct ShelfView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("shelf.book-details")
             .accessibilityHint("Book details")
-            Button("Read", systemImage: "book") {
-                open(edition, listen: false)
+            if let position {
+                if let chapter = edition.spokenChapterIndex(at: position) {
+                    Text(edition.chapters[chapter].title)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("shelf.savedChapter")
+                }
+                Text(edition.passages[position].anchor.quote)
+                    .font(.system(.body, design: .serif))
+                    .lineLimit(2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("shelf.savedPassage")
             }
-                .accessibilityIdentifier("shelf.read")
-                .buttonStyle(.bordered)
-            if !edition.passages.isEmpty {
-                Button("Listen", systemImage: "headphones") { open(edition, listen: true) }
-                    .accessibilityIdentifier("shelf.listen")
-                    .buttonStyle(.bordered)
+            ViewThatFits(in: .horizontal) {
+                HStack { bookActions(edition, resuming: position != nil) }
+                VStack(alignment: .leading) { bookActions(edition, resuming: position != nil) }
             }
+            .buttonStyle(.bordered)
         }
         .id(edition.id)
+    }
+
+    @ViewBuilder
+    private func bookActions(_ edition: Edition, resuming: Bool) -> some View {
+        Button(resuming ? "Continue Reading" : "Read", systemImage: "book") {
+            open(edition, listen: false)
+        }
+        .accessibilityIdentifier("shelf.read")
+        if !edition.passages.isEmpty {
+            Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones") {
+                open(edition, listen: true)
+            }
+            .accessibilityIdentifier("shelf.listen")
+        }
     }
 
     private func open(_ edition: Edition, listen: Bool) {

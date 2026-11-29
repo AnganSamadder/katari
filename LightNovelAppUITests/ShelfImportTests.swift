@@ -283,6 +283,62 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.isHittable)
     }
 
+    @MainActor func testShelfShowsAndResumesTheSavedPassage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let results = app.navigationBars["Import Results"]
+        XCTAssertTrue(results.waitForExistence(timeout: 20))
+        results.buttons["Done"].tap()
+        let read = app.buttons["shelf.read"]
+        let listen = app.buttons["shelf.listen"]
+        let saved = app.staticTexts["shelf.savedPassage"]
+        let chapter = app.staticTexts["shelf.savedChapter"]
+        XCTAssertEqual(read.label, "Read")
+        XCTAssertEqual(listen.label, "Listen")
+        XCTAssertFalse(saved.exists)
+
+        read.tap()
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertEqual(saved.label, "A folded ticket lay beneath the lantern.")
+        XCTAssertEqual(chapter.label, "The last crossing")
+        XCTAssertEqual(read.label, "Continue Reading")
+        XCTAssertEqual(listen.label, "Continue Listening")
+
+        read.tap()
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        options.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("In the morning\n")
+        let quote = "In the morning, Mira unfolded the ticket."
+        let match = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "find.passage.", quote)
+        let result = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        let target = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", quote)).firstMatch
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: quote, timeout: 10))
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: quote, timeout: 15))
+        XCTAssertEqual(chapter.label, "The morning ticket")
+        attachShelf(app, named: "Saved chapter and passage")
+        read.tap()
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        app.buttons["Done"].tap()
+        listen.tap()
+        XCTAssertTrue(app.staticTexts[quote].waitForExistence(timeout: 10))
+    }
+
     @MainActor private func attachShelf(_ app: XCUIApplication, named name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

@@ -109,6 +109,8 @@ struct AnchorRecoveryTests {
             let position = try #require(store.positionRecovery(in: changed))
             #expect(position.resolution == .unresolved)
             #expect(store.artworkPosition(in: changed) == nil)
+            store.markOpened(changed)
+            #expect(store.shelfResumePosition(in: changed) == nil)
             #expect(store.recoveryChapters(in: changed) == [chapter])
             store.setPosition(0, in: changed)
             #expect(store.positionRecovery(in: changed) == position)

@@ -64,6 +64,7 @@ final class LibraryStore {
     var sort: ShelfSort = .recent
     var collectionID: UUID?
     var shelfPosition: String?
+    private var currentEditionID: String?
 
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let root: URL
@@ -159,10 +160,16 @@ final class LibraryStore {
         }
     }
 
-    private func change(_ updates: () -> Void) {
+    @discardableResult
+    private func change(_ updates: () -> Void) -> Bool {
         updates()
-        do { try save() }
-        catch { message = "Your change could not be saved. Please try again." }
+        do {
+            try save()
+            return true
+        } catch {
+            message = "Your change could not be saved. Please try again."
+            return false
+        }
     }
 
     func files(for edition: Edition) -> EditionFiles {
@@ -175,7 +182,21 @@ final class LibraryStore {
         return state.recovery(for: state.position, target: .position)
     }
 
+    func shelfResumePosition(in edition: Edition) -> Int? {
+        let isCurrent = currentEditionID == edition.id
+        // Imports start at the first anchor. Avoid indexing an untouched book to draw its Shelf row.
+        if !isCurrent, let first = edition.passages.first, locations[edition.id]?.position == .anchor(first.anchor) {
+            return nil
+        }
+        guard let index = resolvedPosition(in: edition), isCurrent || index > 0 else { return nil }
+        return index
+    }
+
     func artworkPosition(in edition: Edition) -> Int? {
+        resolvedPosition(in: edition)
+    }
+
+    private func resolvedPosition(in edition: Edition) -> Int? {
         guard let state = locations[edition.id], state.edition.renditionVersion == edition.renditionVersion,
               let index = state.resolve(state.position).index,
               edition.passages.indices.contains(index),
@@ -274,7 +295,8 @@ final class LibraryStore {
 
     func markOpened(_ edition: Edition) {
         guard let book = books[edition.id] else { return }
-        change { book.opened = .now }
+        guard change({ book.opened = .now }) else { return }
+        currentEditionID = edition.id
         editions.sort { Self.moreRecent(books[$0.id]!, books[$1.id]!) }
     }
 
@@ -344,6 +366,7 @@ final class LibraryStore {
         try save()
         locations.removeValue(forKey: edition.id)
         books.removeValue(forKey: edition.id)
+        if currentEditionID == edition.id { currentEditionID = nil }
         editions.removeAll { $0.id == edition.id }
         clearTemporaryFile(directory(bookDirectoryID))
     }
