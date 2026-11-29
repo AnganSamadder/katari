@@ -984,7 +984,7 @@ final class EPUBReaderTests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        let app = try await openMarkerReader(longFirstMarker: true)
+        let app = try await openMarkerReader(longFirstMarker: true, nestedContents: true, automaticFollow: true)
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
@@ -1014,24 +1014,22 @@ final class EPUBReaderTests: XCTestCase {
         let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
         options.tap()
-        app.buttons["The morning ticket"].tap()
+        app.buttons["Contents"].tap()
+        app.buttons["Morning"].tap()
+        let chart = app.webViews.images.matching(NSPredicate(format: "label CONTAINS %@", "Harbor chart")).firstMatch
+        XCTAssertTrue(chart.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
-        app.buttons["Next passage"].tap()
+        let next = app.buttons["Next passage"]
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        next.tap()
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         let spoken = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 2 stands")).firstMatch
         XCTAssertTrue(spoken.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
         XCTAssertEqual(app.staticTexts["reader.narrationPassage"].value as? String, position.label)
-        options.tap()
-        let preference = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Automatically follow audio")).firstMatch
-        preference.tap()
-        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
         previous.tap()
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
         XCTAssertFalse(previous.isEnabled)
-        XCTAssertEqual(follow.label, "Follow audio")
-        options.tap()
-        preference.tap()
         options.tap()
         app.buttons["Illustrations"].tap()
         XCTAssertTrue(app.buttons["Close illustrations"].waitForExistence(timeout: 10))
@@ -1046,6 +1044,27 @@ final class EPUBReaderTests: XCTestCase {
         sheet.buttons["Done"].tap()
         XCTAssertTrue(position.waitForNonExistence(timeout: 10))
         XCTAssertEqual(readerToggle.label, "Resume")
+    }
+
+    @MainActor func testAudioControlsRespectDisabledAutomaticFollow() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        app.buttons["Play from saved passage"].tap()
+        let transport = app.buttons["player.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        transport.tap()
+        app.buttons["Next passage"].tap()
+        let position = app.staticTexts["reader.audio.position"]
+        XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
+        let done = app.navigationBars["Audio controls"].buttons["Done"]
+        if done.exists { done.tap() } else { app.buttons["Close audio controls"].tap() }
+        let follow = app.buttons["reader.follow"]
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
+        XCTAssertTrue(follow.isEnabled)
+        XCTAssertEqual(app.buttons["reader.toggle"].label, "Resume")
     }
 
     @MainActor func testPannedIllustrationKeepsTheSameDetailAfterRotation() async throws {
@@ -1183,7 +1202,8 @@ final class EPUBReaderTests: XCTestCase {
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
                                             vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false,
-                                            firstChapter: String? = nil, illustration: Data? = nil) async throws -> XCUIApplication {
+                                            firstChapter: String? = nil, illustration: Data? = nil,
+                                            automaticFollow: Bool? = nil) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -1233,6 +1253,7 @@ final class EPUBReaderTests: XCTestCase {
             try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs: "<p>\(secondChapterOpening)</p><p>The boat landed.</p>")
         }
         app.launchArguments = ["--qa-library"]
+        if let automaticFollow { app.launchArguments += ["-reading.follow", automaticFollow ? "YES" : "NO"] }
         app.open(url)
         let receipt = app.alerts["Import EPUB"].buttons["OK"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 15))
