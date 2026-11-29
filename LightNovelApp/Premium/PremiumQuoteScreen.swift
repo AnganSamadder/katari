@@ -16,6 +16,7 @@ struct PremiumQuoteScreen: View {
                         ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
                             .defaultAppStorage(store)
                     } else {
+                        if connection.rejectedCredential { Text("The provider rejected the key.") }
                         Text("To review a chapter estimate, connect a key and allow cloud text submission in Shelf Settings → Premium voice.")
                             .padding()
                     }

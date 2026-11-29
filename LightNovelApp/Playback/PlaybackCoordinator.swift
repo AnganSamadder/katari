@@ -81,15 +81,15 @@ final class PlaybackCoordinator {
     }
 
     func didApplyVoice(preferenceChanged: Bool) {
-        if preferenceChanged { premiumChapter = nil }
-        if premiumChapter != nil && preview == nil { return }
+        let replacingChapter = premiumChapter != nil
+        premiumChapter = nil
         if preview != nil {
             needsDeviceVoice = false
             message = nil
             stopVoicePreview()
             return
         }
-        guard preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
+        guard replacingChapter || preferenceChanged || needsDeviceVoice || (isPlaying && selectVoice() != activeVoiceID) else { return }
         needsDeviceVoice = false
         message = nil
         if isPlaying {

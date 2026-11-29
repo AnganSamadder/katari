@@ -112,6 +112,11 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNil(player.sleepTimer)
         XCTAssertNil(player.premiumChapter)
         XCTAssertTrue(output.spoken.isEmpty)
+        XCTAssertTrue(player.seek(to: 0))
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        player.didApplyVoice(preferenceChanged: false)
+        XCTAssertNil(player.premiumChapter)
+        XCTAssertEqual(output.spoken.last, book.passages[0].spokenText)
     }
     #endif
 
