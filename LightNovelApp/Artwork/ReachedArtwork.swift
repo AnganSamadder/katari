@@ -8,6 +8,7 @@ struct ReachedArtwork {
         let position: Int
         let resourcePath: String
         let alt: String
+        let figureHref: String?
     }
 
     static func hasVerifiedIndex(_ edition: Edition) -> Bool {
@@ -28,7 +29,7 @@ struct ReachedArtwork {
                   let index = occurrence.reachedAt, (0...position).contains(index),
                   edition.passages[index].anchor.editionID == edition.id else { return nil }
             return Plate(id: occurrence.id, editionID: edition.id, position: index,
-                         resourcePath: occurrence.resourcePath, alt: occurrence.alt)
+                         resourcePath: occurrence.resourcePath, alt: occurrence.alt, figureHref: occurrence.figureHref)
         }.sorted { $0.position < $1.position }
     }
 }
