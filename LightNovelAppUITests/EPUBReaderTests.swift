@@ -984,6 +984,18 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testArtOnlyShowsReachedPlatesAndReturnsToTheFigure() async throws {
+        try await inspectReachedArtAndReturnToFigure()
+    }
+
+    @MainActor func testArtOnlyInspectsReachedPlatesInAShortWindow() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+        try await inspectReachedArtAndReturnToFigure()
+    }
+
+    @MainActor private func inspectReachedArtAndReturnToFigure() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>The ferry waits.</p>
             <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
@@ -995,11 +1007,23 @@ final class EPUBReaderTests: XCTestCase {
         func choose(_ title: String) {
             XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             options.tap()
-            app.buttons[title].tap()
+            let item = app.buttons[title]
+            if !item.exists {
+                let menu = app.collectionViews.containing(.button, identifier: "Audio controls").firstMatch
+                for _ in 0..<4 where menu.exists && !item.isHittable { menu.swipeUp(velocity: .slow) }
+            }
+            item.tap()
         }
         func openArtOnly() {
             choose("reader.layout")
             app.buttons["Art only"].tap()
+        }
+        let inspect = app.buttons["Inspect"]
+        func revealInspect() {
+            XCTAssertTrue(inspect.waitForExistence(timeout: 15))
+            let gallery = app.scrollViews.containing(.button, identifier: "Inspect").firstMatch
+            for _ in 0..<3 where !inspect.isHittable { gallery.swipeUp(velocity: .slow) }
+            XCTAssertTrue(inspect.isHittable)
         }
         let returnToReading = app.buttons["Return to reading"]
         openArtOnly()
@@ -1014,8 +1038,7 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["find.passage.1"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
         openArtOnly()
-        let inspect = app.buttons["Inspect"]
-        XCTAssertTrue(inspect.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        revealInspect()
         XCTAssertTrue(app.staticTexts["Harbor ropes"].exists)
         XCTAssertFalse(app.staticTexts["Night landing"].exists)
         inspect.tap()
@@ -1030,7 +1053,7 @@ final class EPUBReaderTests: XCTestCase {
 
         app.buttons["Done"].tap()
         app.buttons["shelf.read"].tap()
-        XCTAssertTrue(inspect.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        revealInspect()
         XCTAssertTrue(returnToReading.exists)
         inspect.tap()
         app.buttons["Go to figure"].tap()
