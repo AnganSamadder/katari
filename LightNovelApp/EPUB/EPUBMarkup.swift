@@ -17,6 +17,14 @@ final class EPUBElement {
         self.declaredEPUBType = declaredEPUBType
     }
 
+    var epubTypes: Set<Substring> {
+        Set((declaredEPUBType ?? attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+    }
+
+    var roles: Set<Substring> {
+        Set((attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+    }
+
     var elements: [EPUBElement] {
         children.compactMap { if case let .element(node) = $0 { return node }; return nil }
     }

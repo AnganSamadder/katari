@@ -940,6 +940,36 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertFalse(app.buttons["Inspect"].exists)
     }
 
+    @MainActor func testReturningFromInspectionKeepsTheReachedListPosition() async throws {
+        let figures = (1...35).map { index in
+            #"<figure><img src="../Images/landing.jpg" alt="Pier marker \#(index)"/></figure>"#
+        }.joined()
+        let app = try await openMarkerReader(firstChapter: "<p>The tide rises.</p>" + figures + "<p>The ferry arrives.</p>")
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry arrives\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Illustrations"].tap()
+        app.buttons["Reached illustrations"].tap()
+        let list = app.scrollViews["illustrations.list"]
+        let row = list.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Pier marker 25")).firstMatch
+        for _ in 0..<8 {
+            if row.isHittable { break }
+            list.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Pier marker 25"].waitForExistence(timeout: 10))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
     @MainActor func testUnavailableIllustrationHasAVisibleLabelInTheReader() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>Before the map.</p><figure><svg role="img"><desc>The secret destination.</desc></svg></figure>

@@ -112,6 +112,7 @@ final class EPUBRendition {
         try Task.checkCancellation()
         guard !Self.removed.contains(node.name), node.attributes["hidden"] == nil else { return nil }
         var attrs = node.attributes.filter { ["id","class","lang","xml:lang","dir","title","epub:type","role","colspan","rowspan","start","aria-label","aria-hidden"].contains($0.key) }
+        if let type = node.declaredEPUBType { attrs["epub:type"] = type }
         if let raw = node.attributes["style"] {
             let safe = EPUBStyles.declarations(raw)
             if !safe.isEmpty { attrs["style"] = safe }
@@ -149,6 +150,14 @@ final class EPUBRendition {
                 let replacement = EPUBElement("span", attrs)
                 replacement.children = [.text(alt)]
                 return replacement
+            }
+            if node.name == "svg" {
+                // Keep cover semantics when replacing the publisher's SVG subtree with a raster.
+                func marksCover(_ element: EPUBElement) -> Bool {
+                    element.roles.contains("doc-cover") || element.epubTypes.contains("cover")
+                        || element.elements.contains(where: marksCover)
+                }
+                if marksCover(node) { attrs["epub:type"] = node.epubTypes.union(["cover"]).sorted().joined(separator: " ") }
             }
             attrs["src"] = "../Assets/" + image.filename
             attrs["alt"] = alt

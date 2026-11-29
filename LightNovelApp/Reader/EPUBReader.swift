@@ -226,8 +226,7 @@ struct EPUBReader: View {
                 }
             }
             .sheet(isPresented: $showingIllustrations) {
-                IllustrationsSheet(edition: edition, files: store.files(for: edition),
-                                   position: store.artworkPosition(in: edition))
+                IllustrationsSheet(edition: edition, store: store)
             }
             .sheet(isPresented: $showingContents, onDismiss: {
                 guard let link = contentsSelection else { return }

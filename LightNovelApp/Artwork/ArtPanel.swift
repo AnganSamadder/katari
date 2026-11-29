@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor @Observable final class ArtPanelState {
     var route = ArtRoute.latest
     var returnTo = ArtRoute.latest
+    var listPosition: String?
     var zoom: CGFloat = 1
 
     func inspect(_ plate: ReachedArtwork.Plate) {
@@ -19,20 +20,27 @@ import SwiftUI
 
 struct IllustrationsSheet: View {
     let edition: Edition
-    let files: EditionFiles
-    let position: Int?
-    @State private var state = ArtPanelState()
+    let store: LibraryStore
+    @State var state = ArtPanelState()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ArtPanel(edition: edition, files: files, position: position, state: state)
-                .id(files.directory)
-                .navigationTitle("Illustrations")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            Group {
+                if !ReachedArtwork.hasVerifiedIndex(edition) {
+                    ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
+                                           description: Text("Reopen this book to update its illustration index."))
+                } else {
+                    let files = store.files(for: edition)
+                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition), state: state)
+                        .id(files.directory)
                 }
+            }
+            .navigationTitle("Illustrations")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
     }
 }
@@ -85,33 +93,41 @@ struct ArtPanel: View {
     }
 
     private func list(_ plates: [ReachedArtwork.Plate]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                Button("Back", systemImage: "chevron.backward") { state.back() }
-                    .frame(minHeight: 44)
-                Text("Reached illustrations").font(.headline).accessibilityAddTraits(.isHeader)
-                ForEach(plates.enumerated(), id: \.element.id) { index, plate in
-                    Button {
-                        state.inspect(plate)
-                    } label: {
-                        HStack {
-                            Text("Illustration \(index + 1)")
-                                .font(.subheadline.weight(.medium))
-                            if !plate.alt.isEmpty {
-                                Text(verbatim: plate.alt).foregroundStyle(.secondary)
+        @Bindable var state = state
+        return VStack(alignment: .leading, spacing: 0) {
+            Button("Back", systemImage: "chevron.backward") { state.back() }
+                .frame(minHeight: 44)
+                .padding(.horizontal)
+            Text("Reached illustrations").font(.headline).accessibilityAddTraits(.isHeader)
+                .padding(.horizontal)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(plates.enumerated(), id: \.element.id) { index, plate in
+                        Button {
+                            state.inspect(plate)
+                        } label: {
+                            HStack {
+                                Text("Illustration \(index + 1)")
+                                    .font(.subheadline.weight(.medium))
+                                if !plate.alt.isEmpty {
+                                    Text(verbatim: plate.alt).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.forward").accessibilityHidden(true)
                             }
-                            Spacer()
-                            Image(systemName: "chevron.forward").accessibilityHidden(true)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .overlay(alignment: .bottom) { Divider() }
+                        .id(plate.id)
                     }
-                    .buttonStyle(.plain)
-                    Divider()
                 }
+                .scrollTargetLayout()
+                .padding(.horizontal)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .scrollPosition(id: $state.listPosition)
+            .accessibilityIdentifier("illustrations.list")
         }
     }
 

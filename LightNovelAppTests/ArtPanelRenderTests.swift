@@ -31,27 +31,35 @@ struct ArtPanelRenderTests {
             book.artwork.append(ArtOccurrence(id: path, editionID: "en", reachedAt: index, resourcePath: path,
                                               alt: "Plate \(index)", narrative: true))
         }
-        let state = ArtPanelState()
-        state.inspect(try #require(ReachedArtwork(edition: book, position: 1).plates.last))
-        state.zoom = 2
-        func panel(at position: Int) -> some View {
-            ArtPanel(edition: book, files: files, position: position, state: state)
-                .frame(width: 360, height: 540)
+        book.renditionVersion = EPUBImporter.renditionVersion
+        let preparedBook = book
+        let store = try LibraryStore(root: directory.appending(path: "shelf")) { _, stage in
+            let staged = EditionFiles(directory: stage)
+            try FileManager.default.copyItem(at: files.resources, to: staged.resources)
+            try Data().write(to: staged.original)
+            try Data().write(to: staged.rendition)
+            return preparedBook
         }
+        let imported = try await store.importBook(directory.appending(path: "art.epub")).edition
+        try #require(store.setPosition(1, in: imported))
+        let state = ArtPanelState()
+        state.inspect(try #require(ReachedArtwork(edition: imported, position: 1).plates.last))
+        state.zoom = 2
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let host = UIHostingController(rootView: panel(at: 1))
+        let host = UIHostingController(rootView: Color.clear.sheet(isPresented: .constant(true)) {
+            IllustrationsSheet(edition: imported, store: store, state: state)
+        })
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true }
         func capture() throws -> CGImage {
-            host.view.layoutIfNeeded()
-            return try #require(UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            window.layoutIfNeeded()
+            return try #require(UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }.cgImage)
         }
-
 
         // Sample actual image pixels; a stale view can survive even when its
         // selected occurrence has already been removed from the route model.
@@ -80,7 +88,7 @@ struct ArtPanelRenderTests {
         }
 
         try #require(await waitForPlate(magenta: true))
-        host.rootView = panel(at: 0)
+        try #require(store.setPosition(0, in: imported))
         #expect(try await waitForPlate(magenta: false))
         #expect(state.route == .latest)
     }

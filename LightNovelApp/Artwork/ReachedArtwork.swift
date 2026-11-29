@@ -10,10 +10,15 @@ struct ReachedArtwork {
         let alt: String
     }
 
+    static func hasVerifiedIndex(_ edition: Edition) -> Bool {
+        // Version 7 first distinguished cover roles and cover fragments from story art.
+        (edition.renditionVersion ?? 0) >= 7
+    }
+
     let plates: [Plate]
 
     init(edition: Edition, position: Int?) {
-        guard let position, edition.passages.indices.contains(position),
+        guard Self.hasVerifiedIndex(edition), let position, edition.passages.indices.contains(position),
               edition.passages[position].anchor.editionID == edition.id else {
             plates = []
             return

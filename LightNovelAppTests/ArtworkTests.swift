@@ -19,7 +19,7 @@ struct ArtworkTests {
                     spokenText: "Text")
         }
         return Edition(id: "book", title: "Demo", author: "", language: "en", chapters: [],
-                       passages: passages, artwork: occurrences)
+                       passages: passages, artwork: occurrences, renditionVersion: EPUBImporter.renditionVersion)
     }
 
     @MainActor @Test func allRoutesUseOnlyReachedNarrativeOccurrences() throws {

@@ -108,6 +108,7 @@ struct EPUBPackage {
     let items: [String: PublicationItem]
     let contents: EPUBContents?
     let titles: [String: String]
+    let frontMatterFragments: [String: Set<String>]
     let frontMatter: Set<String>
     let coverImages: Set<String>
     let obfuscated: Set<String>
@@ -170,8 +171,17 @@ struct EPUBPackage {
         }
         coverImages = cover
         var excluded: Set<String> = []
+        var excludedFragments: [String: Set<String>] = [:]
+        func exclude(_ ref: String, from document: String) {
+            guard let local = resolveEPUBPath(ref, from: document) else { return }
+            if let fragment = URLComponents(string: ref)?.fragment, !fragment.isEmpty {
+                excludedFragments[local, default: []].insert(fragment)
+            } else {
+                excluded.insert(local)
+            }
+        }
         for ref in package.descendants("reference") where ["cover","title-page","toc","loi","front-matter"].contains(ref.attributes["type"]) {
-            if let link = ref.attributes["href"], let local = resolveEPUBPath(link, from: path) { excluded.insert(local) }
+            if let link = ref.attributes["href"] { exclude(link, from: path) }
         }
         var labels: [String: String] = [:]
         var contents: EPUBContents?
@@ -185,7 +195,9 @@ struct EPUBPackage {
                 for link in section.descendants("a") {
                     guard let ref = link.attributes["href"], let local = resolveEPUBPath(ref, from: nav.path) else { continue }
                     if section.attributes["epub:type"] == "toc", labels[local] == nil { labels[local] = link.trimmedText }
-                    if ["cover","titlepage","toc","loi","frontmatter"].contains(link.attributes["epub:type"]) { excluded.insert(local) }
+                    if !link.epubTypes.isDisjoint(with: ["cover","titlepage","toc","loi","frontmatter"]) {
+                        exclude(ref, from: nav.path)
+                    }
                 }
             }
             excluded.insert(nav.path)
@@ -212,6 +224,7 @@ struct EPUBPackage {
         }
         self.contents = contents
         titles = labels
+        frontMatterFragments = excludedFragments
         frontMatter = excluded
         var fonts: Set<String> = []
         if archive.entries["META-INF/encryption.xml"] != nil {
