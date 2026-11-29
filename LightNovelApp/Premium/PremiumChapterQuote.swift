@@ -37,6 +37,8 @@ struct PremiumChapterQuote: Equatable, Sendable {
         }
     }
 
+    let editionID: String
+    let language: String
     let hasRecordedAttempt: Bool
     let chapter: Int
     let title: String?
@@ -62,7 +64,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
         let chunks = try makeChunks(in: range, edition: edition)
         let attempted = try hasAttempt(in: range, chunks: chunks, edition: edition, chapter: chapter,
                                        voice: voice, model: model, history: history)
-        return Self(hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
+        return Self(editionID: edition.id, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
                     passages: range, chunks: chunks, voice: voice, model: model)
     }
 
