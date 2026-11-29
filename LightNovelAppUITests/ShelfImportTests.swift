@@ -418,7 +418,7 @@ final class ShelfImportTests: XCTestCase {
             field.typeText(text)
             let draft = try XCTUnwrap(field.value as? String)
             XCTAssertTrue(draft.contains(text.trimmingCharacters(in: .whitespaces)))
-            drafts[label] = draft
+            drafts[label] = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             save.tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "Save should end editing \(label)")
@@ -441,6 +441,7 @@ final class ShelfImportTests: XCTestCase {
             XCTAssertEqual(app.textFields[label].value as? String, value)
         }
         edited.buttons["Done"].tap()
+        XCTAssertTrue(edited.waitForNonExistence(timeout: 8))
         app.buttons["shelf.import"].tap()
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))
