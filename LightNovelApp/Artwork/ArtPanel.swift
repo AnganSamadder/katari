@@ -4,7 +4,12 @@ import SwiftUI
     var route = ArtRoute.latest
     var returnTo = ArtRoute.latest
     var inspectedListRow: String?
-    var zoom: CGFloat = 1
+    var center = UnitPoint.center
+    var zoom: CGFloat = 1 {
+        didSet {
+            if zoom == 1 { center = .center }
+        }
+    }
 
     func inspect(_ plate: ReachedArtwork.Plate) {
         if route == .list { inspectedListRow = plate.id }
@@ -87,7 +92,7 @@ struct ArtPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Current illustration").font(.headline).accessibilityAddTraits(.isHeader)
-                PlateImage(plate: plate, files: files, detail: false, zoom: .constant(1))
+                PlateImage(plate: plate, files: files, detail: false, zoom: .constant(1), center: .constant(.center))
                     .frame(minHeight: 150, idealHeight: 240, maxHeight: 300)
                     .id(plate)
                 caption(plate)
@@ -155,7 +160,7 @@ struct ArtPanel: View {
             .frame(minHeight: 44)
             .padding(.horizontal)
 
-            PlateImage(plate: plate, files: files, detail: true, zoom: $state.zoom)
+            PlateImage(plate: plate, files: files, detail: true, zoom: $state.zoom, center: $state.center)
                 .id(plate)
         }
     }

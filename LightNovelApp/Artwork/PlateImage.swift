@@ -5,6 +5,9 @@ struct PlateImage: View {
     let files: EditionFiles
     let detail: Bool
     @Binding var zoom: CGFloat
+    @Binding var center: UnitPoint
+    @State private var scrollPosition = ScrollPosition()
+    @State private var panning = false
     @Environment(\.displayScale) private var displayScale
     @State private var decoded: CGImage?
     @State private var failed = false
@@ -105,6 +108,9 @@ struct PlateImage: View {
     private func zoomableImage(_ image: CGImage, in size: CGSize) -> some View {
         let scale = min(size.width / CGFloat(image.width), size.height / CGFloat(image.height))
         let factor = min(4, max(1, zoom * magnification))
+        let extent = CGSize(width: max(size.width, CGFloat(image.width) * scale * factor),
+                            height: max(size.height, CGFloat(image.height) * scale * factor))
+        let viewport = PlateViewport(canvas: size, extent: extent)
         return ScrollView([.horizontal, .vertical]) {
             Image(decorative: image, scale: 1)
                 .resizable()
@@ -112,9 +118,43 @@ struct PlateImage: View {
                        height: CGFloat(image.height) * scale * factor)
                 .frame(minWidth: size.width, minHeight: size.height)
         }
-        .defaultScrollAnchor(.center)
+        .accessibilityIdentifier("artwork.canvas")
+        .scrollPosition($scrollPosition)
+        .onChange(of: viewport, initial: true) {
+            scrollPosition.scrollTo(point: viewport.offset(for: center))
+        }
+        .onScrollPhaseChange { _, phase in
+            panning = phase == .interacting || phase == .decelerating
+        }
+        .onScrollGeometryChange(for: CGPoint.self, of: { $0.contentOffset }) { _, offset in
+            if panning { center = viewport.center(at: offset, preserving: center) }
+        }
         .simultaneousGesture(MagnifyGesture()
             .updating($magnification) { value, factor, _ in factor = value.magnification }
             .onEnded { value in zoom = min(4, max(1, zoom * value.magnification)) })
+    }
+}
+
+/// Maps a point in the illustration to the scroll offset that centers it in the available space.
+struct PlateViewport: Equatable {
+    let canvas: CGSize
+    let extent: CGSize
+
+    func offset(for center: UnitPoint) -> CGPoint {
+        func offset(_ fraction: CGFloat, _ visible: CGFloat, _ total: CGFloat) -> CGFloat {
+            min(max(0, total - visible), max(0, fraction * total - visible / 2))
+        }
+        return CGPoint(x: offset(center.x, canvas.width, extent.width),
+                       y: offset(center.y, canvas.height, extent.height))
+    }
+
+    func center(at offset: CGPoint, preserving prior: UnitPoint) -> UnitPoint {
+        func fraction(_ offset: CGFloat, _ visible: CGFloat, _ total: CGFloat, _ prior: CGFloat) -> CGFloat {
+            guard total > visible else { return prior }
+            let clamped = min(total - visible, max(0, offset))
+            return (clamped + visible / 2) / total
+        }
+        return UnitPoint(x: fraction(offset.x, canvas.width, extent.width, prior.x),
+                         y: fraction(offset.y, canvas.height, extent.height, prior.y))
     }
 }

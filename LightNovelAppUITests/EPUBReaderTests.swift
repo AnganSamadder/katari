@@ -979,6 +979,72 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testPannedIllustrationKeepsTheSameDetailAfterRotation() async throws {
+        // The central pixel's red channel identifies its horizontal position within the image.
+        let size = CGSize(width: 1024, height: 128)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let ramp = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            for x in 0..<256 {
+                UIColor(red: CGFloat(x) / 255, green: 0.2, blue: 0.6, alpha: 1).setFill()
+                renderer.fill(CGRect(x: x * 4, y: 0, width: 4, height: 128))
+            }
+        }
+        let jpeg = try XCTUnwrap(ramp.jpegData(compressionQuality: 1))
+        let app = try await openMarkerReader(firstChapter: """
+            <p>A passenger boards.</p><figure><img src="../Images/landing.jpg" alt="Harbor map"/></figure>
+            <p>The ferry departs.</p>
+            """, illustration: jpeg)
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Illustrations"].tap()
+        app.buttons["Inspect"].tap()
+        let zoom = app.buttons["Zoom in"]
+        XCTAssertTrue(zoom.waitForExistence(timeout: 10))
+        for _ in 0..<4 { zoom.tap() }
+        let canvas = app.scrollViews["artwork.canvas"]
+        func redAtCenter() throws -> Int {
+            let shot = try XCTUnwrap(canvas.screenshot().image.cgImage)
+            let center = CGRect(x: shot.width / 2, y: shot.height / 2, width: 1, height: 1)
+            let pixel = try XCTUnwrap(shot.cropping(to: center))
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: space,
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let rgb = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            XCTAssertEqual(Int(rgb[1]), 51, accuracy: 5)
+            XCTAssertEqual(Int(rgb[2]), 153, accuracy: 5)
+            return Int(rgb[0])
+        }
+        let initial = try redAtCenter()
+        let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+        let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        let panned = try redAtCenter()
+        XCTAssertGreaterThan(panned, initial + 15)
+        let originalOrientation = XCUIDevice.shared.orientation
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = originalOrientation } }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
+        app.buttons["Fit"].tap()
+        XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
+        zoom.tap()
+        XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
+    }
+
     @MainActor func testUnavailableIllustrationHasAVisibleLabelInTheReader() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>Before the map.</p><figure><svg role="img"><desc>The secret destination.</desc></svg></figure>
@@ -992,7 +1058,7 @@ final class EPUBReaderTests: XCTestCase {
     @MainActor private func openMarkerReader(twoSentences: Bool = false, markerCount: Int = 90,
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
                                             vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false,
-                                            firstChapter: String? = nil) async throws -> XCUIApplication {
+                                            firstChapter: String? = nil, illustration: Data? = nil) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -1005,15 +1071,19 @@ final class EPUBReaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try FileManager.default.copyItem(at: demo, to: url)
         let archive = try await Archive(url: url, accessMode: .update)
-        func replaceChapter(_ path: String, paragraphs: String) async throws {
+        func replaceEntry(_ path: String, with data: Data) async throws {
             let entries = try await archive.entries()
             try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
+            try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count)) { start, length in
+                data.subdata(in: Int(start)..<(Int(start) + length))
+            }
+        }
+        if let illustration { try await replaceEntry("OEBPS/Images/landing.jpg", with: illustration) }
+        func replaceChapter(_ path: String, paragraphs: String) async throws {
             let link = vertical ? "<link rel=\"stylesheet\" href=\"../Styles/book.css\"/>" : ""
             let style = fixedParagraphSize ? "<style>p {font-size: 15px}</style>" : ""
             let html = Data(("<html><head>" + link + style + "</head><body>" + paragraphs + "</body></html>").utf8)
-            try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
-                html.subdata(in: Int(start)..<(Int(start) + length))
-            }
+            try await replaceEntry(path, with: html)
         }
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
         let lines = (1...markerCount).map { index in
