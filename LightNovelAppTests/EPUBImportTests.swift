@@ -1382,15 +1382,6 @@ extension EPUBImportTests {
         XCTAssertTrue(focused, "Expected the second highlighted occurrence in chapter two")
         XCTAssertFalse(player.isPlaying)
 
-        // A passive reattach can return to the paused cursor without inventing a new reading mark.
-        player.play()
-        await book.follow.update(in: reader, player: player, reattach: true)?.value
-        player.pause()
-        book.follow.clearNarrationMark()
-        await book.follow.update(in: reader, player: player, reattach: true, markWhenPaused: false)?.value
-        let pausedMark = try await reader.evaluateJavaScript("CSS.highlights.has('katari-current')").get()
-        XCTAssertEqual(pausedMark as? Bool, false)
-
         // Issue the manual chapter choice while Readium is still servicing the audio jump.
         player.seek(to: 0)
         book.follow.update(in: reader, player: player)
@@ -1420,6 +1411,18 @@ extension EPUBImportTests {
         let afterTurn = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
         XCTAssertEqual(afterTurn, anchor.href)
         XCTAssertEqual(player.position, 0)
+
+        // A passive reattach can return to the paused cursor without inventing a new reading mark.
+        player.seek(to: repeated)
+        player.play()
+        await book.follow.update(in: reader, player: player, reattach: true)?.value
+        let activeMark = try await reader.evaluateJavaScript("window.katariNarrationMark === CSS.highlights.get('katari-current') && !!window.katariNarrationMark").get()
+        XCTAssertEqual(activeMark as? Bool, true)
+        player.pause()
+        book.follow.clearNarrationMark()
+        await book.follow.update(in: reader, player: player, reattach: true, markWhenPaused: false)?.value
+        let pausedMark = try await reader.evaluateJavaScript("CSS.highlights.has('katari-current')").get()
+        XCTAssertEqual(pausedMark as? Bool, false)
     }
 }
 
