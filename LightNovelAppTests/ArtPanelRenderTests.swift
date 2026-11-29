@@ -21,7 +21,8 @@ struct ArtPanelRenderTests {
         func updateUIView(_ view: UIView, context: Context) {}
     }
 
-    @Test func readerAndArtworkRespectTheSystemDivisionWithoutReplacingTheReader() async throws {
+    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft])
+    func readerAndArtworkRespectTheSystemDivisionWithoutReplacingTheReader(_ direction: LayoutDirection) async throws {
         let settings = PaneSettings()
         var container: UIView?
         var primary: UIView?
@@ -35,7 +36,7 @@ struct ArtPanelRenderTests {
             }
         }
         .background(Probe { container = $0 })
-        .environment(\.layoutDirection, .leftToRight)
+        .environment(\.layoutDirection, direction)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: content)
@@ -46,11 +47,15 @@ struct ArtPanelRenderTests {
         let original = try #require(primary)
         func framesMatch() -> Bool {
             // Compare actual UIKit frames in one coordinate space with the system's reserved regions.
-            let rects = root.reservedRegions(kind: .division).map(\.frame)
+            func fromLeading(_ rect: CGRect) -> CGRect {
+                guard direction == .rightToLeft else { return rect }
+                return CGRect(x: root.bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+            }
+            let rects = root.reservedRegions(kind: .division).map { fromLeading($0.frame) }
             let layout = IllustrationLayout(size: root.bounds.size, typeSize: settings.typeSize, divisions: rects)
             let sideBySide = settings.open && layout.fitsBesideReader
             let insets = sideBySide ? EdgeInsets() : layout.singlePaneInsets
-            let observed = original.convert(original.bounds, to: root)
+            let observed = fromLeading(original.convert(original.bounds, to: root))
             let expected = CGRect(x: insets.leading, y: insets.top,
                                   width: sideBySide ? layout.leadingPaneWidth ?? (root.bounds.width / 2) :
                                       root.bounds.width - insets.leading - insets.trailing,
@@ -60,7 +65,7 @@ struct ArtPanelRenderTests {
                   abs(observed.height - expected.height) < 1 else { return false }
             guard sideBySide else { return secondary?.window == nil }
             guard let secondary, secondary.window === window else { return false }
-            let art = secondary.convert(secondary.bounds, to: root)
+            let art = fromLeading(secondary.convert(secondary.bounds, to: root))
             return abs(art.maxX - root.bounds.maxX) < 1 && abs(art.minX - observed.maxX - layout.divisionWidth) <= 1
         }
         func verify() async throws {
