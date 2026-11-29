@@ -242,12 +242,14 @@ final class ShelfImportTests: XCTestCase {
         results.buttons["Done"].tap()
 
         let search = app.textFields["Search your Shelf"]
+        let keyboard = app.keyboards.firstMatch
         let all = app.buttons["All Books"]
         let book = app.buttons["shelf.book-details"]
         let name = app.textFields["Name"]
         let collection = app.buttons["Crossings"]
         search.tap()
         search.typeText("Lan")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Begin creating the collection with the search keyboard visible")
         all.tap()
         app.buttons["New Collection"].tap()
         XCTAssertTrue(name.waitForExistence(timeout: 8))
@@ -256,7 +258,7 @@ final class ShelfImportTests: XCTestCase {
         app.navigationBars["New Collection"].buttons["Save"].tap()
         XCTAssertTrue(name.waitForNonExistence(timeout: 8))
         XCTAssertEqual(search.value as? String, "Lan")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
 
         all.tap()
         collection.tap()
@@ -282,6 +284,7 @@ final class ShelfImportTests: XCTestCase {
 
         search.tap()
         search.typeText("tern")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Begin renaming the collection with the search keyboard visible")
         XCTAssertEqual(search.value as? String, "Lantern")
         collection.tap()
         app.buttons["Edit Collection"].tap()
@@ -292,7 +295,7 @@ final class ShelfImportTests: XCTestCase {
         app.navigationBars["Edit Collection"].buttons["Save"].tap()
         XCTAssertTrue(app.buttons["Crossings East"].waitForExistence(timeout: 8))
         XCTAssertEqual(search.value as? String, "Lantern")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         toggleMembership("Crossings East", from: "1", to: "0")
 
         XCTAssertTrue(noMatches.waitForExistence(timeout: 8))
