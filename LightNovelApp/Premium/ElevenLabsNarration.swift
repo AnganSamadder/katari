@@ -16,7 +16,11 @@ private final class NarrationResponse: NSObject, URLSessionDataDelegate, @unchec
     init(_ result: AsyncThrowingStream<Data, Error>.Continuation) { self.result = result }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest) async -> URLRequest? { nil }
+                    newRequest request: URLRequest) async -> URLRequest? {
+        result.finish(throwing: PremiumTransportError.uncertain)
+        task.cancel()
+        return nil
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -73,10 +77,11 @@ struct ElevenLabsNarration {
         let vault = KeychainPremiumVault()
         let monitor = NWPathMonitor()
         defer { monitor.cancel() }
-        let first = await withTaskCancellationHandler {
-            var paths = monitor.makeAsyncIterator()
-            return await paths.next()
-        } onCancel: { monitor.cancel() }
+        let (updates, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        monitor.pathUpdateHandler = { _ in ready.yield(()); ready.finish() }
+        monitor.start(queue: DispatchQueue(label: "Katari.NarrationConnectivity"))
+        var iterator = updates.makeAsyncIterator()
+        let first: Void? = await iterator.next()
         try Task.checkCancellation()
         guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
         return try await Self().generate(approved: approved, edition: edition, connection: connection,
@@ -86,28 +91,31 @@ struct ElevenLabsNarration {
     #endif
 
     @MainActor func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
-                             ledger: URL, keyWithConsent: @MainActor @Sendable () throws -> String,
-                             isOffline: @MainActor @Sendable () -> Bool,
-                             checkSelection: @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
+                             ledger: URL, keyWithConsent: @escaping @MainActor @Sendable () throws -> String,
+                             isOffline: @escaping @MainActor @Sendable () -> Bool,
+                             checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         try checkSelection()
         guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
         let revision = connection.authorizationRevision
         guard !isOffline() else { throw PremiumTransportError.offline }
         let approvedKey = try keyWithConsent()
+        let credentialRevision = connection.credentialRevision
         do {
-            return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
+            return try await connection.duringNarration { [self] in
+                return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
                                                               checkAuthorization: {
-                try checkSelection()
-                guard connection.authorizationRevision == revision, connection.status == .connected,
-                      connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
-            }) { chunk in
-                guard !isOffline() else { throw PremiumTransportError.offline }
-                let key = try keyWithConsent()
-                guard key == approvedKey else { throw PremiumConnectionError.unavailable }
-                return try start(chunk: chunk, voice: approved.voice, model: approved.model, key: key)
+                    try checkSelection()
+                    guard connection.authorizationRevision == revision, connection.status == .connected,
+                          connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
+                }) { chunk in
+                    guard !isOffline() else { throw PremiumTransportError.offline }
+                    let key = try keyWithConsent()
+                    guard key == approvedKey else { throw PremiumConnectionError.unavailable }
+                    return try start(chunk: chunk, voice: approved.voice, model: approved.model, key: key)
+                }
             }
         } catch PremiumDispatchError.accessDenied {
-            if connection.authorizationRevision == revision {
+            if connection.credentialRevision == credentialRevision {
                 let currentKey = try? keyWithConsent()
                 if currentKey == approvedKey || currentKey == nil {
                     try connection.rejectCredential(removeStoredKey: currentKey == approvedKey)

@@ -28,6 +28,8 @@ final class PremiumConnection {
     private(set) var validating = false
     private(set) var allowsCloudText = false
     private(set) var authorizationRevision = UUID()
+    private(set) var credentialRevision = UUID()
+    @ObservationIgnored private var narrationCancellations: [UUID: () -> Void] = [:]
     private let revocationFile: URL?
     private var rejectedCredential = false
     private let vault: any PremiumKeyVault
@@ -40,8 +42,22 @@ final class PremiumConnection {
         refresh()
     }
 
-    func refresh() {
+    func duringNarration<T: Sendable>(_ operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let id = UUID()
+        let task = Task { try await operation() }
+        narrationCancellations[id] = { task.cancel() }
+        defer { narrationCancellations.removeValue(forKey: id) }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    private func authorizationChanged() {
         authorizationRevision = UUID()
+        for cancel in narrationCancellations.values { cancel() }
+    }
+
+    func refresh() {
+        authorizationChanged()
         do {
             if let revocationFile, !rejectedCredential {
                 do { _ = try Data(contentsOf: revocationFile); rejectedCredential = true }
@@ -73,12 +89,13 @@ final class PremiumConnection {
         try await validate(key)
         try Task.checkCancellation()
         try vault.save(key)
+        credentialRevision = UUID()
         if let revocationFile {
             do { try FileManager.default.removeItem(at: revocationFile) }
             catch CocoaError.fileNoSuchFile {}
         }
         rejectedCredential = false
-        authorizationRevision = UUID()
+        authorizationChanged()
         status = .connected
         allowsCloudText = false
     }
@@ -90,16 +107,17 @@ final class PremiumConnection {
             refresh()
             throw error
         }
-        if allowsCloudText != allowed { authorizationRevision = UUID() }
+        if allowsCloudText != allowed { authorizationChanged() }
         allowsCloudText = allowed
     }
 
     /// Fence the denied authorization before attempted Keychain cleanup. A new validated connection clears the marker.
     func rejectCredential(removeStoredKey: Bool) throws {
         rejectedCredential = true
+        credentialRevision = UUID()
         status = .disconnected
         allowsCloudText = false
-        authorizationRevision = UUID()
+        authorizationChanged()
         var markerError: Error?
         if let revocationFile {
             do {
@@ -118,7 +136,8 @@ final class PremiumConnection {
     func disconnect() throws {
         guard !validating else { throw PremiumConnectionError.unavailable }
         try vault.remove()
-        authorizationRevision = UUID()
+        credentialRevision = UUID()
+        authorizationChanged()
         allowsCloudText = false
         status = .disconnected
     }

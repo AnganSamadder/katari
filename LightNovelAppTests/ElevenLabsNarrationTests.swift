@@ -101,10 +101,17 @@ final class ElevenLabsNarrationTests: XCTestCase {
             do { _ = try await send(voice); XCTFail("Expected quota failure") }
             catch PremiumDispatchError.quotaLimited {}
         }
-        for voice in ["302", "500", "Lost", "Redirect"] {
+        for voice in ["302", "500", "Lost"] {
             do { _ = try await send(voice); XCTFail("Expected uncertain outcome") }
             catch PremiumTransportError.uncertain {}
         }
+    }
+
+    func testStopsAtRedirectWithoutWaitingForTheRequestTimeout() async throws {
+        let clock = ContinuousClock(), started = ContinuousClock.now
+        do { _ = try await send("Redirect"); XCTFail("Followed a redirected POST") }
+        catch PremiumTransportError.uncertain {}
+        XCTAssertLessThan(started.duration(to: clock.now), .seconds(5))
     }
 
     func testRejectsOversizedResponseBothWithAndWithoutDeclaredLength() async throws {
@@ -156,6 +163,30 @@ final class ElevenLabsNarrationTests: XCTestCase {
         XCTAssertEqual(chapter.clips.first?.duration ?? 0, 1, accuracy: 0.02)
         let clip = try XCTUnwrap(chapter.clips.first)
         XCTAssertEqual(try Data(contentsOf: clip.url), NarrationFixtureAudio.wave())
+    }
+
+    func testWithdrawingConsentCancelsTheActiveTransferAndKeepsItsReservation() async throws {
+        let book = book(), root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appending(path: "authorization.json")
+        let connection = PremiumConnection(vault: FixturePremiumVault()) { _ in }
+        try await connection.connect("fixture-key")
+        try connection.setCloudTextAllowed(true)
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "Hold", model: .flash)
+        let started = expectation(forNotification: .init("KatariFixtureStarted"), object: nil)
+        let stopped = expectation(forNotification: .init("KatariFixtureStopped"), object: nil)
+        let job = Task {
+            try await adapter.generate(approved: quote, edition: book, connection: connection, ledger: ledger,
+                                       keyWithConsent: { "fixture-key" }, isOffline: { false }, checkSelection: {})
+        }
+        await fulfillment(of: [started], timeout: 5)
+        try connection.setCloudTextAllowed(false)
+        do { _ = try await job.value; XCTFail("Completed after revocation") }
+        catch is CancellationError {}
+        await fulfillment(of: [stopped], timeout: 5)
+        let balance = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(balance, .available(microdollars: 999_960, history: .init(attempts: Set(quote.requestIDs))))
+        XCTAssertFalse(connection.allowsCloudText)
     }
 
     func testDenialDoesNotRemoveAReplacementCredential() async throws {
