@@ -4,6 +4,7 @@ import SwiftUI
 struct BookDetails: View {
     let store: LibraryStore
     let edition: Edition
+    let actions: ShelfBookActions
     let remove: () throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +18,7 @@ struct BookDetails: View {
         NavigationStack {
             Form {
                 Section {
+                    actions
                     LabeledContent("Language", value: edition.language)
                     LabeledContent("Edition", value: edition.id)
                         .font(.footnote)
@@ -71,6 +73,34 @@ struct BookDetails: View {
             } message: {
                 Text(error ?? store.message ?? "")
             }
+        }
+    }
+}
+
+struct ShelfBookActions: View {
+    let resuming: Bool
+    let canListen: Bool
+    let prefix: String
+    let read: () -> Void
+    let listen: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { buttons }
+            VStack(alignment: .leading) { buttons }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(resuming ? "Continue Reading" : "Read", systemImage: "book", action: read)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier(prefix + ".read")
+        if canListen {
+            Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones", action: listen)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier(prefix + ".listen")
         }
     }
 }

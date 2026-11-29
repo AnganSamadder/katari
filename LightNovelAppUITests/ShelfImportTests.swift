@@ -360,6 +360,70 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.isHittable)
     }
 
+    @MainActor func testBookDetailsOpensReaderAndPlayerAtTheSavedPassage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+        let book = app.buttons["shelf.book-details"]
+        book.tap()
+        let read = app.buttons["details.read"]
+        let listen = app.buttons["details.listen"]
+        XCTAssertEqual(read.label, "Read")
+        XCTAssertEqual(listen.label, "Listen")
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText(" Revisited\n")
+        app.buttons["Save Metadata"].tap()
+        let edited = app.navigationBars["The Lantern Ferry Revisited"]
+        XCTAssertTrue(edited.waitForExistence(timeout: 8))
+        if !read.isHittable { app.swipeDown() }
+        read.tap()
+
+        let contents = app.buttons["reader.chapters"]
+        XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        contents.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("blue stamp\n")
+        let quote = "A neat blue stamp marked the return crossing."
+        let match = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "find.passage.", quote)
+        let result = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        let passage = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", quote)).firstMatch
+        XCTAssertTrue(passage.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        app.buttons["Done"].tap()
+        let saved = app.staticTexts["shelf.savedPassage"]
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: quote, timeout: 10))
+
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        book.tap()
+        XCTAssertTrue(edited.waitForExistence(timeout: 8))
+        XCTAssertEqual(read.label, "Continue Reading")
+        XCTAssertEqual(listen.label, "Continue Listening")
+        read.tap()
+        XCTAssertTrue(passage.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertEqual(app.staticTexts["reader.narrationPassage"].label, quote)
+        app.buttons["Done"].tap()
+        book.tap()
+        listen.tap()
+        let spoken = app.scrollViews.staticTexts.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", quote, "shelf.savedPassage")
+        ).firstMatch
+        XCTAssertTrue(spoken.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["player.toggle"].label, "Pause")
+        XCTAssertTrue(edited.exists)
+    }
+
     @MainActor func testShelfShowsAndResumesTheSavedPassage() {
         continueAfterFailure = false
         let app = XCUIApplication()
