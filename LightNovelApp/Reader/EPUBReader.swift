@@ -69,8 +69,13 @@ struct EPUBReader: View {
     private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
         NavigationStack {
             Group {
-                if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator, book: book, hidden: showsPrimaryArt) {
+                if showsPrimaryArt {
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, presentation: .primary) { plate in
+                        Task { await showFigure(plate) }
+                    }
+                } else if let navigator = book.navigator {
+                    ReaderPage(navigator: navigator, book: book) {
                         Task { await book.listenFromSelection(in: navigator, edition: edition, store: store,
                                                               privateLockScreen: privateLockScreen) }
                     }
@@ -93,17 +98,6 @@ struct EPUBReader: View {
                     }
                 } else {
                     ProgressView("Opening book…")
-                }
-            }
-            .opacity(showsPrimaryArt ? 0 : 1)
-            .accessibilityHidden(showsPrimaryArt)
-            .allowsHitTesting(!showsPrimaryArt)
-            .overlay {
-                if showsPrimaryArt {
-                    IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, presentation: .primary) { plate in
-                        Task { await showFigure(plate) }
-                    }
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -737,14 +731,15 @@ private struct ReaderSettingForm<Content: View>: View {
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     let book: ReaderBook
-    let hidden: Bool
     let listenFromSelection: () -> Void
     func makeUIViewController(context: Context) -> ReaderPageController {
         ReaderPageController(navigator: navigator, book: book)
     }
     func updateUIViewController(_ controller: ReaderPageController, context: Context) {
-        controller.setPageVisible(!hidden)
-        controller.onListenFromSelection = hidden ? nil : listenFromSelection
+        controller.onListenFromSelection = listenFromSelection
+    }
+    static func dismantleUIViewController(_ controller: ReaderPageController, coordinator: ()) {
+        controller.unmountNavigator()
     }
 }
 
@@ -793,22 +788,15 @@ final class ReaderPageController: UIViewController {
         view.accessibilityTraits.insert(.causesPageTurn)
     }
 
-    func setPageVisible(_ visible: Bool) {
-        loadViewIfNeeded()
-        view.accessibilityElementsHidden = !visible
-        if visible {
-            if navigator.view.superview == nil {
-                navigator.view.frame = view.bounds
-                view.addSubview(navigator.view)
-            }
-        } else {
-            // WebKit can still expose chapter text and images through a hidden hosting view.
-            navigator.view.removeFromSuperview()
-        }
+    func unmountNavigator() {
+        guard navigator.parent === self else { return }
+        navigator.willMove(toParent: nil)
+        navigator.view.removeFromSuperview()
+        navigator.removeFromParent()
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        navigator.view.superview != nil && book.turnPage(direction, in: navigator)
+        book.turnPage(direction, in: navigator)
     }
 
     private final class PageView: UIView {
