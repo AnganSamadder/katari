@@ -17,6 +17,23 @@ final class EPUBElement {
         self.declaredEPUBType = declaredEPUBType
     }
 
+    var epubTypes: Set<Substring> {
+        Set((declaredEPUBType ?? attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+    }
+
+    var roles: [Substring] {
+        (attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+    }
+
+    var excludesArtworkByRole: Bool {
+        roles.contains("doc-cover") || roles.first == "presentation" || roles.first == "none"
+    }
+
+    var startsFigure: Bool {
+        name == "figure" || epubTypes.contains("z3998:illustration") ||
+            (attributes["class"] ?? "").lowercased().split { !$0.isLetter }.contains { ["illustration", "plate", "figure"].contains($0) }
+    }
+
     var elements: [EPUBElement] {
         children.compactMap { if case let .element(node) = $0 { return node }; return nil }
     }

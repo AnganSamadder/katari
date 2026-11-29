@@ -6,7 +6,7 @@ import ReadiumStreamer
 #endif
 
 actor EPUBImporter {
-    static let renditionVersion = 6
+    static let renditionVersion = 7
 
     func prepare(source: URL, in staging: URL) async throws -> Edition {
         // LibraryStore promotes the entire staging directory, or removes it on failure.
@@ -43,9 +43,11 @@ actor EPUBImporter {
             if index < package.spine.count {
                 chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
                 let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
-                let front = package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
+                let excludedIDs = package.frontMatterFragments[item.path] ?? []
+                let front = root.excludesArtworkByRole || root.epubTypes.contains("cover")
+                    || root.attributes["id"].map(excludedIDs.contains) == true || package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
                 try timeline.index(safe, href: href, spineIndex: index, title: title, language: bodyLanguage,
-                                   front: front, coverFiles: covers)
+                                   front: front, coverFiles: covers, excludedIDs: excludedIDs)
                 if let requested = targets[item.path] {
                     fragments[item.path] = Self.visibleFragmentIDs(in: safe, rootID: root.attributes["id"], requested: requested)
                 }

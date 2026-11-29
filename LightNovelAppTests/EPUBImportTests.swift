@@ -1750,3 +1750,69 @@ extension EPUBImportTests {
         }
     }
 }
+
+extension EPUBImportTests {
+    func testExplicitCoverSemanticsExcludeOnlyThoseOccurrences() async throws {
+        let chapter = """
+            <html xmlns:ops="http://www.idpf.org/2007/ops"><body><p>Mira opened the parcel.</p>
+            <figure><img role="doc-cover" src="../Images/landing.jpg" alt="Jacket portrait"/></figure>
+            <figure role="doc-cover img"><img src="../Images/landing.jpg" alt="Reverse jacket"/></figure>
+            <section ops:type="cover"><figure><img src="../Images/landing.jpg" alt="Slipcase"/></figure></section>
+            <figure><a id="poster"></a><img src="../Images/landing.jpg" alt="Poster jacket"/></figure>
+            <figure><svg aria-label="Foldout jacket"><image role="doc-cover" href="../Images/landing.jpg"/></svg></figure>
+            <figure><svg aria-label="Harbor jacket"><image id="jacket-art" href="../Images/landing.jpg"/></svg></figure>
+            <figure><svg role="img presentation" aria-label="The boat landing"><image href="../Images/landing.jpg"/></svg></figure>
+            <p>She stepped ashore.</p>
+            </body></html>
+            """
+        let landmarks = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol>
+            <li><a epub:type="frontmatter cover" href="ch1.xhtml#poster">Book jacket</a></li>
+            <li><a epub:type="cover" href="ch1.xhtml#jacket-art">Alternate jacket</a></li>
+            </ol></nav></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8),
+                                          "OEBPS/Text/nav.xhtml": Data(landmarks.utf8)])
+        let directory = try staging()
+        let edition = try await EPUBImporter().prepare(source: source, in: directory)
+        let reached = ReachedArtwork(edition: edition, position: 1)
+        XCTAssertEqual(reached.plates.map(\.alt), ["The boat landing"])
+        XCTAssertTrue(ReachedArtwork(edition: edition, position: 0).plates.isEmpty)
+        let archive = try await EPUBArchive(url: EditionFiles(directory: directory).rendition)
+        let root = try await parseEPUBXML(archive.read(edition.chapters[0].href))
+        XCTAssertEqual(root.descendants("img").count, 7)
+    }
+
+    @MainActor
+    func testLegacyCoverIndexRefreshPreservesReadingDataAcrossRelaunch() async throws {
+        let chapter = """
+            <html><body><p>The train stopped.</p><figure><img role="doc-cover"
+            src="../Images/landing.jpg" alt="Jacket"/></figure><figure><img src="../Images/landing.jpg"
+            alt="The platform"/></figure><p>Mira saw the station.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(chapter.utf8)])
+        let root = try staging()
+        let original = try LibraryStore(root: root) { source, directory in
+            var saved = try await EPUBImporter().prepare(source: source, in: directory)
+            saved.renditionVersion = 6
+            for i in saved.artwork.indices {
+                saved.artwork[i].reachedAt = 1
+                saved.artwork[i].narrative = true
+            }
+            return saved
+        }
+        let legacy = try await original.importBook(source).edition
+        original.setPosition(1, in: legacy)
+        original.toggleBookmark(1, in: legacy)
+        XCTAssertTrue(ReachedArtwork(edition: legacy, position: 1).plates.isEmpty)
+        let reopened = try LibraryStore(root: root, importer: EPUBImporter())
+        let refreshed = await reopened.editionForOpening(legacy)
+        let edition = try XCTUnwrap(refreshed)
+        XCTAssertEqual(ReachedArtwork(edition: edition, position: 1).plates.map(\.alt), ["The platform"])
+        let relaunched = try LibraryStore(root: root, importer: EPUBImporter())
+        XCTAssertEqual(relaunched.editions, [edition])
+        XCTAssertEqual(relaunched.position(in: edition), 1)
+        XCTAssertEqual(relaunched.bookmarks(in: edition), [1])
+        XCTAssertEqual(try Data(contentsOf: relaunched.files(for: edition).original), try Data(contentsOf: source))
+    }
+}

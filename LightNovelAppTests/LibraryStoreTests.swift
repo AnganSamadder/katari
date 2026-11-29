@@ -223,6 +223,7 @@ extension LibraryStoreTests {
         XCTAssertNotNil(player.message)
         XCTAssertNil(store.message)
         XCTAssertEqual(output.spoken.count, 1)
+        XCTAssertEqual(store.artworkPosition(in: legacy), 0)
         XCTAssertEqual(player.position, 0)
         XCTAssertEqual(try LibraryStore(root: root, prepare: Self.prepare).position(in: legacy), 0)
 
@@ -239,6 +240,8 @@ extension LibraryStoreTests {
 
         let reopened = await store.editionForOpening(legacy)
         let refreshed = try XCTUnwrap(reopened)
+        XCTAssertNil(store.artworkPosition(in: legacy))
+        XCTAssertEqual(store.artworkPosition(in: refreshed), 0)
         XCTAssertEqual(refreshed.passages[0].anchor, legacy.passages[1].anchor)
         let relaunched = try LibraryStore(root: root, prepare: Self.prepare)
         XCTAssertEqual(relaunched.positionRecovery(in: refreshed)?.resolution, .exact(0))

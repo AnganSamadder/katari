@@ -885,6 +885,91 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, paused)
     }
 
+    @MainActor func testInspectReachedIllustrationsAndReturnToTheSavedPassage() async throws {
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The gate opens.</p>
+            <figure><img src="../Images/landing.jpg" alt="The river bend"/></figure>
+            <p>The ferry departs.</p>
+            <figure><img src="../Images/landing.jpg" alt="Night landing"/></figure>
+            <p>The lamps glow.</p>
+            """)
+        let menu = app.buttons["reader.chapters"]
+        let sheet = app.navigationBars["Illustrations"]
+        func openIllustrations() {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons["Illustrations"].tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        }
+        openIllustrations()
+        XCTAssertTrue(app.staticTexts["No reached illustrations"].exists)
+        sheet.buttons["Done"].tap()
+
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.2"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        openIllustrations()
+        XCTAssertTrue(app.staticTexts["The river bend"].exists)
+        app.buttons["Reached illustrations"].tap()
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Illustration "))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertFalse(rows.containing(NSPredicate(format: "label CONTAINS %@", "Night landing")).firstMatch.exists)
+        rows.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].exists)
+        let zoomIn = app.buttons["Zoom in"]
+        XCTAssertTrue(zoomIn.waitForExistence(timeout: 10))
+        zoomIn.tap()
+        XCTAssertTrue(app.buttons["Zoom out"].isEnabled)
+        app.buttons["Fit"].tap()
+        XCTAssertFalse(app.buttons["Zoom out"].isEnabled)
+        app.buttons["Back"].tap()
+        XCTAssertEqual(rows.count, 2)
+        sheet.buttons["Done"].tap()
+
+        // Jump back still belongs to the search. Inspection must not write a new place.
+        app.buttons["reader.jumpBack"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].waitForNonExistence(timeout: 15))
+        openIllustrations()
+        XCTAssertTrue(app.staticTexts["No reached illustrations"].exists)
+        XCTAssertFalse(app.buttons["Inspect"].exists)
+    }
+
+    @MainActor func testReturningFromInspectionKeepsTheReachedListPosition() async throws {
+        let figures = (1...35).map { index in
+            #"<figure><img src="../Images/landing.jpg" alt="Pier marker \#(index)"/></figure>"#
+        }.joined()
+        let app = try await openMarkerReader(firstChapter: "<p>The tide rises.</p>" + figures + "<p>The ferry arrives.</p>")
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry arrives\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
+        app.buttons["Illustrations"].tap()
+        app.buttons["Reached illustrations"].tap()
+        let list = app.scrollViews["illustrations.list"]
+        let row = list.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Pier marker 25")).firstMatch
+        for _ in 0..<8 {
+            if row.isHittable { break }
+            list.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Pier marker 25"].waitForExistence(timeout: 10))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
     @MainActor func testUnavailableIllustrationHasAVisibleLabelInTheReader() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>Before the map.</p><figure><svg role="img"><desc>The secret destination.</desc></svg></figure>

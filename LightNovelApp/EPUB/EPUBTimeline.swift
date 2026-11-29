@@ -115,13 +115,18 @@ final class EPUBTimeline {
     private static let blocks = Set(blockNames.split(separator: " ").map(String.init))
 
     func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
-               front: Bool, coverFiles: Set<String>) throws {
+               front: Bool, coverFiles: Set<String>, excludedIDs: Set<String> = []) throws {
         var ids: [String: Int] = [:]
-        func countIDs(_ node: EPUBElement) {
-            if let id = node.attributes["id"] { ids[id, default: 0] += 1 }
-            for child in node.elements { countIDs(child) }
+        var excludedFigures: Set<ObjectIdentifier> = []
+        func indexIDs(_ node: EPUBElement, enclosingFigure: EPUBElement?) {
+            let figure = node.startsFigure ? node : enclosingFigure
+            if let id = node.attributes["id"] {
+                ids[id, default: 0] += 1
+                if excludedIDs.contains(id), let figure { excludedFigures.insert(ObjectIdentifier(figure)) }
+            }
+            for child in node.elements { indexIDs(child, enclosingFigure: figure) }
         }
-        countIDs(body)
+        indexIDs(body, enclosingFigure: nil)
         let tokenizer = NLTokenizer(unit: .sentence)
         tokenizer.setLanguage(NLLanguage(rawValue: String(language.split(separator: "-").first ?? "und")))
         var position = 0
@@ -214,14 +219,14 @@ final class EPUBTimeline {
             } else { selector = path }
             let block = Self.blocks.contains(node.name) ? Block(selector: selector, start: position) : parent
             let isTitle = ["h1","h2"].contains(node.name) && node.trimmedText == title
-            let visible = speak && !isTitle && node.attributes["aria-hidden"] != "true"
-            let types = Set((node.attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+            let visible = speak && !isTitle && node.attributes["aria-hidden"]?.lowercased() != "true"
+            let types = node.epubTypes
             let classes = Set((node.attributes["class"] ?? "").lowercased().split { !$0.isLetter })
-            let isFigure = figure || node.name == "figure" || types.contains("z3998:illustration")
-                || !classes.isDisjoint(with: ["illustration", "plate", "figure"])
-            let omitArt = excluded || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
+            let isFigure = figure || node.startsFigure
+            let omitArt = excluded || excludedFigures.contains(ObjectIdentifier(node)) || node.attributes["id"].map(excludedIDs.contains) == true
+                || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
                 || !types.isDisjoint(with: ["cover","frontmatter","titlepage","toc","loi","backmatter","copyright-page"])
-                || ["presentation","none"].contains(node.attributes["role"]) || !visible || node.name == "nav"
+                || node.excludesArtworkByRole || !visible || node.name == "nav"
             if node.name == "img" {
                 let filename = String((node.attributes["src"] ?? "").dropFirst("../Assets/".count))
                 let alt = node.attributes["alt"] ?? ""

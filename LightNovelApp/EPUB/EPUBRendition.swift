@@ -112,6 +112,7 @@ final class EPUBRendition {
         try Task.checkCancellation()
         guard !Self.removed.contains(node.name), node.attributes["hidden"] == nil else { return nil }
         var attrs = node.attributes.filter { ["id","class","lang","xml:lang","dir","title","epub:type","role","colspan","rowspan","start","aria-label","aria-hidden"].contains($0.key) }
+        if let type = node.declaredEPUBType { attrs["epub:type"] = type }
         if let raw = node.attributes["style"] {
             let safe = EPUBStyles.declarations(raw)
             if !safe.isEmpty { attrs["style"] = safe }
@@ -130,7 +131,7 @@ final class EPUBRendition {
             }
             guard let ref, let local = resolveEPUBPath(ref, from: path), let image = try await image(at: local) else {
                 if node.name == "svg" {
-                    let roles = (node.attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+                    let roles = node.roles
                     // A later fallback role must not erase a publisher's named group or fragment.
                     guard !ariaHidden, roles.first != "presentation", roles.first != "none" else { return nil }
                     if alt.isEmpty {
@@ -149,6 +150,16 @@ final class EPUBRendition {
                 let replacement = EPUBElement("span", attrs)
                 replacement.children = [.text(alt)]
                 return replacement
+            }
+            if node.name == "svg" {
+                // Keep cover semantics when replacing the publisher's SVG subtree with a raster.
+                let excludedIDs = package.frontMatterFragments[path] ?? []
+                func marksCover(_ element: EPUBElement) -> Bool {
+                    element.roles.contains("doc-cover") || element.epubTypes.contains("cover")
+                        || element.attributes["id"].map(excludedIDs.contains) == true
+                        || element.elements.contains(where: marksCover)
+                }
+                if marksCover(node) { attrs["epub:type"] = node.epubTypes.union(["cover"]).sorted().joined(separator: " ") }
             }
             attrs["src"] = "../Assets/" + image.filename
             attrs["alt"] = alt

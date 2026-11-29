@@ -1,0 +1,163 @@
+import SwiftUI
+
+@MainActor @Observable final class ArtPanelState {
+    var route = ArtRoute.latest
+    var returnTo = ArtRoute.latest
+    var inspectedListRow: String?
+    var zoom: CGFloat = 1
+
+    func inspect(_ plate: ReachedArtwork.Plate) {
+        if route == .list { inspectedListRow = plate.id }
+        returnTo = route
+        zoom = 1
+        route = .inspect(editionID: plate.editionID, id: plate.id)
+    }
+
+    func back() {
+        if case .inspect = route {
+            route = returnTo
+        } else {
+            route = .latest
+            inspectedListRow = nil
+        }
+        zoom = 1
+    }
+}
+
+struct IllustrationsSheet: View {
+    let edition: Edition
+    let store: LibraryStore
+    @State var state = ArtPanelState()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !ReachedArtwork.hasVerifiedIndex(edition) {
+                    ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
+                                           description: Text("Reopen this book to update its illustration index."))
+                } else {
+                    let files = store.files(for: edition)
+                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition), state: state)
+                        .id(files.directory)
+                }
+            }
+            .navigationTitle("Illustrations")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct ArtPanel: View {
+    let edition: Edition
+    let files: EditionFiles
+    let position: Int?
+    let state: ArtPanelState
+
+    var body: some View {
+        let reached = ReachedArtwork(edition: edition, position: position)
+        // Resolve the ID again on *this* render. A seek must withdraw pixels,
+        // alternate text and actions before any onChange or decode can run.
+        let inspected = state.route.inspected(in: reached)
+        Group {
+            if let inspected {
+                inspection(inspected)
+            } else if reached.plates.isEmpty {
+                ContentUnavailableView("No reached illustrations", systemImage: "photo",
+                                       description: Text("Illustrations appear here as you reach them in the story."))
+            } else if state.route == .list {
+                list(reached.plates)
+            } else if let latest = reached.plates.last {
+                latestPlate(latest)
+            }
+        }
+        .transaction { $0.animation = nil }
+        .onChange(of: inspected?.id, initial: true) {
+            if case .inspect = state.route, inspected == nil { state.back() }
+        }
+    }
+
+    private func latestPlate(_ plate: ReachedArtwork.Plate) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Current illustration").font(.headline).accessibilityAddTraits(.isHeader)
+                PlateImage(plate: plate, files: files, detail: false, zoom: .constant(1))
+                    .frame(minHeight: 150, idealHeight: 240, maxHeight: 300)
+                    .id(plate)
+                caption(plate)
+                Button("Inspect", systemImage: "arrow.up.left.and.arrow.down.right") { state.inspect(plate) }
+                    .buttonStyle(.borderedProminent)
+                Button("Reached illustrations", systemImage: "rectangle.stack") { state.route = .list }
+                    .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+    }
+
+    private func list(_ plates: [ReachedArtwork.Plate]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button("Back", systemImage: "chevron.backward") { state.back() }
+                .frame(minHeight: 44)
+                .padding(.horizontal)
+            Text("Reached illustrations").font(.headline).accessibilityAddTraits(.isHeader)
+                .padding(.horizontal)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(plates.enumerated(), id: \.element.id) { index, plate in
+                            Button {
+                                state.inspect(plate)
+                            } label: {
+                                HStack {
+                                    Text("Illustration \(index + 1)")
+                                        .font(.subheadline.weight(.medium))
+                                    if !plate.alt.isEmpty {
+                                        Text(verbatim: plate.alt).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.forward").accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .bottom) { Divider() }
+                            .id(plate.id)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .accessibilityIdentifier("illustrations.list")
+                .onAppear {
+                    if let row = state.inspectedListRow { proxy.scrollTo(row, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    private func inspection(_ plate: ReachedArtwork.Plate) -> some View {
+        @Bindable var state = state
+        return VStack(spacing: 0) {
+            HStack {
+                Button("Back", systemImage: "chevron.backward") { state.back() }
+                Spacer()
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal)
+
+            PlateImage(plate: plate, files: files, detail: true, zoom: $state.zoom)
+                .id(plate)
+        }
+    }
+
+    @ViewBuilder
+    private func caption(_ plate: ReachedArtwork.Plate) -> some View {
+        if !plate.alt.isEmpty {
+            Text(verbatim: plate.alt).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}

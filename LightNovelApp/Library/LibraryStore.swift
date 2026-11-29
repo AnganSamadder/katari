@@ -175,6 +175,14 @@ final class LibraryStore {
         return state.recovery(for: state.position, target: .position)
     }
 
+    func artworkPosition(in edition: Edition) -> Int? {
+        guard let state = locations[edition.id], state.edition.renditionVersion == edition.renditionVersion,
+              let index = state.resolve(state.position).index,
+              edition.passages.indices.contains(index),
+              edition.passages[index].anchor == state.edition.passages[index].anchor else { return nil }
+        return index
+    }
+
     func bookmarkRecoveries(in edition: Edition) -> [AnchorRecovery] {
         guard let state = locations[edition.id] else { return [] }
         return state.bookmarks.map { state.recovery(for: $0, target: .bookmark) }
