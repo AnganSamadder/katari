@@ -10,6 +10,8 @@ struct BookDetails: View {
     let remove: () throws -> Void
 
     @Environment(\.dismiss) private var dismiss
+    private enum MetadataField: Hashable { case title, author, series }
+    @FocusState private var editingMetadata: MetadataField?
     @State private var title = ""
     @State private var author = ""
     @State private var series = ""
@@ -27,10 +29,11 @@ struct BookDetails: View {
                         .font(.footnote)
                 }
                 Section("Display Metadata") {
-                    TextField("Title", text: $title)
-                    TextField("Author", text: $author)
-                    TextField("Series", text: $series)
+                    TextField("Title", text: $title).focused($editingMetadata, equals: .title)
+                    TextField("Author", text: $author).focused($editingMetadata, equals: .author)
+                    TextField("Series", text: $series).focused($editingMetadata, equals: .series)
                     Button("Save Metadata") {
+                        editingMetadata = nil
                         store.updateMetadata(for: edition, title: title, author: author, series: series)
                     }
                 }
