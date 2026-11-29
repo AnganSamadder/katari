@@ -24,6 +24,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         let index: Int
         let recenter: Bool
         let narrating: Bool
+        let markWhenPaused: Bool
         let attachment: Int
         let revision: Int
     }
@@ -110,7 +111,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     }
 
     @discardableResult
-    func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false) -> Task<Void, Never>? {
+    func update(in reader: EPUBNavigatorViewController, player: PlaybackCoordinator, reattach: Bool = false,
+                markWhenPaused: Bool = true) -> Task<Void, Never>? {
         guard active || reattach else { return nil }
         if reattach {
             attachment += 1
@@ -121,7 +123,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         }
         revision += 1
         pending = Request(reader: reader, player: player, index: player.position,
-                          recenter: lastViewport == nil, narrating: player.isPlaying, attachment: attachment, revision: revision)
+                          recenter: lastViewport == nil, narrating: player.isPlaying, markWhenPaused: markWhenPaused,
+                          attachment: attachment, revision: revision)
         if let rendering { return rendering }
         rendering = Task {
             // Readium chapter jumps can suspend. Finish one before starting the newest request.
@@ -159,7 +162,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 guard request.revision == revision, request.player.position == request.index,
                       request.player.isPlaying == request.narrating else { return }
                 if href == anchor.href {
-                    if let script = try? SavedPassage.script(for: anchor, keepingInBand: !request.recenter) {
+                    if let script = try? SavedPassage.script(for: anchor, highlight: request.narrating || request.markWhenPaused,
+                                                            keepingInBand: !request.recenter) {
                         // Check the viewport in the same WebKit turn that may move it.
                         let expected = lastViewport?.description ?? "null"
                         let move = """

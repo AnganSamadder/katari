@@ -1253,7 +1253,7 @@ extension EPUBImportTests {
     func testNarrationMarkClearsOnPauseAndBrowseAndReturnsOnResume() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let words = String(repeating: " and watched the tide", count: 28)
-        let html = "<html><body><p>First landing.</p><p><ruby>Harbor<rt>Harbor</rt></ruby> lights glowed\(words).</p></body></html>"
+        let html = "<html><body><p>First landing.</p><p><ruby>Harbor<rt>Harbor</rt></ruby> lights glowed\(words).</p><p>The night ferry made its final crossing and arrived at the next landing.</p></body></html>"
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
         let edition = try await store.importBook(source).edition
         let target = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote.hasPrefix("Harbor lights") })
@@ -1275,13 +1275,14 @@ extension EPUBImportTests {
             [Array.from(CSS.highlights.get('katari-current') ?? [], String).join(''),
              String(!!document.querySelector('[data-katari-ruby-current],[data-katari-ruby-bands]'))]
             """
-        func expectMark(_ quote: String, ruby: Bool, line: UInt = #line) async throws {
+        func expectMark(_ quote: String, ruby: Bool, href: String? = nil, line: UInt = #line) async throws {
             var seen: [String]?
             let deadline = ContinuousClock.now + .seconds(10)
             repeat {
                 if let pane = readerPane(in: host), let page = VisiblePassage.settledPage(in: pane) {
                     seen = try? await page.evaluateJavaScript(marks) as? [String]
-                    if seen == [quote, String(ruby)] { return }
+                    let chapter = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String
+                    if seen == [quote, String(ruby)], href == nil || chapter == href { return }
                 }
                 try await Task.sleep(for: .milliseconds(50))
             } while ContinuousClock.now < deadline
@@ -1317,6 +1318,21 @@ extension EPUBImportTests {
         XCTAssertEqual(remaining, [spoken, "true"])
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, target)
+
+        // Sleep commits the next chapter's opening position at the same time playback pauses.
+        defaults.set(false, forKey: "reading.follow")
+        player.seek(to: target + 1)
+        player.sleepAtChapterEnd()
+        defaults.set(true, forKey: "reading.follow")
+        try await expectMark(edition.passages[target + 1].anchor.quote, ruby: false)
+        let stopDeadline = ContinuousClock.now + .seconds(15)
+        while player.isPlaying && ContinuousClock.now < stopDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.position, target + 2)
+        try await expectMark("", ruby: false, href: edition.passages[target + 2].anchor.href)
     }
 
     @MainActor
@@ -1365,6 +1381,15 @@ extension EPUBImportTests {
         } while !focused && ContinuousClock.now < focusDeadline
         XCTAssertTrue(focused, "Expected the second highlighted occurrence in chapter two")
         XCTAssertFalse(player.isPlaying)
+
+        // A passive reattach can return to the paused cursor without inventing a new reading mark.
+        player.play()
+        await book.follow.update(in: reader, player: player, reattach: true)?.value
+        player.pause()
+        book.follow.clearNarrationMark()
+        await book.follow.update(in: reader, player: player, reattach: true, markWhenPaused: false)?.value
+        let pausedMark = try await reader.evaluateJavaScript("CSS.highlights.has('katari-current')").get()
+        XCTAssertEqual(pausedMark as? Bool, false)
 
         // Issue the manual chapter choice while Readium is still servicing the audio jump.
         player.seek(to: 0)
