@@ -122,6 +122,14 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         for _ in 0..<3 where !app.staticTexts["Characters to send: 4"].isHittable { list.swipeDown() }
         XCTAssertTrue(app.staticTexts["Characters to send: 4"].exists)
         XCTAssertTrue(app.staticTexts["Audio already available for 1 of 2 requests."].exists)
+        let preview = app.buttons["premium.preview"]
+        for _ in 0..<3 where !preview.exists || !preview.isHittable { list.swipeUp() }
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        XCTAssertFalse(app.buttons["Stop generation"].exists)
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Preview cached sample", timeout: 10))
+        if !approve.isHittable { list.swipeDown() }
         tapApproval("Approve remaining requests and play")
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 15))
     }

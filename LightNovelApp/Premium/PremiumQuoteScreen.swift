@@ -203,7 +203,7 @@ private struct ChapterEstimate: View {
         }
         if let player {
             Section("Chapter narration") {
-                if job != nil {
+                if generating {
                     ProgressView(requests == 0 ? "Preparing chapter" : "Preparing request \(requests) of \(quote.missingIndices.count)")
                     Button("Stop generation") { job?.cancel() }
                 } else if !quote.hasRecordedAttempt, case let .available(remaining, _) = budget, quote.microdollars <= remaining {
@@ -213,7 +213,7 @@ private struct ChapterEstimate: View {
                     Text("Approval sends the listed passages to ElevenLabs. Only send text you have permission to share. Audio is held temporarily for playback.")
                     #endif
                     Button(quote.cachedRequestIDs.isEmpty ? "Approve and play chapter" : "Approve remaining requests and play") { submit(quote, player: player) }
-                        .disabled(refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
+                        .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
                         .accessibilityIdentifier("premium.approve")
                 } else if quote.hasRecordedAttempt {
                     Text("A previous attempt is recorded. Use device voice to continue.")
