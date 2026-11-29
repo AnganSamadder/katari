@@ -854,23 +854,52 @@ extension EPUBImportTests {
             window.isHidden = true
             window.rootViewController = nil
         }
-        let deadline = ContinuousClock.now + .seconds(12)
-        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
-        XCTAssertTrue(book.ready)
-        _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
-        var visible: [String] = []
-        let scrollDeadline = ContinuousClock.now + .seconds(8)
-        repeat {
-            visible = try await reader.evaluateJavaScript("""
-                Array.from(document.querySelectorAll('p[id]')).filter(p => {
-                  const box = p.getBoundingClientRect();
-                  return box.left >= 0 && box.right <= innerWidth && box.bottom > 0 && box.top < innerHeight;
-                }).map(p => "#" + p.id)
-                """).get() as? [String] ?? []
-            if visible.contains("#mark-52") && !visible.contains("#mark-1") { break }
-            try await Task.sleep(for: .milliseconds(50))
-        } while ContinuousClock.now < scrollDeadline
-        XCTAssertTrue(visible.contains("#mark-52"), "Expected the browsed marker, saw \(visible)")
+        func browse(to marker: Int, shift: Double = 0) async throws -> [String] {
+            let readyDeadline = ContinuousClock.now + .seconds(12)
+            while (!book.ready || VisiblePassage.settledPage(in: reader.view) == nil) && ContinuousClock.now < readyDeadline {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertTrue(book.ready)
+            let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+            // Use the native scroll view for this vertical-rl chapter. A DOM scrollIntoView
+            // can report its destination while WebKit is still synchronizing the native offset.
+            let id = "#mark-\(marker)"
+            let distance = try await web.evaluateJavaScript("""
+                (() => {
+                  const box = document.querySelector('\(id)').getBoundingClientRect();
+                  return box.x + box.width / 2 - innerWidth / 2;
+                })()
+                """)
+            let dx = try XCTUnwrap(distance as? Double)
+            let scroll = web.scrollView
+            let rightEdge = scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right
+            let x = min(rightEdge, max(-scroll.adjustedContentInset.left, scroll.contentOffset.x + dx + shift))
+            scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: true)
+            let deadline = ContinuousClock.now + .seconds(8)
+            var previousOffset: Double?
+            var visible: [String] = []
+            repeat {
+                let position = try await web.evaluateJavaScript("""
+                    ({ x: scrollX, visible: Array.from(document.querySelectorAll('p[id]')).filter(p => {
+                      const box = p.getBoundingClientRect();
+                      return box.left >= 0 && box.right <= innerWidth && box.bottom > 0 && box.top < innerHeight;
+                    }).map(p => "#" + p.id) })
+                    """) as? [String: Any]
+                visible = try XCTUnwrap(position?["visible"] as? [String])
+                let cssX = try XCTUnwrap(position?["x"] as? Double)
+                // WebKit can finish laying out the chapter during the animation. Compare the
+                // two live coordinate systems at rest, using the current trailing edge for RTL.
+                let nativeX = scroll.contentOffset.x - (scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right)
+                let settled = !scroll.isScrollAnimating && visible.contains(id) && abs(cssX - nativeX) <= 1
+                    && VisiblePassage.settledPage(in: reader.view) === web
+                if settled && previousOffset == cssX { return visible }
+                previousOffset = settled ? cssX : nil
+                try await Task.sleep(for: .milliseconds(50))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected a settled page showing \(id), saw \(visible)")
+            return visible
+        }
+        let visible = try await browse(to: 52)
         XCTAssertFalse(visible.contains("#mark-1"))
         XCTAssertEqual(store.position(in: edition), 0)
         await book.useVisiblePassage(.read, in: edition, store: store)
@@ -882,16 +911,29 @@ extension EPUBImportTests {
         let copied = try LibraryStore(root: root, importer: EPUBImporter())
         XCTAssertEqual(copied.position(in: edition), saved)
 
-        let sample = try await reader.evaluateJavaScript(VisiblePassage.sample).get()
-        let data = try JSONSerialization.data(withJSONObject: sample)
-        let previous = try JSONDecoder().decode(VisiblePassage.self, from: data)
-        _ = try await reader.evaluateJavaScript("document.getElementById('mark-3').scrollIntoView({block:'center',behavior:'instant'})").get()
-        let stale = try SavedPassage.script(for: edition.passages[saved].anchor, visibleIn: previous.viewport)
-        let accepted = try await reader.evaluateJavaScript(stale).get()
-        XCTAssertEqual(accepted as? Bool, false)
+        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        let anchor = edition.passages[saved].anchor
+        let previous = try await VisiblePassage.sample(in: web).viewport
+        let nearby = try await browse(to: 52, shift: 20)
+        XCTAssertTrue(nearby.contains(anchor.selector))
+        let current = try await VisiblePassage.sample(in: web).viewport
+        XCTAssertNotEqual(previous.x, current.x)
+        func accepts(_ viewport: VisiblePassage.Viewport) async throws -> Bool {
+            let script = try SavedPassage.script(for: anchor, visibleIn: viewport, highlight: false)
+            let result = try await web.evaluateJavaScript(script)
+            return try XCTUnwrap(result as? Bool)
+        }
+        let fresh = try await accepts(current)
+        let stale = try await accepts(previous)
+        XCTAssertTrue(fresh)
+        XCTAssertFalse(stale)
+
+        let later = try await browse(to: 3)
+        XCTAssertFalse(later.contains(anchor.selector))
+        let offscreen = try await accepts(VisiblePassage.sample(in: web).viewport)
+        XCTAssertFalse(offscreen)
 
         // Partial native chapter turns leave the outgoing DOM's scroll coordinates unchanged.
-        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
         var ancestor = web.superview
         while let view = ancestor, (view as? UIScrollView)?.isPagingEnabled != true { ancestor = view.superview }
         let pager = try XCTUnwrap(ancestor as? UIScrollView)
@@ -953,7 +995,7 @@ extension EPUBImportTests {
         XCTAssertEqual(returned as? String, edition.passages[0].anchor.quote)
 
         // Return immediately from a manual chapter change, before its location callback is guaranteed.
-        _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
+        _ = try await browse(to: 52)
         await book.useVisiblePassage(.read, in: edition, store: store)
         XCTAssertEqual(book.returnPosition, 0)
         await book.go(to: edition.chapters[1])
@@ -1666,5 +1708,45 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, sky)
         XCTAssertEqual(store.position(in: edition), sky)
         XCTAssertEqual(book.returnPosition, sea)
+    }
+}
+
+extension EPUBImportTests {
+    @MainActor func testRestoringAnEdgeSentenceLeavesTheNextBrowseInControl() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString("""
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>:root { --katari-passage-ready: 1 } body, p { margin: 0 } .space { block-size: 1200px }</style></head>
+            <body><p id="first">First.</p><div class="space"></div><p id="middle">Middle.</p>
+            <div class="space"></div><p id="last">Last.</p></body></html>
+            """, baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.evaluateJavaScript("""
+            window.readium = {link: {href: 'chapter.xhtml'}};
+            window.moves = 0;
+            const scroll = window.scrollBy.bind(window);
+            window.scrollBy = (...args) => { moves++; scroll(...args); };
+            true
+            """)
+        for mode in ["vertical-rl", "vertical-lr", "horizontal-tb"] {
+            _ = try await web.evaluateJavaScript("document.documentElement.style.writingMode = '\(mode)'")
+            for id in ["first", "last", "middle"] {
+                // Start with the edge sentence on screen. The middle sentence must still be sought from the end.
+                if id != "middle" {
+                    _ = try await web.evaluateJavaScript("document.getElementById('\(id)').scrollIntoView({block:'nearest'})")
+                }
+                let quote = id.capitalized + "."
+                let anchor = BookAnchor(editionID: "book", href: "chapter.xhtml", spineIndex: 0, selector: "#" + id,
+                                        offset: 0, length: quote.utf16.count, quote: quote)
+                _ = try await web.evaluateJavaScript("moves = 0")
+                let script = try SavedPassage.script(for: anchor)
+                let restored = try await web.evaluateJavaScript(script)
+                XCTAssertEqual(restored as? Bool, true, "\(mode) \(id)")
+                let count = try await web.evaluateJavaScript("moves")
+                XCTAssertEqual(count as? Int, id == "middle" ? 1 : 0, "\(mode) \(id)")
+            }
+        }
     }
 }

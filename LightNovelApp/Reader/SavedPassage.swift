@@ -115,7 +115,15 @@ enum SavedPassage {
             const extent = vertical ? innerWidth : innerHeight;
             const originX = scrollX, originY = scrollY;
             if (!\#(keepingInBand ? "true" : "false") || !intersects(rect) || Math.abs(target) > extent * 0.2) {
-              window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+              // Even a scroll clamped at the chapter edge can reach the native view after the next browse.
+              const scroller = document.scrollingElement ?? document.documentElement;
+              const overflow = Math.max(0, (vertical ? scroller.scrollWidth : scroller.scrollHeight) - extent);
+              const min = vertical && rootStyle.writingMode.endsWith("-rl") ? -overflow : 0;
+              const offset = vertical ? originX : originY;
+              const destination = Math.max(min, Math.min(min + overflow, offset + target));
+              if (destination !== offset) {
+                window.scrollBy({left: vertical ? target : 0, top: vertical ? 0 : target, behavior: "instant"});
+              }
             }
             const visible = first.getClientRects()[0];
             if (!visible || !intersects(visible)) {
