@@ -979,6 +979,57 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testAudioControlsShareTheReaderSessionAcrossSheetAndCompanion() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        let sheet = app.navigationBars["Audio controls"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let play = app.buttons["Play from saved passage"]
+        XCTAssertTrue(play.isHittable)
+        XCTAssertFalse(app.buttons["player.toggle"].exists)
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 1 of "))
+        play.tap()
+        let toggle = app.buttons["player.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
+        app.buttons["Next passage"].tap()
+        let position = app.staticTexts["reader.audio.position"]
+        XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
+        device.orientation = .landscapeLeft
+        let close = app.buttons["Close audio controls"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(sheet.exists)
+        XCTAssertTrue(app.webViews.firstMatch.isHittable)
+        let readerToggle = app.buttons["reader.toggle"]
+        XCTAssertEqual(readerToggle.label, "Resume")
+        XCTAssertEqual(app.staticTexts["reader.narrationPassage"].value as? String, position.label)
+        app.buttons["Previous passage"].tap()
+        XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
+        XCTAssertFalse(app.buttons["Previous passage"].isEnabled)
+        options.tap()
+        app.buttons["Illustrations"].tap()
+        XCTAssertTrue(app.buttons["Close illustrations"].waitForExistence(timeout: 10))
+        XCTAssertFalse(position.exists)
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.label, "Play")
+        device.orientation = .portrait
+        XCTAssertTrue(sheet.buttons["Done"].wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
+        sheet.buttons["Done"].tap()
+        XCTAssertTrue(position.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(readerToggle.label, "Resume")
+    }
+
     @MainActor func testPannedIllustrationKeepsTheSameDetailAfterRotation() async throws {
         let device = XCUIDevice.shared
         let initialOrientation = device.orientation

@@ -72,7 +72,7 @@ struct PlaybackPanel: View {
                                     .accessibilityValue(remaining.formatted(.units(width: .wide)))
                             }
                         }
-                        transport(for: player)
+                        PlaybackTransport(player: player)
                     }
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity)
@@ -134,7 +134,7 @@ struct PlaybackPanel: View {
                 Text(store.title(for: edition))
                     .font(.title2)
                     .multilineTextAlignment(.center)
-                playButton(for: player)
+                PlaybackToggle(player: player)
                     .font(.largeTitle)
                     .controlSize(.extraLarge)
                     .buttonStyle(.borderedProminent)
@@ -162,28 +162,36 @@ struct PlaybackPanel: View {
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled()
     }
+}
 
-    private func playButton(for player: PlaybackCoordinator) -> some View {
+private struct PlaybackToggle: View {
+    let player: PlaybackCoordinator
+
+    var body: some View {
         Button(player.isPlaying ? "Pause" : "Play",
                systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
             if player.isPlaying { player.pause() } else { player.play() }
         }
         .accessibilityIdentifier("player.toggle")
     }
+}
 
-    private func transport(for player: PlaybackCoordinator) -> some View {
+struct PlaybackTransport: View {
+    let player: PlaybackCoordinator
+
+    var body: some View {
         HStack {
             Button("Previous passage", systemImage: "backward.end.fill") {
                 player.seek(to: player.position - 1)
             }
             .labelStyle(.iconOnly)
             .disabled(player.position == 0)
-            playButton(for: player)
+            PlaybackToggle(player: player)
             Button("Next passage", systemImage: "forward.end.fill") {
                 player.seek(to: player.position + 1)
             }
             .labelStyle(.iconOnly)
-            .disabled(player.position == edition.passages.count - 1)
+            .disabled(player.position == player.edition.passages.count - 1)
         }
         .buttonStyle(.bordered)
         .controlSize(.large)

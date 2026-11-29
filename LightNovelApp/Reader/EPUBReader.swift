@@ -16,7 +16,8 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
-    @State private var showingIllustrations = false
+    private enum Companion { case illustrations, audio }
+    @State private var companion: Companion?
     @State private var artState = ArtPanelState()
     @State private var fitsCompanion = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -174,10 +175,15 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
-                        if fitsCompanion && showingIllustrations {
-                            Button("Close illustrations", systemImage: "xmark", action: closeArtwork)
+                        if fitsCompanion && companion == .illustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
                         } else {
-                            Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
+                        }
+                        if fitsCompanion && companion == .audio {
+                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                        } else {
+                            Button("Audio controls", systemImage: "headphones") { companion = .audio }
                         }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
@@ -217,16 +223,30 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = IllustrationLayout(geometry: geometry, typeSize: typeSize)
-            ReaderArtworkPanes(layout: layout, showingArtwork: fitsCompanion && showingIllustrations) {
+            ReaderCompanionPanes(layout: layout, showingCompanion: fitsCompanion && companion != nil) {
                 reader
-            } artwork: {
-                IllustrationsView(edition: edition, store: store, state: artState,
-                                  canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
-                    Task { await book.openFigure(plate, in: edition, store: store) }
+            } companion: {
+                if companion == .audio {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .padding(.horizontal)
+                        audioControls
+                    }
+                } else {
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, closeCompanion: closeCompanion) { plate in
+                        Task { await book.openFigure(plate, in: edition, store: store) }
+                    }
                 }
             }
             .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
-                // The window is already resizing. Move the artwork once, without a second sheet animation.
+                // The window is already resizing. Move the companion once, without a second sheet animation.
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { fitsCompanion = beside }
@@ -256,14 +276,23 @@ struct EPUBReader: View {
                 }
             }
         }
-        .sheet(isPresented: compactArtSheet, onDismiss: {
+        .sheet(isPresented: compactCompanionSheet, onDismiss: {
             guard let plate = selectedFigure else { return }
             selectedFigure = nil
             Task { await book.openFigure(plate, in: edition, store: store) }
         }) {
-            IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
-                selectedFigure = plate
-                closeArtwork()
+            if companion == .audio {
+                NavigationStack {
+                    audioControls
+                        .navigationTitle("Audio controls")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: closeCompanion) } }
+                }
+            } else {
+                IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
+                    selectedFigure = plate
+                    closeCompanion()
+                }
             }
         }
         .sheet(isPresented: $showingContents, onDismiss: {
@@ -320,18 +349,46 @@ struct EPUBReader: View {
         .onDisappear { book.close() }
     }
 
+    private var audioControls: some View {
+        let position = book.player?.position ?? store.position(in: edition)
+        return ScrollView {
+            if edition.passages.indices.contains(position) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Passage \(position + 1) of \(edition.passages.count)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("reader.audio.position")
+                    if let player = book.player {
+                        if let message = player.message { Text(message) }
+                        PlaybackTransport(player: player)
+                        NarrationSpeedMenu(player: player)
+                        SleepTimerMenu(player: player)
+                    } else {
+                        Button("Play from saved passage", systemImage: "play.fill") {
+                            book.startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Text(edition.passages[position].anchor.quote).font(.body).fontDesign(.serif)
+                }
+                .disabled(!canBrowse || book.follow.jumpingChapter)
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private var otherReaderModal: Bool {
         editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
-    private var compactArtSheet: Binding<Bool> {
-        Binding(get: { showingIllustrations && !fitsCompanion && !otherReaderModal }, set: { shown in
-            if !shown && !fitsCompanion && !otherReaderModal { closeArtwork() }
+    private var compactCompanionSheet: Binding<Bool> {
+        Binding(get: { companion != nil && !fitsCompanion && !otherReaderModal }, set: { shown in
+            if !shown && !fitsCompanion && !otherReaderModal { closeCompanion() }
         })
     }
 
-    private func closeArtwork() {
-        showingIllustrations = false
+    private func closeCompanion() {
+        companion = nil
         artState = ArtPanelState()
     }
 
@@ -1007,7 +1064,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+    func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
         if player == nil {
             let session = PlaybackCoordinator(edition: edition, store: store)
             session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
