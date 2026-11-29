@@ -44,7 +44,7 @@ actor EPUBImporter {
                 chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
                 let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
                 let excludedIDs = package.frontMatterFragments[item.path] ?? []
-                let front = !root.roles.isDisjoint(with: ["doc-cover", "presentation", "none"]) || root.epubTypes.contains("cover")
+                let front = root.excludesArtworkByRole || root.epubTypes.contains("cover")
                     || root.attributes["id"].map(excludedIDs.contains) == true || package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
                 try timeline.index(safe, href: href, spineIndex: index, title: title, language: bodyLanguage,
                                    front: front, coverFiles: covers, excludedIDs: excludedIDs)

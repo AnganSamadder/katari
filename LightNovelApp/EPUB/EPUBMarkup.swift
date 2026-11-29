@@ -21,8 +21,12 @@ final class EPUBElement {
         Set((declaredEPUBType ?? attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
     }
 
-    var roles: Set<Substring> {
-        Set((attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace))
+    var roles: [Substring] {
+        (attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+    }
+
+    var excludesArtworkByRole: Bool {
+        roles.contains("doc-cover") || roles.first == "presentation" || roles.first == "none"
     }
 
     var elements: [EPUBElement] {

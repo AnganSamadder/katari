@@ -1761,7 +1761,8 @@ extension EPUBImportTests {
             <figure id="poster"><img src="../Images/landing.jpg" alt="Poster jacket"/></figure>
             <figure><svg aria-label="Foldout jacket"><image role="doc-cover" href="../Images/landing.jpg"/></svg></figure>
             <figure><svg aria-label="Harbor jacket"><image id="jacket-art" href="../Images/landing.jpg"/></svg></figure>
-            <figure><img src="../Images/landing.jpg" alt="The boat landing"/></figure><p>She stepped ashore.</p>
+            <figure><svg role="img presentation" aria-label="The boat landing"><image href="../Images/landing.jpg"/></svg></figure>
+            <p>She stepped ashore.</p>
             </body></html>
             """
         let landmarks = """

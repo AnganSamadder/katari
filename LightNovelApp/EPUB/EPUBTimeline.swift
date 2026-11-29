@@ -222,7 +222,7 @@ final class EPUBTimeline {
             let omitArt = excluded || node.attributes["id"].map(excludedIDs.contains) == true
                 || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
                 || !types.isDisjoint(with: ["cover","frontmatter","titlepage","toc","loi","backmatter","copyright-page"])
-                || !node.roles.isDisjoint(with: ["doc-cover", "presentation", "none"]) || !visible || node.name == "nav"
+                || node.excludesArtworkByRole || !visible || node.name == "nav"
             if node.name == "img" {
                 let filename = String((node.attributes["src"] ?? "").dropFirst("../Assets/".count))
                 let alt = node.attributes["alt"] ?? ""

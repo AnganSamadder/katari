@@ -131,7 +131,7 @@ final class EPUBRendition {
             }
             guard let ref, let local = resolveEPUBPath(ref, from: path), let image = try await image(at: local) else {
                 if node.name == "svg" {
-                    let roles = (node.attributes["role"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+                    let roles = node.roles
                     // A later fallback role must not erase a publisher's named group or fragment.
                     guard !ariaHidden, roles.first != "presentation", roles.first != "none" else { return nil }
                     if alt.isEmpty {
