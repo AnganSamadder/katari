@@ -6,7 +6,7 @@ import ReadiumStreamer
 #endif
 
 actor EPUBImporter {
-    static let renditionVersion = 5
+    static let renditionVersion = 6
 
     func prepare(source: URL, in staging: URL) async throws -> Edition {
         // LibraryStore promotes the entire staging directory, or removes it on failure.

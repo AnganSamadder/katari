@@ -1588,3 +1588,63 @@ extension EPUBImportTests {
         XCTAssertTrue(collapsed is NSNull)
     }
 }
+
+extension EPUBImportTests {
+    @MainActor func testListenFromSelectedRubyUsesTheIndexedPronunciation() async throws {
+        let html = """
+            <html><body><p id="line">🚢<ruby>海だ。空<rt> <span>マリ</span>ン。&#13;&#10;<em>スカ</em>イ </rt>色<rt>いろ</rt></ruby>だ。後。</p>
+            <p id="joined"><ruby>夜だ。朝だ。<rt>よあけ。</rt><rt data-katari-reading-owner="0">余分</rt></ruby></p>
+            <p id="group"><ruby><rb>東。</rb><rb>京。</rb><rt>とう。</rt><rt>きょう。</rt><rp>(</rp></ruby></p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: "LanternFerryJA")
+        let root = try staging()
+        let store = try LibraryStore(root: root, importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        func index(_ speech: String) throws -> Int {
+            try XCTUnwrap(edition.passages.firstIndex { $0.spokenText == speech })
+        }
+        let sea = try index("🚢マリン。"), sky = try index("スカイいろだ。"), dawn = try index("よあけ。")
+        let capital = try index("きょう。")
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
+        XCTAssertTrue(book.ready)
+        let page = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        _ = try await page.evaluateJavaScript("""
+            window.rt = document.querySelector("#line rt");
+            window.first = rt.querySelector("span").firstChild;
+            window.second = rt.querySelector("em").firstChild;
+            window.pick = (a,i,b,j) => getSelection().setBaseAndExtent(a,i,b,j);
+            window.all = selector => getSelection().selectAllChildren(document.querySelector(selector));
+            true
+            """)
+        func check(_ script: String, _ expected: Int?, line: UInt = #line) async throws {
+            _ = try await page.evaluateJavaScript(script)
+            let selection = try await VisiblePassage.sample(in: page, selectedText: true)
+            XCTAssertEqual(selection.index(in: edition), expected, script, line: line)
+        }
+        try await check("pick(second,2,first,1)", sea)
+        try await check("pick(rt,3,second,1)", sky)
+        try await check("pick(rt.childNodes[2],2,rt.childNodes[2],4)", nil)
+        try await check("all('#line rt:last-of-type')", sky)
+        try await check("all('#joined rt')", dawn)
+        try await check("all('#joined rt:last-of-type')", nil)
+        try await check("all('#group rt:last-of-type')", capital)
+        try await check("all('#group rp')", nil)
+        try await check("pick(second,2,second,0)", sky)
+        await book.listenFromSelection(in: reader, edition: edition, store: store)
+        let player = try XCTUnwrap(book.player)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, sky)
+        XCTAssertEqual(store.position(in: edition), sky)
+        XCTAssertEqual(book.returnPosition, sea)
+    }
+}

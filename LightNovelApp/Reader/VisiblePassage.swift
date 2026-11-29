@@ -130,20 +130,54 @@ struct VisiblePassage: Decodable {
       }
     """#
 
-    // Intersect the ordered native selection with base text in the current document.
+    // Resolve the ordered native selection against the imported base text and pronunciations.
     static let selection = #"""
     (() => {
       \#(documentOffsets)
       const selected = getSelection();
       if (!selected?.rangeCount || selected.isCollapsed) return null;
       const range = selected.getRangeAt(0);
+      const recorded = new Set(), shared = new Map();
+      function recordReading(rt, node, start, end) {
+        if (recorded.has(rt) || !node.data.slice(start, end).trim()) return;
+        if (rt.hasAttribute("data-katari-reading-owner")) {
+          const block = rt.parentElement.closest(blockNames);
+          if (block) hits.push({selector: selector(block), offset: Number(rt.dataset.katariReadingOwner)});
+        } else if (rt.hasAttribute("data-katari-reading-parts")) {
+          if (!shared.has(rt)) {
+            const offsets = new Map(), text = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+            let child, offset = 0;
+            while ((child = text.nextNode())) {
+              offsets.set(child, offset);
+              offset += child.length;
+            }
+            const parts = rt.dataset.katariReadingParts.split(" ").map(part => part.split(":").map(Number));
+            shared.set(rt, {offsets, parts, next: 0});
+          }
+          const reading = shared.get(rt), base = reading.offsets.get(node);
+          // Text nodes and importer slices are both in document order.
+          while (reading.next < reading.parts.length) {
+            const [offset, , from, count] = reading.parts[reading.next];
+            if (from >= base + end) return;
+            if (from + count > base + start) {
+              hits.push({selector: rt.dataset.katariReadingBlock, offset});
+              break;
+            }
+            reading.next++;
+          }
+        }
+        recorded.add(rt);
+      }
       function record(node) {
-        if (!node.parentElement || node.parentElement.closest("rt,rp,rtc,[aria-hidden=true]")) return;
-        const block = node.parentElement.closest(blockNames);
-        if (!block) return;
+        const parent = node.parentElement;
+        if (!parent || parent.closest("rp,rtc,[aria-hidden=true]")) return;
         const start = node === range.startContainer ? range.startOffset : 0;
         const end = node === range.endContainer ? range.endOffset : node.length;
         if (start >= end) return;
+        const rt = parent.closest("rt");
+        if (rt) return recordReading(rt, node, start, end);
+        const block = parent.closest(blockNames);
+        if (!block) return;
         const base = baseOffset(block, node);
         if (base === undefined) return;
         const key = selector(block), previous = hits.at(-1);
@@ -155,7 +189,7 @@ struct VisiblePassage: Decodable {
       else {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
           acceptNode(node) {
-            if (!range.intersectsNode(node) || node.matches?.("rt,rp,rtc,[aria-hidden=true]")) return NodeFilter.FILTER_REJECT;
+            if (!range.intersectsNode(node) || node.matches?.("rp,rtc,[aria-hidden=true]")) return NodeFilter.FILTER_REJECT;
             return node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
           }
         });
