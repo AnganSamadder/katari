@@ -1863,6 +1863,7 @@ extension EPUBImportTests {
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <style>\(SavedPassage.stylesheet)
             body { margin: 30px; font: 32px serif; color: var(--reference); }
+            svg { width: 200vw; height: 20px; margin: 31px; padding: 8px; }
             html > head:first-child + body p { width: 290px; height: 370px; font-weight: bold; }
             ruby > rt:only-child { font-size: 22px; }
             </style><p id="line">前<ruby>夜だ。朝だ。<rt data-katari-reading-block="#line"
@@ -1903,7 +1904,8 @@ extension EPUBImportTests {
                 document.body.style.backgroundColor = '\(palette.surface)';
                 document.body.style.setProperty('--reference', '\(palette.ink)');
                 """)
-            let originalBounds = try await web.evaluateJavaScript("JSON.stringify(boxes())") as? String
+            let geometry = "JSON.stringify([boxes(),document.scrollingElement.scrollWidth,document.scrollingElement.scrollHeight])"
+            let originalBounds = try await web.evaluateJavaScript(geometry) as? String
             let ink = try await glyphImages(in: web, boxes: "boxes()")
             _ = try await web.evaluateJavaScript("document.body.style.setProperty('--reference', '\(palette.context)')")
             let context = try await glyphImages(in: web, boxes: "boxes()")
@@ -1911,7 +1913,11 @@ extension EPUBImportTests {
                 let script = try SavedPassage.script(for: anchor, visibleIn: viewport, focus: focus)
                 let marked = try await web.evaluateJavaScript(script) as? Bool
                 XCTAssertEqual(marked, true)
-                let markedBounds = try await web.evaluateJavaScript("JSON.stringify(boxes())") as? String
+                let hostSize = try await web.evaluateJavaScript("""
+                    (() => { const b = document.head.querySelector('svg').getBoundingClientRect(); return [b.width,b.height]; })()
+                    """) as? [Double]
+                XCTAssertEqual(hostSize, [0, 0])
+                let markedBounds = try await web.evaluateJavaScript(geometry) as? String
                 XCTAssertEqual(markedBounds, originalBounds, "Publisher ruby geometry during narration")
                 let rendered = try await glyphImages(in: web, boxes: "boxes()")
                 for index in rendered.indices {

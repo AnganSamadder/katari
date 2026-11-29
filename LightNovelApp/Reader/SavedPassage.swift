@@ -282,7 +282,9 @@ enum SavedPassage {
               id = "katari-focus-ink-" + window.katariFocusFilterSerial;
             } while (document.getElementById(id));
             svg = svgElement("svg", {width: 0, height: 0, "aria-hidden": "true", "data-katari-focus-filter": ""});
-            svg.style.cssText = "position:absolute;pointer-events:none";
+            // Publisher svg sizing and margins must not add scrollable content to the chapter.
+            svg.style.cssText = "all:initial!important;position:fixed!important;top:0!important;left:0!important;" +
+                "width:0!important;height:0!important;overflow:hidden!important;pointer-events:none!important";
             filter = svgElement("filter", {id, primitiveUnits: "objectBoundingBox", "color-interpolation-filters": "sRGB",
                 x: "0%", y: "0%", width: "100%", height: "100%"});
             svg.append(filter);
