@@ -52,11 +52,11 @@ struct ReaderCompanionLayout {
     enum Placement {
         case single, beside, stacked
 
-        func showsInline(_ companion: ReaderCompanion?) -> Bool {
+        func showsInline(_ companion: ReaderCompanion?, textOnly: Bool = false) -> Bool {
             guard let companion else { return false }
             switch self {
             case .single: return false
-            case .beside: return true
+            case .beside: return !textOnly || companion == .audio
             case .stacked: return companion == .audio
             }
         }
@@ -125,26 +125,31 @@ struct ReaderCompanionSelection {
     }
 
     func selected(in placement: ReaderCompanionLayout.Placement,
-                  preference: ReaderLayoutPreference = .automatic) -> ReaderCompanion? {
+                  preference: ReaderLayoutPreference = .automatic, textOnly: Bool = false) -> ReaderCompanion? {
         if let requested { return requested }
         guard !hiddenDefaults.contains(placement) else { return nil }
         switch placement {
         case .stacked: return .audio
-        case .beside: return preference == .companion || preference == .stacked ? .illustrations : nil
+        case .beside:
+            if textOnly { return .audio }
+            return preference == .companion || preference == .stacked ? .illustrations : nil
         case .single: return nil
         }
     }
 
     func inline(in live: ReaderCompanionLayout.Placement, settled: ReaderCompanionLayout.Placement,
-                preference: ReaderLayoutPreference = .automatic) -> ReaderCompanion? {
-        guard settled.showsInline(selected(in: settled, preference: preference)) else { return nil }
-        let selection = selected(in: live, preference: preference)
-        return live.showsInline(selection) ? selection : nil
+                preference: ReaderLayoutPreference = .automatic, textOnly: Bool = false) -> ReaderCompanion? {
+        let previous = selected(in: settled, preference: preference, textOnly: textOnly)
+        guard settled.showsInline(previous, textOnly: textOnly) else { return nil }
+        let selection = selected(in: live, preference: preference, textOnly: textOnly)
+        return live.showsInline(selection, textOnly: textOnly) ? selection : nil
     }
 
     mutating func close(in placement: ReaderCompanionLayout.Placement,
-                        preference: ReaderLayoutPreference = .automatic) {
-        if placement.showsInline(selected(in: placement, preference: preference)) { hiddenDefaults.insert(placement) }
+                        preference: ReaderLayoutPreference = .automatic, textOnly: Bool = false) {
+        if inline(in: placement, settled: placement, preference: preference, textOnly: textOnly) != nil {
+            hiddenDefaults.insert(placement)
+        }
         requested = nil
     }
 }

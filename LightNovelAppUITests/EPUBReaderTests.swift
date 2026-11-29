@@ -983,6 +983,55 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testTextOnlyHidesChapterImagesAndRestoresTheReachedFigure() async throws {
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The ferry departs.</p>
+            """)
+        let menu = app.buttons["reader.chapters"]
+        func choose(_ control: String) {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            menu.tap()
+            app.buttons[control].tap()
+        }
+        func choosePresentation(_ title: String) {
+            choose("reader.layout")
+            app.buttons[title].tap()
+        }
+        let firstFigure = app.webViews.images["Harbor ropes"].firstMatch
+        XCTAssertTrue(firstFigure.waitForExistence(timeout: 15))
+        choose("Find in book")
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        choosePresentation("Text only")
+        XCTAssertTrue(firstFigure.waitForNonExistence(timeout: 10))
+        choose("The morning ticket")
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded")).firstMatch
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let secondFigure = app.webViews.images["A lantern at the ferry landing."].firstMatch
+        XCTAssertFalse(secondFigure.exists)
+        choosePresentation("Show page illustrations")
+        XCTAssertTrue(secondFigure.waitForExistence(timeout: 10))
+        choosePresentation("Text only")
+        XCTAssertTrue(secondFigure.waitForNonExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        let savedSentence = app.webViews.staticTexts["The ferry departs."].firstMatch
+        XCTAssertTrue(savedSentence.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(firstFigure.exists)
+        choose("Illustrations")
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].waitForExistence(timeout: 10))
+        app.buttons["Inspect"].tap()
+        app.buttons["Go to figure"].tap()
+        XCTAssertTrue(firstFigure.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    }
+
     @MainActor func testReaderLayoutChoiceSurvivesRelaunchAndAdaptsToTheWindow() async throws {
         let device = XCUIDevice.shared
         let original = device.orientation

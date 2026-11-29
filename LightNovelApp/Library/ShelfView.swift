@@ -8,6 +8,7 @@ struct ShelfView: View {
     @State private var picking = false
     @State private var preparation: Task<Void, Never>?
     @State private var updateNotice: String?
+    @State private var textOnlyEdition: String?
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
     @State private var recovery: ResumeRecovery?
@@ -83,7 +84,9 @@ struct ShelfView: View {
             }
         }
         .fullScreenCover(item: $reading) { destination in
-            EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position)
+            EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position,
+                       textOnly: Binding(get: { textOnlyEdition == destination.edition.id },
+                                         set: { textOnlyEdition = $0 ? destination.edition.id : nil }))
         }
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
@@ -264,11 +267,11 @@ struct ShelfView: View {
         guard let location = store.positionRecovery(in: edition) else { return }
         if location.resolution == .unresolved {
             recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
-        } else if listen {
-            listening = edition
-        } else {
-            reading = ReaderDestination(edition: edition, position: store.position(in: edition))
+            return
         }
+        if textOnlyEdition != edition.id { textOnlyEdition = nil }
+        if listen { listening = edition }
+        else { reading = ReaderDestination(edition: edition, position: store.position(in: edition)) }
     }
 
     private var canPresentResults: Bool {

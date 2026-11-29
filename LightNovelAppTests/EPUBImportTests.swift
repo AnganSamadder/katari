@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import WebKit
+import struct ReadiumShared.Link
 import ReadiumZIPFoundation
 import XCTest
 @testable import LightNovelApp
@@ -492,7 +493,7 @@ extension EPUBImportTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
-        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0))
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, textOnly: .constant(false)))
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -527,6 +528,77 @@ extension EPUBImportTests {
         window.overrideUserInterfaceStyle = .light
         defaults.set("ink", forKey: "reading.theme")
         try await expectPage("rgb(23, 27, 37)", "rgb(242, 236, 226)")
+    }
+
+    @MainActor
+    func testTextOnlyKeepsProseBesideAFullPagePlateAndOpensADistantFragment() async throws {
+        let filler = (1...90).map { "<p>The ferry stops at landing \($0).</p>" }.joined()
+        // Readium caps each plate to the viewport height. A run of narrow plates can still
+        // occupy several screens without exposing any prose at the current position.
+        let plates = ["opening", "plate", "closing"].map { id in
+            """
+            <figure style="clear: both"><img id="\(id)" src="../Images/landing.jpg" alt="Pier \(id)"
+            style="width: 25%; height: 3000px; float: left"/></figure>
+            """
+        }.joined()
+        let chapter = """
+            <html><head><title>The last crossing</title></head><body>\(plates)
+            <h1 style="clear: both">The last crossing</h1><p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
+            """
+        let archive = try await EPUBArchive(url: fixture("LanternFerry"))
+        var opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)
+        let distantChapter = chapter.replacingOccurrences(of: "<body>", with: "<body>" + filler)
+        var replacements = ["OEBPS/Text/ch1.xhtml": Data(chapter.utf8), "OEBPS/Text/ch2.xhtml": Data(distantChapter.utf8)]
+        // The last chapter must be a new document when the fragment is requested.
+        for index in 1...8 {
+            let name = "stop-\(index)"
+            opf = opf.replacingOccurrences(of: "</manifest>", with: "<item id='\(name)' href='Text/\(name).xhtml' media-type='application/xhtml+xml'/></manifest>")
+            opf = opf.replacingOccurrences(of: "<itemref idref=\"two\"/>", with: "<itemref idref='\(name)'/><itemref idref=\"two\"/>")
+            replacements["OEBPS/Text/\(name).xhtml"] = Data("<html><body><p>Stop \(index).</p></body></html>".utf8)
+        }
+        replacements["OEBPS/content.opf"] = Data(opf.utf8)
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let source = try await variation(replacements)
+        let edition = try await store.importBook(source).edition
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        func expectPage(_ predicate: String, file: StaticString = #filePath, line: UInt = #line) async throws -> WKWebView {
+            let deadline = ContinuousClock.now + .seconds(12)
+            repeat {
+                if book.ready, let page = VisiblePassage.settledPage(in: reader.view),
+                   (try? await page.evaluateJavaScript(predicate)) as? Bool == true { return page }
+                try await Task.sleep(for: .milliseconds(60))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected the reader document to match: \(predicate)", file: file, line: line)
+            throw CocoaError(.coderReadCorrupt)
+        }
+        let page = try await expectPage("document.querySelector('#plate')?.complete === true")
+        _ = try await page.evaluateJavaScript("document.getElementById('plate').scrollIntoView({block:'center', behavior:'instant'})")
+        _ = try await expectPage("""
+            (() => { const r = document.getElementById('plate').getBoundingClientRect();
+                return scrollY > innerHeight / 2 && r.top < innerHeight * 0.2 && r.bottom > innerHeight * 0.8 && r.right < innerWidth / 2; })()
+            """)
+        let before = try await VisiblePassage.sample(in: page)
+        XCTAssertNil(before.characterAnchor(in: edition))
+        let neighbor = try await before.besideMedia(in: page, edition: edition)
+        XCTAssertEqual(neighbor.characterAnchor(in: edition)?.selector, "#arrival")
+        await book.applyTextOnly(true, in: edition) {}
+        let arrivalVisible = """
+            (() => { const r = document.querySelector('#arrival')?.getBoundingClientRect();
+                return !!r && r.top < innerHeight && r.bottom > 0 && !document.querySelector('#plate').getClientRects().length; })()
+            """
+        _ = try await expectPage(arrivalVisible)
+        let destination = try XCTUnwrap(edition.chapters.last?.href)
+        let moved = await reader.go(to: ReadiumShared.Link(href: destination + "#arrival", mediaType: .xhtml))
+        XCTAssertTrue(moved)
+        _ = try await expectPage("window.readium?.link?.href === '\(destination)' && " + arrivalVisible)
     }
 
     @MainActor

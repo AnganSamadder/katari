@@ -8,6 +8,7 @@ struct EPUBReader: View {
     let edition: Edition
     let store: LibraryStore
     let openingPosition: Int
+    @Binding var textOnly: Bool
 
     @State private var book = ReaderBook()
     @AppStorage("audio.private") private var privateLockScreen = true
@@ -21,7 +22,7 @@ struct EPUBReader: View {
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
     private var presentedCompanion: ReaderCompanionSelection {
-        guard companion.requested == nil, case .inspect = artState.route else { return companion }
+        guard !textOnly, companion.requested == nil, case .inspect = artState.route else { return companion }
         let reached = ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition))
         guard artState.route.inspected(in: reached) != nil else { return companion }
         var selection = companion
@@ -30,7 +31,7 @@ struct EPUBReader: View {
     }
 
     private var fitsCompanion: Bool {
-        placement.showsInline(presentedCompanion.selected(in: placement, preference: layoutPreference))
+        presentedCompanion.inline(in: placement, settled: placement, preference: layoutPreference, textOnly: textOnly) != nil
     }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
@@ -182,6 +183,12 @@ struct EPUBReader: View {
                                 ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
                             }
                             .pickerStyle(.inline)
+                            Divider()
+                            Button(textOnly ? "Show page illustrations" : "Text only",
+                                   systemImage: textOnly ? "photo" : "text.alignleft") {
+                                Task { await changeTextOnly(!textOnly) }
+                            }
+                            .accessibilityIdentifier("reader.textOnly")
                         } label: {
                             Label("Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
                         }
@@ -244,7 +251,7 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: layoutPreference)
-            let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference)
+            let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference, textOnly: textOnly)
             let closePanel = { closeCompanion(in: layout.placement) }
             ReaderCompanionPanes(layout: layout, selection: inline) {
                 reader(inline: inline, closePanel: closePanel)
@@ -264,7 +271,7 @@ struct EPUBReader: View {
                 } else {
                     IllustrationsView(edition: edition, store: store, state: artState,
                                       canGoToFigure: canBrowse, closeCompanion: closePanel) { plate in
-                        Task { await book.openFigure(plate, in: edition, store: store) }
+                        Task { await showFigure(plate) }
                     }
                 }
             }
@@ -302,7 +309,7 @@ struct EPUBReader: View {
         .sheet(item: compactCompanionSheet, onDismiss: {
             guard let plate = selectedFigure else { return }
             selectedFigure = nil
-            Task { await book.openFigure(plate, in: edition, store: store) }
+            Task { await showFigure(plate) }
         }) { presented in
             if presented == .audio {
                 NavigationStack {
@@ -347,7 +354,7 @@ struct EPUBReader: View {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
                                          position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing,
-                                         pageMargins: pageMargins, publisherFont: publisherFont)
+                                         pageMargins: pageMargins, publisherFont: publisherFont, textOnly: textOnly)
             if opened { store.markOpened(edition) }
         }
         .onChange(of: layoutPreference) { companion.restoreDefaults() }
@@ -415,9 +422,23 @@ struct EPUBReader: View {
         })
     }
 
+    private func changeTextOnly(_ enabled: Bool) async {
+        guard textOnly != enabled, canBrowse else { return }
+        await book.applyTextOnly(enabled, in: edition) {
+            textOnly = enabled
+            if enabled, companion.requested == .illustrations { companion.requested = nil }
+            artState = ArtPanelState()
+        }
+    }
+
+    private func showFigure(_ plate: ReachedArtwork.Plate) async {
+        if textOnly { await changeTextOnly(false) }
+        await book.openFigure(plate, in: edition, store: store)
+    }
+
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
         var selection = presentedCompanion
-        selection.close(in: displayedPlacement, preference: layoutPreference)
+        selection.close(in: displayedPlacement, preference: layoutPreference, textOnly: textOnly)
         companion = selection
         artState = ArtPanelState()
     }
@@ -713,6 +734,44 @@ final class ReaderPageController: UIViewController {
     }
 }
 
+/// Keeps existing, preloaded and newly opened chapter documents in the same presentation.
+@MainActor
+private final class ReaderPageMedia: NSObject, WKScriptMessageHandler {
+    private var textOnly = false
+    private let pages = NSHashTable<WKWebView>.weakObjects()
+    private let world = WKContentWorld.world(name: "KatariReaderPresentation")
+    private var updateScript: String {
+        "document.documentElement.classList.toggle('katari-text-only', \(textOnly))"
+    }
+
+    func install(in controller: WKUserContentController) {
+        controller.add(self, contentWorld: world, name: "chapterOpened")
+        let source = """
+            const mediaStyle = new CSSStyleSheet();
+            mediaStyle.replaceSync("html.katari-text-only body :is(\(VisiblePassage.pageMediaSelector)) { display: none !important; }");
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, mediaStyle];
+            \(updateScript);
+            webkit.messageHandlers.chapterOpened.postMessage(null);
+            """
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let page = message.webView else { return }
+        pages.add(page)
+        apply(to: page)
+    }
+
+    func setTextOnly(_ enabled: Bool) {
+        textOnly = enabled
+        for page in pages.allObjects { apply(to: page) }
+    }
+
+    private func apply(to page: WKWebView) {
+        page.evaluateJavaScript(updateScript, in: nil, in: world, completionHandler: nil)
+    }
+}
+
 enum ReaderPlaceAction { case read, listen }
 
 @MainActor @Observable
@@ -731,6 +790,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     let follow = ReaderAudioFollow()
     private var automaticFollowEnabled = true
     var notice: String?
+    private let pageMedia = ReaderPageMedia()
     private var rules: WKContentRuleList?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
@@ -768,7 +828,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
-        await reflow(in: edition) { preferences in
+        await reflow(in: edition) {
             let cssProperty: String
             let expected: Double
             switch setting {
@@ -785,20 +845,33 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 preferences.pageMargins = expected
                 cssProperty = "--USER__pageMargins"
             }
+            navigator?.submitPreferences(preferences)
             return "Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('\(cssProperty)')) - \(expected)) < 0.001"
         }
     }
 
     func applyPublisherFont(_ enabled: Bool, in edition: Edition) async {
-        await reflow(in: edition, waitForPublisherFonts: enabled) { preferences in
+        await reflow(in: edition, waitForPublisherFonts: enabled) {
             preferences.fontFamily = enabled ? nil : .serif
+            navigator?.submitPreferences(preferences)
             let flag = enabled ? "" : "readium-font-on"
             return "getComputedStyle(document.documentElement).getPropertyValue('--USER__fontOverride').trim() === '\(flag)'"
         }
     }
 
-    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false,
-                        update: (inout EPUBPreferences) -> String) async {
+    func applyTextOnly(_ enabled: Bool, in edition: Edition, updateControls: () -> Void) async {
+        guard ready, !changingChapter, !savingPlace else { return }
+        changingChapter = true
+        defer { changingChapter = false }
+        await reflow(in: edition, hidingMedia: enabled) {
+            pageMedia.setTextOnly(enabled)
+            updateControls()
+            return "document.documentElement.classList.contains('katari-text-only') === \(enabled)"
+        }
+    }
+
+    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false, hidingMedia: Bool = false,
+                        update: () -> String) async {
         guard let reader = navigator else { return }
         let wasFollowing = follow.active
         if wasFollowing { await follow.detach()?.value }
@@ -813,12 +886,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
         var anchor: BookAnchor?
         if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page) {
             anchor = place.characterAnchor(in: edition)
+            if anchor == nil, hidingMedia {
+                anchor = try? await place.besideMedia(in: page, edition: edition).characterAnchor(in: edition)
+            }
         }
         guard navigator === reader else { return }
-        let applied = update(&preferences)
+        let applied = update()
         // Text reflow invalidates old pixel offsets. Keep the locator for Jump back.
         figureReturn?.restoreViewport = nil
-        reader.submitPreferences(preferences)
         // Readium updates the loaded document asynchronously. Position it after the new line breaks exist.
         if let page {
             for _ in 0..<40 {
@@ -864,7 +939,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0,
-              lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true) async -> Bool {
+              lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true,
+              textOnly: Bool = false) async -> Bool {
         openFailed = false
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
@@ -902,6 +978,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(Self.pageGutter))
             )
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
+            pageMedia.setTextOnly(textOnly)
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
             reader.delegate = self
@@ -1360,6 +1437,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts controller: WKUserContentController) {
         if let rules { controller.add(rules) }
+        pageMedia.install(in: controller)
     }
 
     func navigator(_ navigator: Navigator, presentExternalURL url: URL) {

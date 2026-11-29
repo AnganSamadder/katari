@@ -50,7 +50,67 @@ struct VisiblePassage: Decodable {
 
     @MainActor
     static func sample(in page: WKWebView, selectedText: Bool = false) async throws -> Self {
-        let result = try await page.evaluateJavaScript(selectedText ? selection : sample)
+        try await decode(page.evaluateJavaScript(selectedText ? selection : sample))
+    }
+
+    static let pageMediaSelector = "img, svg, picture, video, canvas, [data-katari-svg-fallback]"
+
+    /// When a plate fills the viewport, retain the neighboring prose as it collapses.
+    @MainActor func besideMedia(in page: WKWebView, edition: Edition) async throws -> Self {
+        var ranges: [String: [[Int]]] = [:]
+        for passage in edition.passages {
+            let anchor = passage.anchor
+            guard anchor.href == href, anchor.editionID == edition.id, anchor.version == 1 else { continue }
+            ranges[anchor.selector, default: []].append([anchor.offset, anchor.offset + anchor.length])
+        }
+        let result = try await page.callAsyncJavaScript(#"""
+            \#(Self.documentOffsets)
+            if (href !== expectedHref) return null;
+            const selectorForMedia = "\#(Self.pageMediaSelector)";
+            const x = innerWidth / 2, y = innerHeight / 2;
+            let media = document.elementFromPoint(x, y)?.closest(selectorForMedia);
+            if (!media) {
+                // A tall, narrow plate can fill the reading band without crossing its center.
+                let nearest = Infinity;
+                for (const element of document.querySelectorAll(selectorForMedia)) {
+                    const r = element.getBoundingClientRect();
+                    if (!r.width || !r.height || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+                    const distance = Math.hypot(Math.max(0, r.left - x, x - r.right), Math.max(0, r.top - y, y - r.bottom));
+                    if (distance < nearest) { nearest = distance; media = element; }
+                }
+            }
+            if (!media) return null;
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (const forward of [true, false]) {
+                walker.currentNode = media;
+                let node;
+                while ((node = forward ? walker.nextNode() : walker.previousNode())) {
+                    const parent = node.parentElement;
+                    if (!node.textContent.trim() || parent.closest("rt,rp,rtc,[aria-hidden=true],\#(Self.pageMediaSelector)")) continue;
+                    const block = parent.closest(blockNames);
+                    const range = new Range();
+                    range.selectNodeContents(node);
+                    if (!block || !range.getClientRects().length) continue;
+                    const base = baseOffset(block, node);
+                    if (base === undefined) continue;
+                    const key = selector(block);
+                    const intervals = ranges[key];
+                    if (!Array.isArray(intervals)) continue;
+                    const start = base + node.length - node.data.trimStart().length;
+                    const end = base + node.data.trimEnd().length;
+                    const overlaps = ([first, last]) => first < end && last > start;
+                    const match = forward ? intervals.find(overlaps) : intervals.findLast(overlaps);
+                    if (!match) continue;
+                    hits.push({selector: key, offset: forward ? Math.max(start, match[0]) : Math.min(end, match[1]) - 1});
+                    break;
+                }
+            }
+            return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
+            """#, arguments: ["ranges": ranges, "expectedHref": href], in: nil, contentWorld: .page)
+        return try Self.decode(result)
+    }
+
+    private static func decode(_ result: Any?) throws -> Self {
         guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(Self.self, from: data)

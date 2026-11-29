@@ -148,6 +148,15 @@ struct ArtworkTests {
         #expect(leaving.selected(in: .stacked) == .audio)
     }
 
+    @Test func textOnlyProvidesAudioInlineAndKeepsRequestedIllustrationsInASheet() {
+        var panel = ReaderCompanionSelection()
+        #expect(panel.inline(in: .beside, settled: .beside, textOnly: true) == .audio)
+        panel.requested = .illustrations
+        #expect(panel.inline(in: .beside, settled: .beside, textOnly: true) == nil)
+        panel.close(in: .beside, textOnly: true)
+        #expect(panel.inline(in: .beside, settled: .beside, textOnly: true) == .audio)
+    }
+
     @Test func manualLayoutsRequireRoomAndRespectTheSystemDivision() {
         func layout(_ size: CGSize, _ preference: ReaderLayoutPreference, fold: CGRect? = nil,
                     type: DynamicTypeSize = .large) -> ReaderCompanionLayout {
