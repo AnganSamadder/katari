@@ -960,7 +960,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
         app.buttons["reader.chapters"].tap()
-        XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · " + rate, timeout: 10))
+        XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · 0.5×", timeout: 10))
         speed.tap()
         app.buttons[rate].tap()
         app.buttons["Done"].tap()
