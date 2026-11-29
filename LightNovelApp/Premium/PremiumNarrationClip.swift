@@ -187,7 +187,7 @@ final class PremiumGeneratedChapter: Sendable {
                     }
                     guard !request.isCancelled else { throw CancellationError() }
                     let file = try await PremiumStoredClip.prepare(bytes, for: chunk, quote: approved, workspace: workspace)
-                    await cache?.remember(file)
+                    cache?.remember(file)
                     return file
                 } onCancel: {
                     request.cancel()

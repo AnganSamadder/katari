@@ -13,7 +13,11 @@ enum PremiumTestNarration {
             try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: PremiumEnvironment.budgetURL,
                                                        cache: connection.sessionAudio, checkAuthorization: checkSelection) { chunk in
                 didStart()
-                return Task { try await response(for: chunk) }
+                return Task {
+                    if CommandLine.arguments.contains("--qa-reject-second-narration"), approved.cachedRequestIDs.isEmpty,
+                       approved.chunks.dropFirst().first == chunk { throw PremiumDispatchError.quotaLimited }
+                    return try await response(for: chunk)
+                }
             }
         }
     }
