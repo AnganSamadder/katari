@@ -70,7 +70,9 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.tap()
         let remove = app.buttons["Remove Book"]
-        if !remove.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !remove.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        }
         remove.tap()
         let confirm = app.alerts["Remove The Lantern Ferry?"].buttons["Remove Book"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
@@ -127,7 +129,10 @@ final class ShelfImportTests: XCTestCase {
 
         device.orientation = .landscapeRight
         let remove = app.buttons["Remove Book"]
-        for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.navigationBars["The Lantern Ferry"].waitForExistence(timeout: 8))
+        for _ in 0..<8 where !remove.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        }
         remove.tap()
         let confirmation = app.alerts["Remove The Lantern Ferry?"]
         let cancel = confirmation.buttons["Cancel"]
