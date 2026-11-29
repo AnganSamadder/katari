@@ -47,6 +47,7 @@ struct EPUBReader: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
+    @State private var showingPremium = false
     @State private var contentsSelection: ReadiumShared.Link?
     @State private var passageList: PassageList?
     @State private var selection: (PassageList, Int, ReaderPlaceAction)?
@@ -196,6 +197,7 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
+                        Button("Premium voice", systemImage: "waveform") { showingPremium = true }
                         if inline == .illustrations {
                             Button("Close illustrations", systemImage: "xmark", action: closePanel)
                         } else if mode != .artOnly {
@@ -392,6 +394,9 @@ struct EPUBReader: View {
                 showingContents = false
             }
         }
+        .sheet(isPresented: $showingPremium) {
+            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition))
+        }
         .sheet(item: $passageList, onDismiss: openSelection) { list in
             switch list {
             case .bookmarks:
@@ -510,7 +515,7 @@ struct EPUBReader: View {
     }
 
     private var otherReaderModal: Bool {
-        audioScreen != nil || editingText != nil || showingContents || passageList != nil || book.notice != nil
+        audioScreen != nil || editingText != nil || showingContents || showingPremium || passageList != nil || book.notice != nil
     }
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
