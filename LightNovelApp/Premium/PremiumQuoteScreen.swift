@@ -85,6 +85,8 @@ private struct ChapterEstimate: View {
     @AppStorage("premium.model") private var model = PremiumModel.flash
     @State private var budget: PremiumLocalBudget?
     @State private var loaded: PremiumEstimateSelection?
+    @State private var storageApproval: PremiumDownloads.ChapterSave?
+    @State private var confirmingSave = false
     @State private var result: Result<PremiumChapterQuote, PremiumQuoteError>?
 
     var body: some View {
@@ -102,6 +104,17 @@ private struct ChapterEstimate: View {
                         Button("Play cached chapter") { playCached(quote, player: player, sample: false) }
                             .accessibilityIdentifier("premium.replay")
                             .disabled(job != nil)
+                        if let approval = storageApproval, approval.quote == quote {
+                            Button("Save chapter for offline playback") { confirmingSave = true }
+                                .disabled(job != nil)
+                                .accessibilityIdentifier("premium.save")
+                                .alert("Save this chapter on this device?", isPresented: $confirmingSave, presenting: approval) { selected in
+                                    Button("Cancel", role: .cancel) {}
+                                    Button("Save chapter") { save(selected) }
+                                } message: { selected in
+                                    Text("Confirm your provider plan and rights to \(selected.quote.bookTitle), chapter \(selected.quote.chapter), allow offline storage. Saving sends no text. Older saved clips may be removed to make room.")
+                                }
+                        }
                         if let text = status ?? player.message { Text(text) }
                     }
                 } else if authorized {
@@ -150,7 +163,9 @@ private struct ChapterEstimate: View {
                 }
                 let quote = try await connection.sessionAudio.estimate(edition: edition, position: position, voice: voice,
                                                                    model: model, history: history)
+                let storage = try await connection.sessionAudio.storageApproval(for: quote)
                 try Task.checkCancellation()
+                storageApproval = storage
                 budget = balance
                 result = .success(quote)
             } catch let error as PremiumQuoteError {
@@ -278,6 +293,23 @@ private struct ChapterEstimate: View {
                     revision += 1
                 }
             } catch { return }
+        }
+    }
+
+    private func save(_ approval: PremiumDownloads.ChapterSave) {
+        let quote = approval.quote
+        guard job == nil, storageApproval == approval, edition.id == quote.editionID,
+              quote.passages.contains(position), voice == quote.voice, model == quote.model else { return }
+        job = Task { @MainActor in
+            defer { job = nil; revision += 1 }
+            do {
+                try await connection.sessionAudio.save(approval)
+                status = "Chapter saved for offline playback."
+            } catch is CancellationError {
+                return
+            } catch {
+                status = "The chapter could not be fully saved. Review Premium downloads in Settings and try again."
+            }
         }
     }
 

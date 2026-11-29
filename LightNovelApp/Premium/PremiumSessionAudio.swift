@@ -65,6 +65,19 @@ final class PremiumSessionAudio {
                                                      history: history, cachedBytesByRequest: sizes)
     }
 
+    func storageApproval(for quote: PremiumChapterQuote) async throws -> PremiumDownloads.ChapterSave? {
+        guard quote.missingIndices.isEmpty else { return nil }
+        let keys = Set(files.map(\.requestID)).intersection(quote.requestIDs)
+        return try await downloads?.storageApproval(for: quote, sessionKeys: keys)
+    }
+
+    func save(_ approval: PremiumDownloads.ChapterSave) async throws {
+        guard let downloads else { throw PremiumReservationError.storage }
+        let verified = try await sessionClips(for: approval.quote)
+        try await downloads.save(approval, files: verified)
+        revision += 1
+    }
+
     func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
         let hits = try await verifiedClips(for: quote, promote: true, firstOnly: true)
         return quote.requestIDs.lazy.compactMap { hits[$0] }.first

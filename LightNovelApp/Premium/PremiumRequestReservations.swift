@@ -86,8 +86,33 @@ actor PremiumRequestReservations {
         return responses
     }
 
+    func setRetention(_ allowed: Bool, at file: URL) throws {
+        guard !activeFiles.contains(file.standardizedFileURL) else { throw PremiumReservationError.busy }
+        let snapshot = try PremiumLocalBudget.contents(at: file)
+        _ = try mutate(file, expected: snapshot) { fields, _, _ in fields["retain"] = allowed }
+    }
+
     /// Compare and update under the same file coordination claim. Preserve unrelated authorization fields.
     private func update(_ file: URL, expected: Data?, requestID: String, cost: Int, reserving: Bool) throws -> Data {
+        try mutate(file, expected: expected) { fields, remaining, history in
+            var attempts = history.attempts
+            let spent = PremiumLocalBudget.limit - remaining
+            if reserving {
+                guard attempts.insert(requestID).inserted else { throw PremiumReservationError.previousAttempt }
+                guard cost <= remaining else { throw PremiumReservationError.budgetExceeded }
+                fields["spent"] = spent + cost
+            } else {
+                guard attempts.remove(requestID) != nil, cost <= spent else { throw PremiumReservationError.storage }
+                fields["spent"] = spent - cost
+            }
+            fields["attempts"] = attempts.sorted()
+            // Older records inferred excerpt history from attempts. Freeze that set before adding a chapter request.
+            fields["excerptAttempts"] = history.excerptAttempts.sorted()
+        }
+    }
+
+    private func mutate(_ file: URL, expected: Data?,
+                        apply: (inout [String: Any], Int, PremiumAttemptHistory) throws -> Void) throws -> Data {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var coordinationError: NSError?
         var outcome: Result<Data, Error>?
@@ -97,26 +122,14 @@ actor PremiumRequestReservations {
                 guard case let .available(remaining, history) = try PremiumLocalBudget.decoded(expected) else {
                     throw PremiumReservationError.storage
                 }
-                var fields: [String: Any] = ["consent": false, "retain": false]
+                var fields: [String: Any] = ["consent": false, "retain": false, "spent": 0, "attempts": [String]()]
                 if let expected {
                     guard let saved = try JSONSerialization.jsonObject(with: expected) as? [String: Any] else {
                         throw PremiumReservationError.storage
                     }
                     fields = saved
                 }
-                var attempts = history.attempts
-                let spent = PremiumLocalBudget.limit - remaining
-                if reserving {
-                    guard attempts.insert(requestID).inserted else { throw PremiumReservationError.previousAttempt }
-                    guard cost <= remaining else { throw PremiumReservationError.budgetExceeded }
-                    fields["spent"] = spent + cost
-                } else {
-                    guard attempts.remove(requestID) != nil, cost <= spent else { throw PremiumReservationError.storage }
-                    fields["spent"] = spent - cost
-                }
-                fields["attempts"] = attempts.sorted()
-                // Older records inferred excerpt history from attempts. Freeze that set before adding a chapter request.
-                fields["excerptAttempts"] = history.excerptAttempts.sorted()
+                try apply(&fields, remaining, history)
                 let data = try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
                 try data.write(to: coordinated, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 return data

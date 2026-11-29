@@ -7,7 +7,7 @@ enum PremiumAudioError: Error {
 }
 
 struct PremiumNarrationClip: Sendable {
-    struct Timing: Equatable, Decodable, Sendable {
+    struct Timing: Equatable, Codable, Sendable {
         enum CodingKeys: String, CodingKey { case passage = "index", start }
         let passage: Int
         let start: Double
@@ -20,13 +20,17 @@ struct PremiumNarrationClip: Sendable {
     private let digest: SHA256.Digest
 
     @concurrent func canReplay(for chunk: PremiumChapterQuote.Chunk) async -> Bool {
+        verifiedBytes(for: chunk) != nil
+    }
+
+    func verifiedBytes(for chunk: PremiumChapterQuote.Chunk) -> Data? {
         guard timings.map(\.passage) == Array(chunk.passages),
-              let file = try? FileHandle(forReadingFrom: url) else { return false }
+              let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         guard let bytes = try? file.read(upToCount: byteCount + 1), bytes.count == byteCount,
               SHA256.hash(data: bytes) == digest, let player = try? AVAudioPlayer(data: bytes),
-              abs(player.duration - duration) < 0.05, player.prepareToPlay() else { return false }
-        return true
+              abs(player.duration - duration) < 0.05, player.prepareToPlay() else { return nil }
+        return bytes
     }
 
     private struct Alignment: Decodable {
