@@ -2,6 +2,7 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class EPUBReaderTests: XCTestCase {
+    #if READER_QA && targetEnvironment(simulator)
     @MainActor func testRecoveringBookmarkOpensChosenChapterAndRestoresItAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -36,7 +37,11 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(recovery.waitForNonExistence(timeout: 8))
         XCTAssertTrue(lost.wait(for: \.isHittable, toEqual: true, timeout: 8))
         XCTAssertTrue(app.cells.staticTexts[opening].exists)
-
+        bookmarks.buttons["Done"].tap()
+        XCTAssertTrue(bookmarks.waitForNonExistence(timeout: 8))
+        let openingPage = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", opening)).firstMatch
+        XCTAssertTrue(openingPage.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        openBookmarks()
         lost.tap()
         app.buttons["The morning ticket"].tap()
         XCTAssertTrue(recovery.waitForNonExistence(timeout: 8))
@@ -59,6 +64,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(repaired.waitForExistence(timeout: 8))
         XCTAssertFalse(lost.exists)
     }
+    #endif
 
     @MainActor func testReadAndBrowseWithoutMovingNarration() {
         checkReader(demo: "shelf.demo", opening: "A folded ticket lay beneath the lantern.",
