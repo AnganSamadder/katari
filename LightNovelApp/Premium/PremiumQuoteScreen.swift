@@ -128,9 +128,9 @@ private struct ChapterEstimate: View {
             player?.stopCachedPreview()
             status = nil
         }
-        .onPlaybackInterruption { cancelPendingSample() }
+        .onPlaybackInterruption { job?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            cancelPendingSample()
+            job?.cancel()
         }
         .onChange(of: connection.sessionAudio.revision) { stopSample() }
         .onChange(of: connection.authorizationRevision) { stopSample() }
@@ -232,12 +232,8 @@ private struct ChapterEstimate: View {
         .disabled(job != nil && !loadingSample)
     }
 
-    private func cancelPendingSample() {
-        if loadingSample { job?.cancel() }
-    }
-
     private func stopSample() {
-        cancelPendingSample()
+        if loadingSample { job?.cancel() }
         player?.stopCachedPreview()
     }
 
@@ -306,7 +302,7 @@ private struct ChapterEstimate: View {
                 }
                 status = player.message ?? "Chapter audio could not start. Use device voice to continue."
             } catch is CancellationError {
-                status = "Generation stopped."
+                status = requests == 0 ? "Generation stopped." : "Generation stopped. A submitted request may still count toward your budget."
             } catch {
                 status = Self.message(for: error)
             }
