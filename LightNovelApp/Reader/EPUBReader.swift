@@ -431,7 +431,7 @@ struct EPUBReader: View {
         }
         .onPlaybackInterruption { book.player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            if book.player?.previewVoiceID != nil { book.player?.pause() }
+            if book.player?.hasPreview == true { book.player?.pause() }
         }
         .onChange(of: book.player?.position) { _, _ in
             if let reader = book.navigator, let player = book.player {

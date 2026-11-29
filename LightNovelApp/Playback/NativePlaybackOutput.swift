@@ -6,6 +6,7 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
     private var utterance: AVSpeechUtterance?
     private var speechFinished: (@MainActor (SpeechResult) -> Void)?
     private var activated = false
+    private var sampleEngine: AVAudioEngine?
     private var clip: AVAudioPlayer?
     private var clipFinished: (@MainActor (Bool) -> Void)?
     private var ticker: Task<Void, Never>?
@@ -32,6 +33,8 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
     }
 
     func stop() {
+        sampleEngine?.stop()
+        sampleEngine = nil
         ticker?.cancel()
         ticker = nil
         clip?.delegate = nil
@@ -41,6 +44,35 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         utterance = nil
         speechFinished = nil
         synthesizer?.stopSpeaking(at: .immediate)
+    }
+
+    func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+        stop()
+        do {
+            let file = try AVAudioFile(forReading: url)
+            let rate = file.processingFormat.sampleRate
+            guard rate.isFinite, rate >= 1, rate * 8 <= Double(UInt32.max), file.length > 0 else {
+                finished(false)
+                return
+            }
+            let frames = AVAudioFrameCount(min(file.length, AVAudioFramePosition(rate * 8)))
+            let engine = AVAudioEngine()
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
+            try engine.start()
+            sampleEngine = engine
+            node.scheduleSegment(file, startingFrame: 0, frameCount: frames, at: nil,
+                                 completionCallbackType: .dataPlayedBack) { [weak self, weak engine] _ in
+                Task { @MainActor in
+                    guard let self, let engine, self.sampleEngine === engine else { return }
+                    finished(true)
+                }
+            }
+            node.play()
+        } catch {
+            finished(false)
+        }
     }
 
     func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,

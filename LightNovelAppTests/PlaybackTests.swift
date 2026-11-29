@@ -7,6 +7,12 @@ final class PlaybackTests: XCTestCase {
     final class Output: PlaybackOutput {
         var active = false
         var failActivation = false
+        var sampleFinished: (@MainActor @Sendable (Bool) -> Void)?
+        var sampleURL: URL?
+        func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (Bool) -> Void) {
+            sampleURL = url
+            sampleFinished = finished
+        }
         var clipTime: Double?
         var clipStarts: [Double] = []
         var clipProgress: (@MainActor @Sendable (Double) -> Void)?
@@ -28,7 +34,7 @@ final class PlaybackTests: XCTestCase {
             active = true
         }
         func deactivate() { active = false }
-        func stop() { finished = nil; clipTime = nil; clipProgress = nil; clipFinished = nil }
+        func stop() { sampleFinished = nil; finished = nil; clipTime = nil; clipProgress = nil; clipFinished = nil }
         func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void) {
             XCTAssertTrue(active)
             voices.append(voiceID)
@@ -49,6 +55,51 @@ final class PlaybackTests: XCTestCase {
     }
 
     #if READER_QA
+    func testCachedSampleRestoresBookOffsetAndRespectsPauseInterruptionAndSleep() async throws {
+        let book = edition
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "V", model: .flash)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: book,
+                                                                ledger: root.appending(path: "ledger"),
+                                                                workspace: .init(temporaryRoot: root), checkAuthorization: {}) { chunk in
+            Task { try await PremiumTestNarration.response(for: chunk) }
+        }
+        var instant = ContinuousClock.Instant.now
+        var saves: [Int] = []
+        let output = Output()
+        let player = PlaybackCoordinator(edition: book, position: 1, output: output, now: { instant },
+                                         selectVoice: { "device" }, savePosition: { saves.append($0); return true })
+        player.previewCachedSample(chapter)
+        XCTAssertEqual(output.sampleURL, chapter.clips.first?.url)
+        XCTAssertTrue(player.isPreviewingSample)
+        output.sampleFinished?(true)
+        XCTAssertFalse(player.hasPreview)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        output.clipTime = 7.25
+        player.previewCachedSample(chapter)
+        let stale = try XCTUnwrap(output.sampleFinished)
+        player.stopCachedPreview()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(output.clipStarts.last, 7.25)
+        player.previewCachedSample(chapter)
+        stale(true)
+        XCTAssertTrue(player.isPreviewingSample)
+        player.interrupt()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.hasPreview)
+        player.play()
+        player.previewCachedSample(chapter)
+        player.setSleep(minutes: 1)
+        instant = instant.advanced(by: .seconds(61))
+        output.sampleFinished?(true)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertTrue(saves.isEmpty)
+    }
+
     func testGeneratedPlaybackKeepsPositionAcrossClipsPauseSpeedSeekAndChapterSleep() async throws {
         var book = edition
         book.passages[0].spokenText = String(repeating: "字", count: 2_401)
