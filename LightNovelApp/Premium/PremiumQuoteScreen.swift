@@ -27,23 +27,31 @@ struct PremiumQuoteScreen: View {
     }
 }
 
+struct PremiumEstimateSelection: Equatable {
+    let editionID: String
+    let position: Int
+    let voice: String
+    let model: PremiumModel
+
+    /// Keep the loaded view and its expanded disclosure while playback advances inside this range.
+    func taskSelection(using previous: Self?, quote: PremiumChapterQuote?) -> Self {
+        guard let previous, let quote, previous.editionID == editionID,
+              quote.passages.contains(position), quote.voice == voice, quote.model == model else { return self }
+        return previous
+    }
+}
+
 private struct ChapterEstimate: View {
     let edition: Edition
     let position: Int
     @AppStorage("premium.voiceID") private var voice = ""
     @AppStorage("premium.model") private var model = PremiumModel.flash
-    @State private var loaded: Scope?
+    @State private var loaded: PremiumEstimateSelection?
     @State private var result: Result<PremiumChapterQuote, PremiumQuoteError>?
 
-    private struct Scope: Equatable {
-        let editionID: String
-        let position: Int
-        let voice: String
-        let model: PremiumModel
-    }
-
     var body: some View {
-        let scope = Scope(editionID: edition.id, position: position, voice: voice, model: model)
+        let current = PremiumEstimateSelection(editionID: edition.id, position: position, voice: voice, model: model)
+        let scope = current.taskSelection(using: loaded, quote: try? result?.get())
         List {
             if loaded == scope, let result {
                 switch result {
@@ -68,7 +76,7 @@ private struct ChapterEstimate: View {
     }
 
     @ViewBuilder private func details(_ quote: PremiumChapterQuote) -> some View {
-        Section("Chapter \(quote.chapter)") {
+        Section("Narration chapter \(quote.chapter)") {
             if let title = quote.title, !title.isEmpty { Text(verbatim: title) }
             Text("Passages \(quote.passages.lowerBound + 1)–\(quote.passages.upperBound)")
             Text("\(quote.model.rawValue) · voice \(quote.voice)")

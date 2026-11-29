@@ -34,6 +34,23 @@ final class PremiumChapterQuoteTests: XCTestCase {
         XCTAssertEqual(next.microdollars, 6 * 80)
     }
 
+    func testEstimateTaskStaysStableAsPlaybackMovesInsideTheQuotedChapter() async throws {
+        var edition = book(["First.", "Second.", "Third."])
+        edition.chapters.append(BookChapter(href: "next", title: "Next", firstPassage: 2))
+        edition.passages[2].anchor.href = "next"
+        edition.passages[2].anchor.spineIndex = 1
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        func selection(_ position: Int, id: String = "book", voice: String = "V", model: PremiumModel = .flash) -> PremiumEstimateSelection {
+            PremiumEstimateSelection(editionID: id, position: position, voice: voice, model: model)
+        }
+        let initial = selection(0)
+        XCTAssertEqual(selection(1).taskSelection(using: initial, quote: quote), initial)
+        for changed in [selection(2), selection(1, id: "other"), selection(1, voice: "V2"), selection(1, model: .multilingual)] {
+            XCTAssertEqual(changed.taskSelection(using: initial, quote: quote), changed)
+        }
+        XCTAssertEqual(selection(1).taskSelection(using: initial, quote: nil), selection(1))
+    }
+
     func testRepeatedSpineDocumentsRemainSeparate() async throws {
         var edition = book(["First.", "Repeated."])
         edition.chapters.append(BookChapter(href: "one", title: "Again", firstPassage: 1))
