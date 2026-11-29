@@ -53,24 +53,35 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
 
     var needsRenditionUpdate: Bool { (renditionVersion ?? 0) < EPUBImporter.renditionVersion }
 
+    func spokenChapterIndex(at position: Int) -> Int? {
+        guard passages.indices.contains(position) else { return nil }
+        let anchor = passages[position].anchor
+        if chapters.indices.contains(anchor.spineIndex), chapters[anchor.spineIndex].href == anchor.href {
+            return anchor.spineIndex
+        }
+        return chapters.firstIndex { $0.href == anchor.href }
+    }
+
+    private func sameSpokenChapter(_ position: Int, _ other: Int) -> Bool {
+        let source = passages[position].anchor
+        let next = passages[other].anchor
+        guard source.href == next.href else { return false }
+        if source.spineIndex == next.spineIndex { return true }
+        guard let chapter = spokenChapterIndex(at: position) else { return false }
+        return spokenChapterIndex(at: other) == chapter
+    }
+
     /// First passage after the current spoken spine item, or the end of the book.
     func spokenChapterEnd(at position: Int) -> Int? {
         guard passages.indices.contains(position) else { return nil }
-        let source = passages[position].anchor
-        // Older anchors can have a stale spine index. Prefer the matching chapter in that case.
-        func chapterIndex(for anchor: BookAnchor) -> Int? {
-            if chapters.indices.contains(anchor.spineIndex), chapters[anchor.spineIndex].href == anchor.href {
-                return anchor.spineIndex
-            }
-            return chapters.firstIndex { $0.href == anchor.href }
-        }
-        return passages.indices.dropFirst(position + 1).first { index in
-            let next = passages[index].anchor
-            guard source.href == next.href else { return true }
-            guard source.spineIndex != next.spineIndex else { return false }
-            guard let chapter = chapterIndex(for: source) else { return true }
-            return chapterIndex(for: next) != chapter
-        } ?? passages.endIndex
+        return passages.indices.dropFirst(position + 1).first { !sameSpokenChapter(position, $0) } ?? passages.endIndex
+    }
+
+    func spokenRange(containing position: Int) -> Range<Int>? {
+        guard let end = spokenChapterEnd(at: position) else { return nil }
+        var start = position
+        while start > 0, sameSpokenChapter(position, start - 1) { start -= 1 }
+        return start..<end
     }
 
     func spokenStart(for chapter: BookChapter) -> Int? {

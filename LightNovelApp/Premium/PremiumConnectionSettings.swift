@@ -1,7 +1,8 @@
 import SwiftUI
 
-struct PremiumConnectionSettings: View {
-    private static let connection: PremiumConnection? = {
+@MainActor
+enum PremiumEnvironment {
+    static let connection: PremiumConnection? = {
         #if READER_QA
         guard CommandLine.arguments.contains("--premium-qa") else { return nil }
         return PremiumConnection(vault: FixturePremiumVault()) { key in
@@ -18,7 +19,7 @@ struct PremiumConnectionSettings: View {
         #endif
     }()
 
-    private static let preferenceStore: UserDefaults? = {
+    static let preferenceStore: UserDefaults? = {
         #if READER_QA
         let suite = "dev.local.lightnovel.reader.qa-premium-preferences"
         let store = UserDefaults(suiteName: suite)
@@ -29,6 +30,9 @@ struct PremiumConnectionSettings: View {
         #endif
     }()
 
+}
+
+struct PremiumConnectionSettings: View {
     @State private var key = ""
     @State private var message: String?
     @State private var validation: Task<Void, Never>?
@@ -38,7 +42,7 @@ struct PremiumConnectionSettings: View {
     var body: some View {
         Form {
             Section("ElevenLabs") {
-                if let connection = Self.connection {
+                if let connection = PremiumEnvironment.connection {
                     switch connection.status {
                     case .connected:
                         Text("Key connected")
@@ -77,8 +81,8 @@ struct PremiumConnectionSettings: View {
                     Text("Premium voice connection is unavailable in this build.")
                 }
             }
-            if let connection = Self.connection {
-                if let store = Self.preferenceStore {
+            if let connection = PremiumEnvironment.connection {
+                if let store = PremiumEnvironment.preferenceStore {
                     Section("Narration") {
                         ProviderVoiceSettings().defaultAppStorage(store)
                     }
@@ -102,7 +106,7 @@ struct PremiumConnectionSettings: View {
         .alert("Disconnect ElevenLabs?", isPresented: $confirmingDisconnect) {
             Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) {
-                do { try Self.connection?.disconnect(); message = nil }
+                do { try PremiumEnvironment.connection?.disconnect(); message = nil }
                 catch { message = error.localizedDescription }
             }
         } message: { Text("This removes the saved key and its cloud text permission from this device.") }
@@ -114,11 +118,6 @@ struct PremiumConnectionSettings: View {
             validation?.cancel()
         }
     }
-}
-
-enum PremiumModel: String {
-    case flash = "eleven_flash_v2_5"
-    case multilingual = "eleven_multilingual_v2"
 }
 
 private struct ProviderVoiceSettings: View {

@@ -9,6 +9,7 @@ struct PlaybackPanel: View {
     @Binding var player: PlaybackCoordinator?
     let continueReading: (Int) -> Void
     @State private var choosingVoice = false
+    @State private var showingPremium = false
     @State private var showingNightstand = false
     @AccessibilityFocusState private var nightstandButtonFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -102,10 +103,14 @@ struct PlaybackPanel: View {
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu("Playback options", systemImage: "ellipsis.circle") {
+                        Button("Premium voice", systemImage: "waveform") { showingPremium = true }
                         Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .sheet(isPresented: $showingPremium) {
+                PremiumQuoteScreen(edition: edition, position: player?.position ?? store.position(in: edition))
             }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {
