@@ -534,9 +534,9 @@ extension EPUBImportTests {
     func testTextOnlyKeepsProseBesideAFullPagePlateAndOpensADistantFragment() async throws {
         let filler = (1...90).map { "<p>The ferry stops at landing \($0).</p>" }.joined()
         let chapter = """
-            <html><body>\(filler)<figure><img id="plate" src="../Images/landing.jpg" alt="Pier"
+            <html><head><title>The last crossing</title></head><body><figure><img id="plate" src="../Images/landing.jpg" alt="Pier"
             style="width: 100%; height: 3000px; max-height: none"/></figure>
-            <p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
+            <h1>The last crossing</h1><p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
             """
         let archive = try await EPUBArchive(url: fixture("LanternFerry"))
         var opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)

@@ -887,7 +887,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page) {
             anchor = place.characterAnchor(in: edition)
             if anchor == nil, hidingMedia {
-                anchor = try? await VisiblePassage.besideMedia(in: page).characterAnchor(in: edition)
+                anchor = try? await place.besideMedia(in: page, edition: edition).characterAnchor(in: edition)
             }
         }
         guard navigator === reader else { return }
