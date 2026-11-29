@@ -199,6 +199,7 @@ struct ShelfView: View {
             }
         }
         .buttonStyle(.borderless)
+        .tint(Color(readerHex: palette.ink))
         .controlSize(.large)
     }
 

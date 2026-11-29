@@ -260,14 +260,21 @@ final class ShelfImportTests: XCTestCase {
         let details = app.navigationBars["The Lantern Ferry"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["Author"].value as? String, "Aki Mori")
-        details.buttons["Done"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText(" Revisited\n")
+        app.buttons["Save Metadata"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        XCTAssertEqual(book.label.components(separatedBy: "Revisited").count, 2)
+        attachShelf(app, named: "Shelf with edited title")
 
         app.terminate()
         app.launchArguments = ["--qa-library"]
         app.launch()
         XCTAssertTrue(book.waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
-        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+        XCTAssertTrue(book.label.contains("Revisited"))
         app.buttons["shelf.import"].tap()
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))
