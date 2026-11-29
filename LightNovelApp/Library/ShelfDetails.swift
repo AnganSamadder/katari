@@ -59,6 +59,7 @@ struct BookDetails: View {
                     do { try remove() }
                     catch { self.error = "The book could not be removed. Please try again." }
                 }
+                .accessibilityIdentifier("book.confirm-removal")
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This deletes the imported EPUB, its reading position, bookmarks, local edits, voice override, and collection memberships. The source file in Files is kept.")

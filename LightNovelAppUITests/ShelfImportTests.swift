@@ -1,6 +1,54 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testPrivacyInstructionsLeadToRemovalAndPreserveSourceEPUB() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let privacy = app.buttons["Data and privacy"]
+        if !privacy.isHittable { app.swipeUp() }
+        privacy.tap()
+        let page = app.navigationBars["Data and privacy"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        for phrase in ["stored on this device", "voice installed on this device", "source EPUB in Files is kept"] {
+            let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
+            if !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+        }
+        page.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        app.terminate()
+
+        let sample = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        let bytes = try Data(contentsOf: sample)
+        try bytes.write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        app.launchArguments = ["--qa-library"]
+        app.open(source)
+        let receipt = app.alerts["Import EPUB"]
+        XCTAssertTrue(receipt.buttons["OK"].waitForExistence(timeout: 15))
+        receipt.buttons["OK"].tap()
+        let book = app.buttons["shelf.book-details"]
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        book.tap()
+        let remove = app.buttons["Remove Book"]
+        if !remove.isHittable { app.swipeUp() }
+        remove.tap()
+        let confirm = app.buttons["book.confirm-removal"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["No books on your Shelf"].waitForExistence(timeout: 10))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["No books on your Shelf"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testReaderHelpOpensFromSettingsAndReturnsToShelf() {
         continueAfterFailure = false
         let app = XCUIApplication()
