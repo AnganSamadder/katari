@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ShelfSettings: View {
+    let store: LibraryStore
     @AppStorage("audio.rate") private var storedRate = 1.0
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var confirmingReset = false
@@ -24,6 +25,11 @@ struct ShelfSettings: View {
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.speech-rate")
+                }
+                Section("Library") {
+                    NavigationLink("On-device storage") {
+                        LibraryStorage(files: store.editions.map { store.files(for: $0) })
+                    }
                 }
                 Section("Privacy") {
                     Toggle("Hide book details on Lock Screen", isOn: $privateLockScreen)

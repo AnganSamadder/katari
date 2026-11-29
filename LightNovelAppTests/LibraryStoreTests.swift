@@ -3,6 +3,43 @@ import XCTest
 @testable import LightNovelApp
 
 final class LibraryStoreTests: XCTestCase {
+    func testLibraryStorageCountsOnlyInstalledBookFiles() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = EditionFiles(directory: root.appendingPathComponent("book"))
+        try FileManager.default.createDirectory(at: files.resources, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 3).write(to: files.original)
+        try Data(repeating: 2, count: 7).write(to: files.rendition)
+        try Data(repeating: 3, count: 11).write(to: files.resources.appendingPathComponent("original.epub"))
+        let sibling = root.appendingPathComponent("library.json")
+        try Data(repeating: 4, count: 17).write(to: sibling)
+        try FileManager.default.createSymbolicLink(at: files.resources.appendingPathComponent("link"), withDestinationURL: root)
+        let second = EditionFiles(directory: root.appendingPathComponent("second"))
+        try FileManager.default.createDirectory(at: second.directory, withIntermediateDirectories: false)
+        try Data(repeating: 1, count: 2).write(to: second.original)
+        try Data(repeating: 2, count: 5).write(to: second.rendition)
+        let empty = try await LibraryStorageTotals.measure([])
+        XCTAssertEqual(empty, LibraryStorageTotals())
+        let totals = try await LibraryStorageTotals.measure([files, second])
+        XCTAssertEqual(totals, LibraryStorageTotals(originals: 5, copies: 23))
+    }
+
+    func testLibraryStorageReportsIncompleteOrMissingBook() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = EditionFiles(directory: root)
+        try Data([0]).write(to: paths.original)
+        let missing = EditionFiles(directory: root.appendingPathComponent("missing"))
+        for files in [paths, missing] {
+            do {
+                _ = try await LibraryStorageTotals.measure([files])
+                XCTFail("Expected a read error for an incomplete book")
+            } catch let error as CocoaError {
+                XCTAssertTrue(error.isFileError)
+            }
+        }
+    }
+
     func testResetClearsOnlyReadingAndAudioOverrides() throws {
         let suite = "KatariPreferenceTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -1,6 +1,41 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testOnDeviceStorageBeforeAndAfterImport() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        let zero = Int64(0).formatted(.byteCount(style: .file))
+        func openStorage() {
+            let settings = app.buttons["shelf.settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 15))
+            settings.tap()
+            app.buttons["On-device storage"].tap()
+        }
+        func value(_ label: String) throws -> String {
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            return try XCTUnwrap(row.value as? String)
+        }
+        openStorage()
+        XCTAssertEqual(try value("Books"), 0.formatted())
+        XCTAssertEqual(try value("Original EPUBs"), zero)
+        XCTAssertEqual(try value("Reading copies and artwork"), zero)
+        app.navigationBars["On-device storage"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        app.buttons["shelf.demo"].tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        openStorage()
+        let sample = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        let bytes = try XCTUnwrap(sample.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        XCTAssertEqual(try value("Books"), 1.formatted())
+        XCTAssertEqual(try value("Original EPUBs"), Int64(bytes).formatted(.byteCount(style: .file)))
+        XCTAssertNotEqual(try value("Reading copies and artwork"), zero)
+    }
+
     @MainActor func testShelfReadingPreferencesReachTheReaderAndReflectItsEdits() {
         continueAfterFailure = false
         let app = XCUIApplication()
