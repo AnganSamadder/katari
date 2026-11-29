@@ -36,6 +36,7 @@ struct ShelfSettings: View {
                         .accessibilityIdentifier("settings.private-lock-screen")
                 }
                 Section {
+                    NavigationLink("Help") { ReaderHelp() }
                     Button("Reset preferences", role: .destructive) { confirmingReset = true }
                 }
             }
@@ -49,5 +50,25 @@ struct ShelfSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+private struct ReaderHelp: View {
+    var body: some View {
+        List {
+            Section("Import a book") {
+                Text("On the Shelf, tap Import EPUB and choose one or more files. Choose reflowable, DRM-free EPUBs. Fixed-layout books are unsupported.")
+            }
+            Section("Read and listen") {
+                Text("On the Shelf, tap Listen to hear the book from your saved place. To start from the page instead, tap Read on the Shelf, then tap Listen Here to hear a sentence near the center of the page. Open Reader options for Find in book and Bookmarks.")
+            }
+            Section("Keep your place") {
+                Text("Scroll during narration to browse. Tap Follow audio to return to the spoken passage. To pause and save a sentence near the center of the page, tap Read Here.")
+            }
+            Section("Illustrations") {
+                Text("In Reader options, open Illustrations to see artwork you’ve reached. To view the artwork on its own, open Layout and choose Art only. Choose Illustrated in Layout to return to the page.")
+            }
+        }
+        .navigationTitle("Help")
     }
 }

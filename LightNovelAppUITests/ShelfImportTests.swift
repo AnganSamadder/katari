@@ -1,6 +1,30 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testReaderHelpOpensFromSettingsAndReturnsToShelf() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let help = app.buttons["Help"]
+        if !help.isHittable { app.swipeUp() }
+        help.tap()
+        XCTAssertTrue(app.navigationBars["Help"].waitForExistence(timeout: 10))
+        for terms in [["Import EPUB", "DRM-free"], ["Listen Here", "Find in book", "Bookmarks"],
+                      ["Follow audio", "Read Here"], ["Illustrations", "Art only", "Illustrated"]] {
+            let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", terms[1])).firstMatch
+            if !text.isHittable { app.swipeUp() }
+            XCTAssertTrue(text.isHittable)
+            for term in terms { XCTAssertTrue(text.label.contains(term), text.label) }
+        }
+        app.navigationBars["Help"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.import"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testOnDeviceStorageBeforeAndAfterImport() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
