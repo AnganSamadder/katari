@@ -840,7 +840,9 @@ final class EPUBReaderTests: XCTestCase {
         settings.tap()
         let defaultRate = app.buttons["settings.speech-rate"]
         XCTAssertTrue(defaultRate.waitForExistence(timeout: 10))
-        let previousRate = try XCTUnwrap(defaultRate.value as? String)
+        // The native menu picker includes the selected speed in its accessibility label.
+        let previousRate = try XCTUnwrap(defaultRate.label.split(separator: " ").last.map(String.init))
+        XCTAssertTrue(previousRate.hasSuffix("×"), defaultRate.label)
         let rate = previousRate == "1.75×" ? "1.25×" : "1.75×"
         defaultRate.tap()
         app.buttons[rate].tap()
@@ -877,7 +879,7 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
 
         settings.tap()
-        XCTAssertEqual(defaultRate.value as? String, rate)
+        XCTAssertTrue(defaultRate.label.hasSuffix(" " + rate), defaultRate.label)
         XCTAssertEqual(privacy.value as? String, previousPrivacy)
         defaultRate.tap()
         app.buttons[previousRate].tap()
