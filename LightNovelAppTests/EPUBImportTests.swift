@@ -854,11 +854,13 @@ extension EPUBImportTests {
             window.isHidden = true
             window.rootViewController = nil
         }
-        let deadline = ContinuousClock.now + .seconds(12)
-        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
-        XCTAssertTrue(book.ready)
-        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
-        func browse(to marker: Int) async throws -> [String] {
+        func browse(to marker: Int, shift: Double = 0) async throws -> [String] {
+            let readyDeadline = ContinuousClock.now + .seconds(12)
+            while (!book.ready || VisiblePassage.settledPage(in: reader.view) == nil) && ContinuousClock.now < readyDeadline {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertTrue(book.ready)
+            let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
             // Use the native scroll view for this vertical-rl chapter. A DOM scrollIntoView
             // can report its destination while WebKit is still synchronizing the native offset.
             let id = "#mark-\(marker)"
@@ -870,20 +872,22 @@ extension EPUBImportTests {
                 """)
             let dx = try XCTUnwrap(distance as? Double)
             let scroll = web.scrollView
-            let x = min(scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right,
-                        max(-scroll.adjustedContentInset.left, scroll.contentOffset.x + dx))
+            let rightEdge = scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right
+            let x = min(rightEdge, max(-scroll.adjustedContentInset.left, scroll.contentOffset.x + dx + shift))
             scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
             let deadline = ContinuousClock.now + .seconds(8)
             var previouslyAtTarget = false
             var visible: [String] = []
             repeat {
-                visible = try await web.evaluateJavaScript("""
-                    Array.from(document.querySelectorAll('p[id]')).filter(p => {
+                let position = try await web.evaluateJavaScript("""
+                    ({ x: scrollX, visible: Array.from(document.querySelectorAll('p[id]')).filter(p => {
                       const box = p.getBoundingClientRect();
                       return box.left >= 0 && box.right <= innerWidth && box.bottom > 0 && box.top < innerHeight;
-                    }).map(p => "#" + p.id)
-                    """) as? [String] ?? []
-                let atTarget = visible.contains(id) && abs(scroll.contentOffset.x - x) <= 1
+                    }).map(p => "#" + p.id) })
+                    """) as? [String: Any]
+                visible = try XCTUnwrap(position?["visible"] as? [String])
+                let cssX = try XCTUnwrap(position?["x"] as? Double)
+                let atTarget = visible.contains(id) && abs(cssX - (x - rightEdge)) <= 1 && abs(scroll.contentOffset.x - x) <= 1
                     && VisiblePassage.settledPage(in: reader.view) === web
                 if atTarget && previouslyAtTarget { return visible }
                 previouslyAtTarget = atTarget
@@ -904,14 +908,27 @@ extension EPUBImportTests {
         let copied = try LibraryStore(root: root, importer: EPUBImporter())
         XCTAssertEqual(copied.position(in: edition), saved)
 
-        let sample = try await reader.evaluateJavaScript(VisiblePassage.sample).get()
-        let data = try JSONSerialization.data(withJSONObject: sample)
-        let previous = try JSONDecoder().decode(VisiblePassage.self, from: data)
+        let web = try XCTUnwrap(VisiblePassage.settledPage(in: reader.view))
+        let anchor = edition.passages[saved].anchor
+        let previous = try await VisiblePassage.sample(in: web).viewport
+        let nearby = try await browse(to: 52, shift: 20)
+        XCTAssertTrue(nearby.contains(anchor.selector))
+        let current = try await VisiblePassage.sample(in: web).viewport
+        XCTAssertNotEqual(previous.x, current.x)
+        func accepts(_ viewport: VisiblePassage.Viewport) async throws -> Bool {
+            let script = try SavedPassage.script(for: anchor, visibleIn: viewport, highlight: false)
+            let result = try await web.evaluateJavaScript(script)
+            return try XCTUnwrap(result as? Bool)
+        }
+        let fresh = try await accepts(current)
+        let stale = try await accepts(previous)
+        XCTAssertTrue(fresh)
+        XCTAssertFalse(stale)
+
         let later = try await browse(to: 3)
-        XCTAssertFalse(later.contains(edition.passages[saved].anchor.selector))
-        let stale = try SavedPassage.script(for: edition.passages[saved].anchor, visibleIn: previous.viewport)
-        let accepted = try await reader.evaluateJavaScript(stale).get()
-        XCTAssertEqual(accepted as? Bool, false)
+        XCTAssertFalse(later.contains(anchor.selector))
+        let offscreen = try await accepts(VisiblePassage.sample(in: web).viewport)
+        XCTAssertFalse(offscreen)
 
         // Partial native chapter turns leave the outgoing DOM's scroll coordinates unchanged.
         var ancestor = web.superview
@@ -975,7 +992,7 @@ extension EPUBImportTests {
         XCTAssertEqual(returned as? String, edition.passages[0].anchor.quote)
 
         // Return immediately from a manual chapter change, before its location callback is guaranteed.
-        _ = try await reader.evaluateJavaScript("document.getElementById('mark-52').scrollIntoView({block:'center',behavior:'instant'})").get()
+        _ = try await browse(to: 52)
         await book.useVisiblePassage(.read, in: edition, store: store)
         XCTAssertEqual(book.returnPosition, 0)
         await book.go(to: edition.chapters[1])
