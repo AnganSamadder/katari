@@ -65,6 +65,17 @@ final class PremiumConnectionTests: XCTestCase {
         XCTAssertEqual(vault.saved, "fixture")
     }
 
+    func testAlreadyCanceledTaskDoesNotStartValidation() async throws {
+        let vault = Vault()
+        let connection = PremiumConnection(vault: vault) { _ in XCTFail("Canceled before validation") }
+        let attempt = Task { @MainActor in try await connection.connect("fixture") }
+        attempt.cancel()
+        do { try await attempt.value; XCTFail("Unexpected connection") }
+        catch is CancellationError {}
+        XCTAssertNil(vault.saved)
+        XCTAssertFalse(connection.validating)
+    }
+
     func testCancellationAndDuplicateSubmissionWhileValidating() async throws {
         let vault = Vault()
         var finish: CheckedContinuation<Void, Never>?

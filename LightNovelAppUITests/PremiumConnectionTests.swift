@@ -1,3 +1,4 @@
+#if READER_QA
 import XCTest
 
 final class PremiumConnectionSettingsTests: XCTestCase {
@@ -49,3 +50,4 @@ final class PremiumConnectionSettingsTests: XCTestCase {
         XCTAssertFalse(app.secureTextFields["ElevenLabs API key"].exists)
     }
 }
+#endif

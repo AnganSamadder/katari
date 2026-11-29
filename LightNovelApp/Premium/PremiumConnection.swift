@@ -46,6 +46,7 @@ final class PremiumConnection {
         }
         validating = true
         defer { validating = false }
+        try Task.checkCancellation()
         try await validate(key)
         try Task.checkCancellation()
         try vault.save(key)

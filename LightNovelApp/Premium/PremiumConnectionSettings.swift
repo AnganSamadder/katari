@@ -8,6 +8,12 @@ struct PremiumConnectionSettings: View {
             guard key == "fixture" else { throw PremiumConnectionError.denied }
         }
         #else
+        let process = ProcessInfo.processInfo
+        let testFlags = ["--premium-qa", "--qa-library", "--qa-reset-library"]
+        let testEnvironment = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"]
+        guard !testFlags.contains(where: process.arguments.contains),
+              NSClassFromString("XCTestCase") == nil,
+              !testEnvironment.contains(where: { process.environment[$0] != nil }) else { return nil }
         return PremiumConnection(vault: KeychainPremiumVault(), validate: ElevenLabsConnection.validate)
         #endif
     }()
@@ -34,6 +40,7 @@ struct PremiumConnectionSettings: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .privacySensitive()
+                            .disabled(connection.validating)
                         Button("Validate and connect") {
                             let submitted = key
                             key = ""
