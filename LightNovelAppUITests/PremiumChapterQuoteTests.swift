@@ -102,8 +102,11 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let submitted = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Preparing request 1 of 1")).firstMatch
         XCTAssertTrue(submitted.waitForExistence(timeout: 10))
 
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        files.activate()
+        XCTAssertTrue(files.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended,
+                      "Katari state after switching to Files: \(app.state.rawValue)")
         app.activate()
         let stopped = app.staticTexts["premium.status"]
         for _ in 0..<3 where !stopped.exists { list.swipeUp() }
