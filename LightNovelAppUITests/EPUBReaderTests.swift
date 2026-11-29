@@ -595,10 +595,62 @@ final class EPUBReaderTests: XCTestCase {
         let audio = app.navigationBars["Audio controls"]
         XCTAssertTrue(audio.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 2 of "))
+        app.buttons["Device voice"].tap()
+        XCTAssertTrue(app.buttons["voice.default"].waitForExistence(timeout: 10))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
         audio.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Zoom out"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertTrue(app.buttons["Go to figure"].isHittable)
         XCTAssertFalse(app.webViews.firstMatch.exists)
+    }
+
+    @MainActor func testReaderVoicePreviewAndApplyShareTheNarrationSession() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        let entry = app.buttons["Device voice"]
+        let toggle = app.buttons["player.toggle"]
+        func openPicker() {
+            let controls = app.scrollViews.containing(.button, identifier: "Nightstand").firstMatch
+            for _ in 0..<3 where !entry.isHittable { controls.swipeUp() }
+            entry.tap()
+            XCTAssertTrue(app.navigationBars["Device voice"].waitForExistence(timeout: 10))
+            XCTAssertFalse(toggle.isHittable)
+        }
+        openPicker()
+        let deviceDefault = app.buttons["voice.default"]
+        XCTAssertTrue(deviceDefault.isSelected)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice.choice.")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let choice = app.buttons[first.identifier]
+        let preview = app.buttons["voice.preview." + first.identifier.dropFirst("voice.choice.".count)]
+        choice.tap()
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
+        let passage = app.staticTexts["reader.audio.position"].label
+        toggle.tap()
+        openPicker()
+        XCTAssertTrue(deviceDefault.isSelected)
+        choice.tap()
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertEqual(app.staticTexts["reader.audio.position"].label, passage)
+        toggle.tap()
+        openPicker()
+        XCTAssertTrue(choice.isSelected)
+        deviceDefault.tap()
+        app.buttons["Apply"].tap()
+        openPicker()
+        XCTAssertTrue(deviceDefault.isSelected)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
     }
 
     @MainActor func testReaderNightstandKeepsPlaybackAndTimerAcrossRotation() async throws {

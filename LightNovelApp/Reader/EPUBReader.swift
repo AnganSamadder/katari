@@ -26,9 +26,10 @@ struct EPUBReader: View {
 
     @AppStorage("reading.layout") private var layoutPreference = ReaderLayoutPreference.automatic
     @State private var companion = ReaderCompanionSelection()
-    @State private var showingNightstand = false
-    @AccessibilityFocusState private var nightstandButtonFocused: Bool
-    @State private var restoreNightstandFocus = false
+    private enum AudioScreen { case nightstand, voice }
+    @State private var audioScreen: AudioScreen?
+    @AccessibilityFocusState private var focusedAudioButton: AudioScreen?
+    @State private var returningAudioFocus: AudioScreen?
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
     private var presentedCompanion: ReaderCompanionSelection {
@@ -295,15 +296,22 @@ struct EPUBReader: View {
             let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference, textOnly: textOnly)
             let closePanel = { closeCompanion(in: layout.placement) }
             Group {
-                if showingNightstand, let player = book.player {
+                if let audioScreen, let player = book.player {
                     let safePane = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: .single)
-                    NightstandView(title: store.title(for: edition), player: player, onPlay: book.followAudio) {
-                        restoreNightstandFocus = true
-                        showingNightstand = false
-                        if mode != .artOnly { book.restorePageFollow(resume: true) }
+                    switch audioScreen {
+                    case .nightstand:
+                        NightstandView(title: store.title(for: edition), player: player, onPlay: book.followAudio) {
+                            closeAudioScreen()
+                        }
+                        .padding(safePane.singlePaneInsets)
+                        .background(Color.black.ignoresSafeArea())
+                    case .voice:
+                        NavigationStack {
+                            VoiceSelection(player: player, store: store, close: closeAudioScreen,
+                                           continueReading: continueReadingAtPlayback)
+                        }
+                        .padding(safePane.singlePaneInsets)
                     }
-                    .padding(safePane.singlePaneInsets)
-                    .background(Color.black.ignoresSafeArea())
                 } else {
                     ReaderCompanionPanes(layout: layout, selection: inline) {
                         reader(inline: inline, closePanel: closePanel)
@@ -424,13 +432,16 @@ struct EPUBReader: View {
             book.applyTheme(theme, darkSystem: scheme == .dark)
         }
         .onPlaybackInterruption { book.player?.interrupt() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if book.player?.previewVoiceID != nil { book.player?.pause() }
+        }
         .onChange(of: book.player?.position) { _, _ in
             if let reader = book.navigator, let player = book.player {
                 book.follow.update(in: reader, player: player)
             }
         }
         .onChange(of: privateLockScreen) { _, value in book.player?.system?.privateLockScreen = value }
-        .interactiveDismissDisabled(book.savingPlace || showingNightstand)
+        .interactiveDismissDisabled(book.savingPlace || audioScreen != nil)
         .onChange(of: book.savingPlace) { _, saving in
             if !saving && dismissAfterSave {
                 dismissAfterSave = false
@@ -459,22 +470,10 @@ struct EPUBReader: View {
                         }
                         .buttonStyle(.bordered)
                     }
-                    Button {
-                        book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
-                        if mode != .artOnly { book.suspendPageFollow() }
-                        companion.requested = .audio
-                        showingNightstand = true
-                    } label: {
-                        Label("Nightstand", systemImage: "moon.fill")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityFocused($nightstandButtonFocused)
-                    .onAppear {
-                        if restoreNightstandFocus {
-                            restoreNightstandFocus = false
-                            nightstandButtonFocused = true
-                        }
+                    audioScreenButton("Nightstand", icon: "moon.fill", screen: .nightstand)
+                    audioScreenButton("Device voice", icon: "person.wave.2", screen: .voice)
+                    if book.player?.needsDeviceVoice == true {
+                        Button("Continue reading", action: continueReadingAtPlayback)
                     }
                     Text(edition.passages[position].anchor.quote).font(.body).fontDesign(.serif)
                 }
@@ -485,8 +484,43 @@ struct EPUBReader: View {
         }
     }
 
+    private func audioScreenButton(_ title: LocalizedStringKey, icon: String, screen: AudioScreen) -> some View {
+        Button {
+            book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
+            if mode != .artOnly { book.suspendPageFollow() }
+            companion.requested = .audio
+            audioScreen = screen
+        } label: {
+            Label(title, systemImage: icon)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityFocused($focusedAudioButton, equals: screen)
+        .onAppear {
+            if returningAudioFocus == screen {
+                returningAudioFocus = nil
+                focusedAudioButton = screen
+            }
+        }
+    }
+
+    private func closeAudioScreen() {
+        returningAudioFocus = audioScreen
+        audioScreen = nil
+        if mode != .artOnly { book.restorePageFollow(resume: true) }
+    }
+
+    private func continueReadingAtPlayback() {
+        book.player?.pause()
+        if audioScreen != nil && mode != .artOnly { book.restorePageFollow(resume: false) }
+        audioScreen = nil
+        closeCompanion(in: placement)
+        returnToPage()
+        Task { await book.showPlaybackPosition(in: edition, store: store) }
+    }
+
     private var otherReaderModal: Bool {
-        showingNightstand || editingText != nil || showingContents || passageList != nil || book.notice != nil
+        audioScreen != nil || editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
