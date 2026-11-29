@@ -20,6 +20,17 @@ private final class NarrationFixtureProtocol: URLProtocol {
         }
         let voice = url.pathComponents[3]
         let status = Int(voice) ?? 200
+        if voice == "Hold" {
+            NotificationCenter.default.post(name: .init("KatariFixtureStarted"), object: nil)
+            return
+        }
+        if voice == "Redirect" {
+            let destination = URL(string: "katari-narration-fixture://unexpected.invalid/redirected")!
+            let redirect = HTTPURLResponse(url: url, statusCode: 307, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Location": destination.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: destination), redirectResponse: redirect)
+            return
+        }
         if voice == "Lost" {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
@@ -46,6 +57,9 @@ private final class NarrationFixtureProtocol: URLProtocol {
         if voice == "LargeBody" {
             let block = Data(repeating: 0, count: 1_000_001)
             for _ in 0..<12 { client?.urlProtocol(self, didLoad: block) }
+        } else if voice == "Approved" {
+            let json = try! JSONEncoder().encode(["audio_base64": NarrationFixtureAudio.wave().base64EncodedString()])
+            client?.urlProtocol(self, didLoad: json)
         } else {
             client?.urlProtocol(self, didLoad: Data("synthetic ".utf8))
             client?.urlProtocol(self, didLoad: Data("response".utf8))
@@ -53,7 +67,11 @@ private final class NarrationFixtureProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        if request.url?.pathComponents.contains("Hold") == true {
+            NotificationCenter.default.post(name: .init("KatariFixtureStopped"), object: nil)
+        }
+    }
 }
 
 @MainActor
@@ -83,7 +101,7 @@ final class ElevenLabsNarrationTests: XCTestCase {
             do { _ = try await send(voice); XCTFail("Expected quota failure") }
             catch PremiumDispatchError.quotaLimited {}
         }
-        for voice in ["302", "500", "Lost"] {
+        for voice in ["302", "500", "Lost", "Redirect"] {
             do { _ = try await send(voice); XCTFail("Expected uncertain outcome") }
             catch PremiumTransportError.uncertain {}
         }
@@ -96,11 +114,72 @@ final class ElevenLabsNarrationTests: XCTestCase {
         }
     }
 
-    func testGenerationKeepsOrReleasesReservationAndDisconnectsOnlyTheRejectedCredential() async throws {
+    private func book() -> Edition {
         let anchor = BookAnchor(editionID: "demo", href: "one", spineIndex: 0, selector: "p", offset: 0, length: 1, quote: "a")
-        let book = Edition(id: "demo", title: "Demo", author: "", language: "en",
+        return Edition(id: "demo", title: "Demo", author: "", language: "en",
                            chapters: [BookChapter(href: "one", title: "One", firstPassage: 0)],
                            passages: [Passage(anchor: anchor, spokenText: "a")], artwork: [])
+    }
+
+    func testCancellationStopsTheURLSessionTask() async throws {
+        let started = expectation(forNotification: .init("KatariFixtureStarted"), object: nil)
+        let stopped = expectation(forNotification: .init("KatariFixtureStopped"), object: nil)
+        let task = try adapter.start(chunk: chunk, voice: "Hold", model: .flash, key: "fixture-key")
+        await fulfillment(of: [started], timeout: 5)
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled transport returned data") }
+        catch is CancellationError {}
+        await fulfillment(of: [stopped], timeout: 5)
+    }
+
+    func testPreflightOfflineAndLossOfConnectivityBeforeStartAreRetryable() async throws {
+        let book = book(), root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appending(path: "authorization.json")
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "Approved", model: .flash)
+        let connection = PremiumConnection(vault: FixturePremiumVault()) { _ in }
+        try await connection.connect("fixture-key")
+        try connection.setCloudTextAllowed(true)
+        for initiallyOffline in [true, false] {
+            do {
+                _ = try await adapter.generate(approved: quote, edition: book, connection: connection, ledger: ledger,
+                                               keyWithConsent: { "fixture-key" }, isOffline: {
+                    initiallyOffline || FileManager.default.fileExists(atPath: ledger.path)
+                }, checkSelection: {})
+                XCTFail("Offline request started")
+            } catch PremiumTransportError.offline {}
+            let balance = await PremiumLocalBudget.read(from: ledger)
+            XCTAssertEqual(balance, .available(microdollars: 1_000_000))
+        }
+        let chapter = try await adapter.generate(approved: quote, edition: book, connection: connection, ledger: ledger,
+                                                 keyWithConsent: { "fixture-key" }, isOffline: { false }, checkSelection: {})
+        XCTAssertEqual(chapter.clips.first?.duration ?? 0, 1, accuracy: 0.02)
+        let clip = try XCTUnwrap(chapter.clips.first)
+        XCTAssertEqual(try Data(contentsOf: clip.url), NarrationFixtureAudio.wave())
+    }
+
+    func testDenialDoesNotRemoveAReplacementCredential() async throws {
+        let book = book(), root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let connection = PremiumConnection(vault: FixturePremiumVault()) { _ in }
+        try await connection.connect("fixture-key")
+        try connection.setCloudTextAllowed(true)
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "401", model: .flash)
+        var reads = 0
+        do {
+            _ = try await adapter.generate(approved: quote, edition: book, connection: connection,
+                                           ledger: root.appending(path: "authorization.json"), keyWithConsent: {
+                reads += 1
+                return reads <= 2 ? "fixture-key" : "replacement"
+            }, isOffline: { false }, checkSelection: {})
+            XCTFail("Expected denial")
+        } catch PremiumDispatchError.accessDenied {}
+        XCTAssertEqual(connection.status, .connected)
+        XCTAssertTrue(connection.allowsCloudText)
+    }
+
+    func testGenerationKeepsOrReleasesReservationAndDisconnectsOnlyTheRejectedCredential() async throws {
+        let book = book()
         for voice in ["401", "429", "Lost", "Malformed"] {
             let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -111,7 +190,7 @@ final class ElevenLabsNarrationTests: XCTestCase {
             let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: voice, model: .flash)
             do {
                 _ = try await adapter.generate(approved: quote, edition: book, connection: connection, ledger: ledger,
-                                               keyWithConsent: { "fixture-key" }, checkSelection: {})
+                                               keyWithConsent: { "fixture-key" }, isOffline: { false }, checkSelection: {})
                 XCTFail("Unexpected audio")
             } catch PremiumDispatchError.accessDenied { XCTAssertEqual(voice, "401") }
             catch PremiumDispatchError.quotaLimited { XCTAssertEqual(voice, "429") }

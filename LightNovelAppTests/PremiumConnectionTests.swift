@@ -31,6 +31,30 @@ final class PremiumConnectionTests: XCTestCase {
         }
     }
 
+    func testRejectedCredentialStaysDisconnectedWhenKeychainCleanupFailsAndAfterRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = root.appending(path: "rejected-credential")
+        let vault = Vault()
+        let connection = PremiumConnection(vault: vault, revocationFile: marker) { _ in }
+        try await connection.connect("fixture")
+        try connection.setCloudTextAllowed(true)
+        vault.fails = true
+        try connection.rejectCredential(removeStoredKey: true)
+        vault.fails = false
+        XCTAssertEqual(vault.saved, "fixture")
+        XCTAssertTrue(vault.permission)
+        connection.refresh()
+        XCTAssertEqual(connection.status, .disconnected)
+        let reopened = PremiumConnection(vault: vault, revocationFile: marker) { _ in }
+        XCTAssertEqual(reopened.status, .disconnected)
+        XCTAssertFalse(reopened.allowsCloudText)
+        try await reopened.connect("replacement")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertEqual(vault.saved, "replacement")
+        XCTAssertFalse(reopened.allowsCloudText)
+    }
+
     func testSavesOnlyValidatedKeysAndRestoresDisconnection() async throws {
         let vault = Vault()
         var attempts: [String] = []

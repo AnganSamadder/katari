@@ -1,7 +1,10 @@
 import Foundation
+#if !READER_QA
+import Network
+#endif
 
 enum PremiumTransportError: Error {
-    case uncertain, responseTooLarge
+    case offline, uncertain, responseTooLarge
 }
 
 /// Each URLSession uses its own delegate and serial delegate queue.
@@ -64,19 +67,32 @@ struct ElevenLabsNarration {
                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         // The environment is disabled for test runners and synthetic launches in Release.
         guard let connection = PremiumEnvironment.connection else { throw PremiumConnectionError.unavailable }
+        try checkSelection()
+        guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
+        let revision = connection.authorizationRevision
         let vault = KeychainPremiumVault()
+        let monitor = NWPathMonitor()
+        defer { monitor.cancel() }
+        let first = await withTaskCancellationHandler {
+            var paths = monitor.makeAsyncIterator()
+            return await paths.next()
+        } onCancel: { monitor.cancel() }
+        try Task.checkCancellation()
+        guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
         return try await Self().generate(approved: approved, edition: edition, connection: connection,
                                          ledger: PremiumEnvironment.budgetURL, keyWithConsent: vault.authorizedNarrationKey,
-                                         checkSelection: checkSelection)
+                                         isOffline: { monitor.currentPath.status == .unsatisfied }, checkSelection: checkSelection)
     }
     #endif
 
     @MainActor func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
                              ledger: URL, keyWithConsent: @MainActor @Sendable () throws -> String,
+                             isOffline: @MainActor @Sendable () -> Bool,
                              checkSelection: @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         try checkSelection()
         guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
         let revision = connection.authorizationRevision
+        guard !isOffline() else { throw PremiumTransportError.offline }
         let approvedKey = try keyWithConsent()
         do {
             return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
@@ -85,14 +101,17 @@ struct ElevenLabsNarration {
                 guard connection.authorizationRevision == revision, connection.status == .connected,
                       connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
             }) { chunk in
+                guard !isOffline() else { throw PremiumTransportError.offline }
                 let key = try keyWithConsent()
                 guard key == approvedKey else { throw PremiumConnectionError.unavailable }
                 return try start(chunk: chunk, voice: approved.voice, model: approved.model, key: key)
             }
         } catch PremiumDispatchError.accessDenied {
-            if connection.authorizationRevision == revision, (try? keyWithConsent()) == approvedKey {
-                do { try connection.disconnect() }
-                catch { connection.refresh(); throw error }
+            if connection.authorizationRevision == revision {
+                let currentKey = try? keyWithConsent()
+                if currentKey == approvedKey || currentKey == nil {
+                    try connection.rejectCredential(removeStoredKey: currentKey == approvedKey)
+                }
             }
             throw PremiumDispatchError.accessDenied
         }

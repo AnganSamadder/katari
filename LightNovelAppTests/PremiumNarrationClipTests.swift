@@ -2,6 +2,24 @@ import AVFoundation
 import XCTest
 @testable import LightNovelApp
 
+enum NarrationFixtureAudio {
+    static func wave() -> Data {
+        var bytes = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + 16_000))
+        bytes.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(8_000)); append(UInt32(16_000)); append(UInt16(2)); append(UInt16(16))
+        bytes.append(contentsOf: "data".utf8)
+        append(UInt32(16_000))
+        bytes.append(Data(repeating: 0, count: 16_000))
+        return bytes
+    }
+}
+
 final class PremiumNarrationClipTests: XCTestCase {
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -17,22 +35,6 @@ final class PremiumNarrationClipTests: XCTestCase {
         }
         return Edition(id: "demo", title: "Demo", author: "", language: "en",
                        chapters: [BookChapter(href: "one", title: "One", firstPassage: 0)], passages: passages, artwork: [])
-    }
-
-    private func wave() -> Data {
-        var bytes = Data("RIFF".utf8)
-        func append<T: FixedWidthInteger>(_ value: T) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
-        }
-        append(UInt32(36 + 16_000))
-        bytes.append(contentsOf: "WAVEfmt ".utf8)
-        append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
-        append(UInt32(8_000)); append(UInt32(16_000)); append(UInt16(2)); append(UInt16(16))
-        bytes.append(contentsOf: "data".utf8)
-        append(UInt32(16_000))
-        bytes.append(Data(repeating: 0, count: 16_000))
-        return bytes
     }
 
     private func response(_ audio: Data, alignment: Any? = nil, normalized: Any? = nil) throws -> Data {
@@ -51,7 +53,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 1, voice: "V", model: .flash)
         XCTAssertEqual(quote.chunks.map(\.passages), [0...1, 2...2])
         let alignment = times(["A\n", "灯", "\n", "é"], [0, 0.2, 0.4, 0.6], [0.2, 0.4, 0.6, 0.9])
-        let audio = wave(), ledger = root.appending(path: "authorization.json")
+        let audio = NarrationFixtureAudio.wave(), ledger = root.appending(path: "authorization.json")
         let multi = try response(audio, alignment: ["malformed"], normalized: alignment)
         let single = try response(audio)
         var chapter: PremiumGeneratedChapter? = try await PremiumGeneratedChapter.generate(
@@ -74,7 +76,7 @@ final class PremiumNarrationClipTests: XCTestCase {
     func testInvalidAudioStopsLaterRequestsRetainsBothAttemptsAndRemovesTemporaryFiles() async throws {
         let root = try directory(), edition = book([String(repeating: "a", count: 1_200), "Bad", String(repeating: "b", count: 1_200)])
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
-        let valid = try response(wave()), invalid = try response(Data([1, 2, 3]))
+        let valid = try response(NarrationFixtureAudio.wave()), invalid = try response(Data([1, 2, 3]))
         let ledger = root.appending(path: "authorization.json")
         do {
             _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, workspace: PremiumAudioWorkspace(temporaryRoot: root),
@@ -102,7 +104,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         ]
         for candidate in candidates {
             do {
-                _ = try await PremiumNarrationClip.prepare(response(wave(), alignment: candidate), for: quote.chunks[0], in: root)
+                _ = try await PremiumNarrationClip.prepare(response(NarrationFixtureAudio.wave(), alignment: candidate), for: quote.chunks[0], in: root)
                 XCTFail("Accepted an unverifiable alignment")
             } catch PremiumAudioError.malformedResponse {}
         }
@@ -115,7 +117,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         let tokens = ["One", "\n", "Two"]
         let raw = times(tokens, [0, 0.2, 0.4], [0.2, 0.4, 0.9])
         let normalized = times(tokens, [0, 0.3, 0.7], [0.3, 0.7, 0.95])
-        let clip = try await PremiumNarrationClip.prepare(response(wave(), alignment: raw, normalized: normalized),
+        let clip = try await PremiumNarrationClip.prepare(response(NarrationFixtureAudio.wave(), alignment: raw, normalized: normalized),
                                                           for: quote.chunks[0], in: root)
         XCTAssertEqual(clip.timings, [.init(passage: 0, start: 0), .init(passage: 1, start: 0.4)])
     }
@@ -124,7 +126,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         let root = try directory(), edition = book([String(repeating: "a", count: 1_200), "Two"])
         let workspace = PremiumAudioWorkspace(temporaryRoot: root)
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
-        let ledger = root.appending(path: "authorization.json"), valid = try response(wave())
+        let ledger = root.appending(path: "authorization.json"), valid = try response(NarrationFixtureAudio.wave())
         let (starts, started) = AsyncStream<Void>.makeStream()
         let caller = Task {
             defer { started.finish() }
