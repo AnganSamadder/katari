@@ -16,6 +16,7 @@ enum PremiumLocalBudget: Equatable, Sendable {
         let consent: Bool
         let retain: Bool
         let credentialRevoked: Bool?
+        let pendingDownloadPurge: Bool?
         let excerptAttempts: Set<String>?
         let spent: Int
         let attempts: Set<String>
@@ -30,6 +31,11 @@ enum PremiumLocalBudget: Equatable, Sendable {
     static func permitsSavedPlayback(at file: URL) -> Bool {
         guard file.isFileURL, let bytes = try? contents(at: file) else { return false }
         return (try? record(bytes).retain) == true
+    }
+
+    static func needsDownloadPurge(at file: URL) -> Bool {
+        guard file.isFileURL, let bytes = try? contents(at: file), let saved = try? record(bytes) else { return false }
+        return !saved.retain && saved.pendingDownloadPurge == true
     }
 
     static func decoded(_ bytes: Data?) throws -> Self {

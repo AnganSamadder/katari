@@ -89,7 +89,10 @@ actor PremiumRequestReservations {
     func setRetention(_ allowed: Bool, at file: URL) throws {
         guard !activeFiles.contains(file.standardizedFileURL) else { throw PremiumReservationError.busy }
         let snapshot = try PremiumLocalBudget.contents(at: file)
-        _ = try mutate(file, expected: snapshot) { fields, _, _ in fields["retain"] = allowed }
+        _ = try mutate(file, expected: snapshot) { fields, _, _ in
+            fields["retain"] = allowed
+            fields["pendingDownloadPurge"] = allowed ? nil : true
+        }
     }
 
     /// Compare and update under the same file coordination claim. Preserve unrelated authorization fields.

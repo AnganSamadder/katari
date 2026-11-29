@@ -226,7 +226,8 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let permission = app.switches["premium.retention"]
         XCTAssertTrue(permission.waitForExistence(timeout: 10))
         permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(permission.value as? String, "1")
+        let enabled = NSPredicate(format: "value == %@", "1")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: permission)], timeout: 5), .completed)
         XCTAssertTrue(app.staticTexts["No saved premium clips"].exists)
         closeDownloads()
         openChapter()

@@ -16,7 +16,7 @@ struct PremiumDownloadsScreen: View {
                 Text(error)
                 Button("Reload downloads") { Task { await refresh() } }
             }
-            if PremiumEnvironment.connection != nil, PremiumEnvironment.budgetURL.isFileURL, clips != nil {
+            if PremiumEnvironment.connection != nil, PremiumEnvironment.budgetURL.isFileURL, retention || clips != nil {
                 Section {
                     Toggle("Allow offline chapter storage", isOn: Binding(
                         get: { retention },

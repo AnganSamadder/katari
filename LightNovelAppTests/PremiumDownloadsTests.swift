@@ -69,6 +69,25 @@ final class PremiumDownloadsTests: XCTestCase {
         XCTAssertTrue(manager.fileExists(atPath: unrelated.path))
     }
 
+    func testOptOutPersistsWhenCleanupFailsAndResumesBeforeReenabling() async throws {
+        let store = PremiumDownloads(directory: directory)
+        try await store.setRetention(true)
+        let prior = try add("d", metadata: "{}")
+        let aside = base.appending(path: "aside")
+        try manager.moveItem(at: directory, to: aside)
+        try Data("obstruction".utf8).write(to: directory)
+        do { try await store.setRetention(false); XCTFail("Expected a cleanup error") } catch {}
+        let disabled = await store.retentionAllowed
+        XCTAssertFalse(disabled)
+        try manager.removeItem(at: directory)
+        try manager.moveItem(at: aside, to: directory)
+        let reopened = PremiumDownloads(directory: directory)
+        try await reopened.setRetention(true)
+        XCTAssertFalse(manager.fileExists(atPath: prior.path))
+        let enabled = await reopened.retentionAllowed
+        XCTAssertTrue(enabled)
+    }
+
     func testKeepsReplacedClipAndRefusesLinkedDirectories() async throws {
         let folder = try add("c", metadata: "{}")
         let store = PremiumDownloads(directory: directory)
