@@ -938,6 +938,30 @@ extension EPUBImportTests {
             let visible = try await page.evaluateJavaScript(verify)
             XCTAssertEqual(visible as? Bool, true, "Character \(character.offset) after changing typeface")
         }
+
+        // A settings sheet can confirm another edit while the system font reflows.
+        // Send the same detach signal as a new reader pan before the first update completes.
+        book.playSavedPassage(in: edition, store: store, privateLockScreen: true)
+        XCTAssertTrue(book.follow.active)
+        let resize = Task { await book.applyTextSetting(.size, value: 2, in: edition) }
+        let resizeDeadline = ContinuousClock.now + .seconds(5)
+        while (!book.changingChapter || book.follow.active) && ContinuousClock.now < resizeDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(book.changingChapter)
+        XCTAssertFalse(book.follow.active)
+        book.follow.detach()
+        await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
+        await resize.value
+        let settings = try await page.evaluateJavaScript("""
+            ["--USER__fontSize", "--USER__lineHeight"].map(key =>
+                parseFloat(getComputedStyle(document.documentElement).getPropertyValue(key)))
+            """)
+        XCTAssertEqual(settings as? [Double], [200, 1.8])
+        XCTAssertFalse(book.changingChapter)
+        XCTAssertFalse(book.follow.active)
+        XCTAssertTrue(book.player?.isPlaying == true)
+        book.player?.pause()
     }
 
     @MainActor

@@ -367,11 +367,7 @@ struct EPUBReader: View {
                 ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
                     guard value != preference.wrappedValue else { return }
                     preference.wrappedValue = value
-                    if setting == .size {
-                        await book.updateFontSize(pageFontSize, in: edition)?.value
-                    } else {
-                        await book.applyTextSetting(setting, value: value, in: edition)
-                    }
+                    await book.applyTextSetting(setting, value: setting == .size ? pageFontSize : value, in: edition)
                 }
             case .typeface:
                 ReaderTypefaceSheet(publisherFont: preferences.publisherFont) { choice in
@@ -438,7 +434,7 @@ struct EPUBReader: View {
             if opened { store.markOpened(edition) }
         }
         .onChange(of: canBrowse ? pageFontSize : nil) { _, size in
-            if let size { book.updateFontSize(size, in: edition) }
+            if let size { Task { await book.applyTextSetting(.size, value: size, in: edition) } }
         }
         .onChange(of: preferences.layoutPreference) { companion.restoreDefaults() }
         .onChange(of: preferences.automaticallyFollowsAudio, initial: true) { _, enabled in
@@ -988,7 +984,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     var notice: String?
     private let pageMedia = ReaderPageMedia()
     private var rules: WKContentRuleList?
-    @ObservationIgnored private var fontSizeUpdate: Task<Void, Never>?
+    @ObservationIgnored private var textUpdate: Task<Void, Never>?
+    @ObservationIgnored private var textUpdateRevision = 0
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
@@ -998,8 +995,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func close() {
-        fontSizeUpdate?.cancel()
-        fontSizeUpdate = nil
+        textUpdate?.cancel()
+        textUpdate = nil
         changingChapter = false
         sizeTransition = nil
         suspendedPageFollow = nil
@@ -1034,27 +1031,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         navigator?.submitPreferences(preferences)
     }
 
-    // Keep navigation out of the anchored reflow. When it finishes, the view reconciles
-    // the latest system size and reader percentage, including edits received mid-reflow.
-    @discardableResult
-    func updateFontSize(_ size: Double, in edition: Edition) -> Task<Void, Never>? {
-        if let fontSizeUpdate { return fontSizeUpdate }
-        guard ready, !changingChapter, !savingPlace, let reader = navigator, preferences.fontSize != size else { return nil }
-        changingChapter = true
-        let task = Task { @MainActor in
-            guard navigator === reader, !Task.isCancelled else { return }
-            await applyTextSetting(.size, value: size, in: edition)
-            if navigator === reader {
-                fontSizeUpdate = nil
-                changingChapter = false
-            }
-        }
-        fontSizeUpdate = task
-        return task
-    }
-
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
-        await reflow(in: edition) {
+        await reflow(in: edition, needsUpdate: { [self] in setting != .size || preferences.fontSize != value }) { [self] in
             let cssProperty: String
             let expected: Double
             switch setting {
@@ -1077,7 +1055,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func applyPublisherFont(_ enabled: Bool, in edition: Edition) async {
-        await reflow(in: edition, waitForPublisherFonts: enabled) {
+        await reflow(in: edition, waitForPublisherFonts: enabled) { [self] in
             preferences.fontFamily = enabled ? nil : .serif
             navigator?.submitPreferences(preferences)
             let flag = enabled ? "" : "readium-font-on"
@@ -1085,11 +1063,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    func applyTextOnly(_ enabled: Bool, in edition: Edition, updateControls: () -> Void) async {
+    func applyTextOnly(_ enabled: Bool, in edition: Edition, updateControls: @escaping () -> Void) async {
         guard ready, !changingChapter, !savingPlace else { return }
-        changingChapter = true
-        defer { changingChapter = false }
-        await reflow(in: edition, hidingMedia: enabled) {
+        await reflow(in: edition, hidingMedia: enabled) { [self] in
             pageMedia.setTextOnly(enabled)
             updateControls()
             return "document.documentElement.classList.contains('katari-text-only') === \(enabled)"
@@ -1097,10 +1073,37 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false, hidingMedia: Bool = false,
-                        update: () -> String) async {
-        guard let reader = navigator else { return }
+                        needsUpdate: @escaping () -> Bool = { true }, update: @escaping () -> String) async {
+        guard ready, !savingPlace, let reader = navigator, !changingChapter || textUpdate != nil else { return }
+        let previous = textUpdate
+        guard previous != nil || needsUpdate() else { return }
+        changingChapter = true
+        textUpdateRevision += 1
+        let revision = textUpdateRevision
+        // A system resize and an open settings sheet can both request new line breaks.
+        // Each caller waits for its own update and the preceding viewport restoration.
+        let task = Task { @MainActor in
+            await previous?.value
+            guard navigator === reader, !Task.isCancelled else { return }
+            if needsUpdate() {
+                await reflowPage(in: reader, edition: edition, waitForPublisherFonts: waitForPublisherFonts,
+                                 hidingMedia: hidingMedia, update: update)
+            }
+            if navigator === reader, textUpdateRevision == revision {
+                textUpdate = nil
+                changingChapter = false
+            }
+        }
+        textUpdate = task
+        await task.value
+    }
+
+    private func reflowPage(in reader: EPUBNavigatorViewController, edition: Edition, waitForPublisherFonts: Bool,
+                            hidingMedia: Bool, update: () -> String) async {
         let wasFollowing = follow.active
-        if wasFollowing { await follow.detach()?.value }
+        let priorMove = wasFollowing ? follow.detach() : nil
+        let attachment = follow.attachment
+        await priorMove?.value
         guard navigator === reader else { return }
         // A just-finished scroll can leave the presentation layer moving for a few frames.
         var page = VisiblePassage.settledPage(in: reader.view)
@@ -1146,7 +1149,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 // Confirm both remain settled across consecutive observations of the placed character.
                 var confirmed: (viewport: [Double], contentSize: CGSize)?
                 for _ in 0..<12 {
-                    guard navigator === reader, !Task.isCancelled else { return }
+                    guard navigator === reader, follow.attachment == attachment, !Task.isCancelled else { return }
                     let placed = try? await page.evaluateJavaScript("(\(script)) ? \(viewport) : null") as? [Double]
                     let contentSize = page.scrollView.contentSize
                     try? await Task.sleep(for: .milliseconds(60))
@@ -1161,7 +1164,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 }
             }
         }
-        if navigator === reader, wasFollowing { followAudio() }
+        if navigator === reader, follow.attachment == attachment, wasFollowing { followAudio() }
     }
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontSize: Double = 1.0,
