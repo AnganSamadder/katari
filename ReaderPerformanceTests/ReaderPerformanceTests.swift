@@ -6,8 +6,7 @@ final class ReaderPerformanceTests: XCTestCase {
     @MainActor
     func testRealImportAndReopen() async throws {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "HarborPerformance", withExtension: "epub"))
-        let original = try Data(contentsOf: fixture)
-        let bytes = original.count
+        let bytes = try XCTUnwrap(fixture.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = ContinuousClock()
@@ -42,7 +41,7 @@ final class ReaderPerformanceTests: XCTestCase {
             XCTAssertEqual(reopened.editions, [edition])
             XCTAssertEqual(reopened.position(in: edition), chapter.firstPassage)
             XCTAssertEqual(try Data(contentsOf: reopened.files(for: edition).original),
-                           original)
+                           try Data(contentsOf: fixture))
             XCTAssertTrue(FileManager.default.isReadableFile(atPath: reopened.files(for: edition).rendition.path))
         }
     }

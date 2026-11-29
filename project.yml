@@ -130,4 +130,6 @@ schemes:
         LightNovelApp: all
     test:
       config: ReleaseQA
+      commandLineArguments:
+        "--qa-library": true
       targets: [ReaderPerformanceTests]
