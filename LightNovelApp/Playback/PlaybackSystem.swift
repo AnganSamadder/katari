@@ -53,7 +53,7 @@ final class PlaybackSystem {
         case .previous, .next:
             let next = player.position + (command == .previous ? -1 : 1)
             guard player.edition.passages.indices.contains(next) else { return .noSuchContent }
-            player.seek(to: next)
+            return player.seek(to: next) ? .success : .commandFailed
         }
         return .success
     }

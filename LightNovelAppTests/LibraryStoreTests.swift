@@ -192,6 +192,59 @@ private actor RefreshGate {
 
 extension LibraryStoreTests {
     @MainActor
+    func testFailedNarrationSaveKeepsTheAudibleAnchorThroughRetryAndRefresh() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = try await importOne(at: root)
+        var failNextWrite = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if failNextWrite {
+                failNextWrite = false
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try context.save()
+        }) { _, stage in
+            var refreshed = try await Self.prepare(URL(fileURLWithPath: "/Ferry.epub"), stage)
+            refreshed.renditionVersion = EPUBImporter.renditionVersion
+            refreshed.passages.swapAt(0, 1)
+            return refreshed
+        }
+        XCTAssertTrue(store.setPosition(0, in: legacy))
+        let output = PlaybackTests.Output()
+        let player = PlaybackCoordinator(edition: legacy, position: 0, output: output,
+                                         selectVoice: { "fixture" }, savePosition: { store.setPosition($0, in: legacy) })
+        player.play()
+        let first = try XCTUnwrap(output.finished)
+        failNextWrite = true
+        first(.completed)
+        XCTAssertFalse(failNextWrite)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(output.active)
+        XCTAssertNotNil(player.message)
+        XCTAssertNil(store.message)
+        XCTAssertEqual(output.spoken.count, 1)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(try LibraryStore(root: root, prepare: Self.prepare).position(in: legacy), 0)
+
+        XCTAssertTrue(player.seek(to: 0))
+        XCTAssertNil(player.message)
+        player.play()
+        first(.completed)
+        XCTAssertEqual(player.position, 0)
+        output.finished?(.completed)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(store.position(in: legacy), 1)
+        player.close()
+
+        let reopened = await store.editionForOpening(legacy)
+        let refreshed = try XCTUnwrap(reopened)
+        XCTAssertEqual(refreshed.passages[0].anchor, legacy.passages[1].anchor)
+        let relaunched = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(relaunched.positionRecovery(in: refreshed)?.resolution, .exact(0))
+    }
+
+    @MainActor
     func testConcurrentRefreshKeepsLatestAnchorAndCommitsOneCopy() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

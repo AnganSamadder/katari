@@ -1400,7 +1400,7 @@ extension EPUBImportTests {
         let output = PlaybackTests.Output()
         let player = PlaybackCoordinator(edition: edition, position: relaunched.position(in: edition), output: output,
                                          selectVoice: { relaunched.voice(in: edition) },
-                                         savePosition: { _ = relaunched.setPosition($0, in: edition) })
+                                         savePosition: { relaunched.setPosition($0, in: edition) })
         player.play()
         XCTAssertEqual(output.spoken, ["よあけ。"])
         XCTAssertEqual(output.voices, ["ja-fixture"])
