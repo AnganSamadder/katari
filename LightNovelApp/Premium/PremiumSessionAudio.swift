@@ -80,13 +80,16 @@ final class PremiumSessionAudio {
 
     func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
         let hits = try await verifiedClips(for: quote, promote: true, firstOnly: true)
-        return quote.requestIDs.lazy.compactMap { hits[$0] }.first
+        guard let first = quote.requestIDs.lazy.compactMap({ hits[$0] }).first else { return nil }
+        try await downloads?.recordPlayback(for: quote, requests: [first.requestID])
+        return first
     }
 
     func replay(_ quote: PremiumChapterQuote) async throws -> PremiumGeneratedChapter? {
         let hits = try await verifiedClips(for: quote, promote: true)
         let ordered = quote.requestIDs.compactMap { hits[$0] }
         guard ordered.count == quote.chunks.count else { return nil }
+        try await downloads?.recordPlayback(for: quote, requests: Set(hits.keys))
         return PremiumGeneratedChapter(editionID: quote.editionID, files: ordered)
     }
 }

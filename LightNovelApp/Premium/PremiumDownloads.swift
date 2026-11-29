@@ -132,6 +132,19 @@ actor PremiumDownloads {
         return sizes
     }
 
+    /// Only playable downloads selected for a preview or a chapter replay gain eviction priority.
+    func recordPlayback(for quote: PremiumChapterQuote, requests: Set<String>) throws {
+        guard permitsPlayback else { return }
+        let now = Date()
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where requests.contains(key) {
+            try Task.checkCancellation()
+            // The selection may come from the temporary session cache. Check the live download
+            // before promoting it, including after a deletion or replacement during pinning.
+            guard savedAudio(key: key, chunk: chunk, editionID: quote.editionID) != nil else { continue }
+            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: directory.appending(path: key).path)
+        }
+    }
+
     func pinnedClips(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>, firstOnly: Bool,
                      workspace: PremiumAudioWorkspace = .shared) async throws -> [String: PremiumStoredClip] {
         guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return [:] }
