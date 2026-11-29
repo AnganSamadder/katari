@@ -439,7 +439,7 @@ struct EPUBReader: View {
             book.applyTheme(preferences.theme, darkSystem: scheme == .dark)
         }
         .onChange(of: book.ready) { _, ready in
-            if ready, book.player?.isPlaying == true { book.followAudio() }
+            if ready { book.followAudio() }
         }
         .onChange(of: book.player?.position) { _, _ in
             if let reader = book.navigator, let player = book.player {

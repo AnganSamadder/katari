@@ -1134,7 +1134,7 @@ final class EPUBReaderTests: XCTestCase {
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
         let quote = "As the fog lifted, Mira waited on the quay for the last ferry to cross the bay and return with her brother."
         let markup = quote.replacingOccurrences(of: "quay", with: "<ruby>quay<rt>key</rt></ruby>")
-        let app = try await openMarkerReader(markerCount: 2, secondChapterOpening: markup)
+        let app = try await openMarkerReader(markerCount: 2, secondChapterOpening: markup, automaticFollow: true)
         let listen = app.buttons["reader.listenHere"]
         XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         let target = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "As the fog lifted")).firstMatch
@@ -1142,6 +1142,14 @@ final class EPUBReaderTests: XCTestCase {
         listen.tap()
         let toggle = app.buttons["reader.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        app.buttons["Done"].tap()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        XCTAssertEqual(toggle.label, "Resume")
+        XCTAssertTrue(app.buttons["reader.follow"].wait(for: \.label, toEqual: "Following audio", timeout: 8))
+        toggle.tap()
         XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 45))
         XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertFalse(app.buttons["reader.follow"].isEnabled)
