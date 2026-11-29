@@ -34,16 +34,30 @@ enum ReaderCompanion: Identifiable {
     var id: Self { self }
 }
 
+enum ReaderLayoutPreference: String, CaseIterable, Identifiable {
+    case automatic, single, companion, stacked
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .single: "Single pane"
+        case .companion: "Side by side"
+        case .stacked: "Stacked"
+        }
+    }
+}
+
 struct ReaderCompanionLayout {
     enum Placement {
-        case single, beside, tabletop
+        case single, beside, stacked
 
         func showsInline(_ companion: ReaderCompanion?) -> Bool {
             guard let companion else { return false }
             switch self {
             case .single: return false
             case .beside: return true
-            case .tabletop: return companion == .audio
+            case .stacked: return companion == .audio
             }
         }
     }
@@ -53,9 +67,10 @@ struct ReaderCompanionLayout {
     private(set) var firstPaneExtent: CGFloat?
     private(set) var divisionExtent: CGFloat = 0
 
-    init(size: CGSize, typeSize: DynamicTypeSize, divisions: [CGRect]) {
+    init(size: CGSize, typeSize: DynamicTypeSize, divisions: [CGRect], preference: ReaderLayoutPreference = .automatic) {
         let minWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
         let minHeight: CGFloat = typeSize >= .xxLarge ? 270 : 210
+        let allowsSplit = preference != .single && !typeSize.isAccessibilitySize
         let bounds = CGRect(origin: .zero, size: size)
         for frame in divisions {
             let division = frame.intersection(bounds)
@@ -66,7 +81,7 @@ struct ReaderCompanionLayout {
                 if leading >= trailing { singlePaneInsets.trailing = size.width - leading }
                 else { singlePaneInsets.leading = division.maxX }
 
-                placement = !typeSize.isAccessibilitySize && min(leading, trailing) >= minWidth &&
+                placement = allowsSplit && min(leading, trailing) >= minWidth &&
                     size.height >= minHeight ? .beside : .single
                 firstPaneExtent = leading
                 divisionExtent = division.width
@@ -77,40 +92,59 @@ struct ReaderCompanionLayout {
                 let bottom = size.height - division.maxY
                 if top >= bottom { singlePaneInsets.bottom = size.height - top }
                 else { singlePaneInsets.top = division.maxY }
-                placement = !typeSize.isAccessibilitySize && min(top, bottom) >= minHeight &&
-                    size.width >= minWidth ? .tabletop : .single
+                placement = allowsSplit && min(top, bottom) >= minHeight &&
+                    size.width >= minWidth ? .stacked : .single
                 firstPaneExtent = top
                 divisionExtent = division.height
                 return
             }
         }
-        placement = !typeSize.isAccessibilitySize && size.width > size.height &&
-            size.width >= 2 * minWidth + 1 && size.height >= 320 ? .beside : .single
+        let sideFits = allowsSplit && size.width >= 2 * minWidth + 1 && size.height >= 320
+        let stackFits = allowsSplit && size.height >= 2 * minHeight + 1 && size.width >= minWidth
+        switch preference {
+        case .automatic: placement = sideFits && size.width > size.height ? .beside : .single
+        case .single: placement = .single
+        case .companion: placement = sideFits ? .beside : .single
+        case .stacked: placement = stackFits ? .stacked : .single
+        }
     }
 
-    init(geometry: GeometryProxy, typeSize: DynamicTypeSize) {
+    init(geometry: GeometryProxy, typeSize: DynamicTypeSize, preference: ReaderLayoutPreference = .automatic) {
         // SwiftUI returns active frames in leading-relative coordinates, including their margins.
         let divisions = geometry.reservedRegions(kind: .division).map(\.frame)
-        self.init(size: geometry.size, typeSize: typeSize, divisions: divisions)
+        self.init(size: geometry.size, typeSize: typeSize, divisions: divisions, preference: preference)
     }
 }
 
 struct ReaderCompanionSelection {
     var requested: ReaderCompanion?
-    private var offersTabletopAudio = true
+    private var hiddenDefaults = Set<ReaderCompanionLayout.Placement>()
 
-    func selected(in placement: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
-        requested ?? (placement == .tabletop && offersTabletopAudio ? .audio : nil)
+    mutating func restoreDefaults() {
+        hiddenDefaults.removeAll()
     }
 
-    func inline(in live: ReaderCompanionLayout.Placement, settled: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
-        guard settled.showsInline(selected(in: settled)) else { return nil }
-        let selection = selected(in: live)
+    func selected(in placement: ReaderCompanionLayout.Placement,
+                  preference: ReaderLayoutPreference = .automatic) -> ReaderCompanion? {
+        if let requested { return requested }
+        guard !hiddenDefaults.contains(placement) else { return nil }
+        switch placement {
+        case .stacked: return .audio
+        case .beside: return preference == .companion || preference == .stacked ? .illustrations : nil
+        case .single: return nil
+        }
+    }
+
+    func inline(in live: ReaderCompanionLayout.Placement, settled: ReaderCompanionLayout.Placement,
+                preference: ReaderLayoutPreference = .automatic) -> ReaderCompanion? {
+        guard settled.showsInline(selected(in: settled, preference: preference)) else { return nil }
+        let selection = selected(in: live, preference: preference)
         return live.showsInline(selection) ? selection : nil
     }
 
-    mutating func close(in placement: ReaderCompanionLayout.Placement) {
-        if placement == .tabletop && selected(in: placement) == .audio { offersTabletopAudio = false }
+    mutating func close(in placement: ReaderCompanionLayout.Placement,
+                        preference: ReaderLayoutPreference = .automatic) {
+        if placement.showsInline(selected(in: placement, preference: preference)) { hiddenDefaults.insert(placement) }
         requested = nil
     }
 }
@@ -123,7 +157,7 @@ struct ReaderCompanionPanes<Reader: View, Companion: View>: View {
 
     var body: some View {
         let inline = layout.placement.showsInline(selection)
-        let stacked = layout.placement == .tabletop
+        let stacked = layout.placement == .stacked
         let panes = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         let extent = inline ? layout.firstPaneExtent : nil
         panes {

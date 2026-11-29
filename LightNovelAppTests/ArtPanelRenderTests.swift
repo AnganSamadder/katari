@@ -59,7 +59,7 @@ struct ArtPanelRenderTests {
             let rects = syntheticTabletop ? [tabletop] : root.reservedRegions(kind: .division).map { fromLeading($0.frame) }
             let layout = ReaderCompanionLayout(size: root.bounds.size, typeSize: settings.typeSize, divisions: rects)
             let inline = layout.placement.showsInline(settings.selection)
-            let stacked = inline && layout.placement == .tabletop
+            let stacked = inline && layout.placement == .stacked
             let insets = inline ? EdgeInsets() : layout.singlePaneInsets
             let observed = fromLeading(original.convert(original.bounds, to: root))
             let width = root.bounds.width - insets.leading - insets.trailing

@@ -16,10 +16,11 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
+    @AppStorage("reading.layout") private var layoutPreference = ReaderLayoutPreference.automatic
     @State private var companion = ReaderCompanionSelection()
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
-    private var fitsCompanion: Bool { placement.showsInline(companion.selected(in: placement)) }
+    private var fitsCompanion: Bool { placement.showsInline(companion.selected(in: placement, preference: layoutPreference)) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -166,6 +167,15 @@ struct EPUBReader: View {
                             Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
                         }
                         Menu {
+                            Picker("Layout", selection: $layoutPreference) {
+                                ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            Label("Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
+                        }
+                        .accessibilityIdentifier("reader.layout")
+                        Menu {
                             Picker("Theme", selection: $theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
                             }
@@ -222,8 +232,8 @@ struct EPUBReader: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize)
-            let inline = companion.inline(in: layout.placement, settled: placement)
+            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: layoutPreference)
+            let inline = companion.inline(in: layout.placement, settled: placement, preference: layoutPreference)
             let closePanel = { closeCompanion(in: layout.placement) }
             ReaderCompanionPanes(layout: layout, selection: inline) {
                 reader(inline: inline, closePanel: closePanel)
@@ -325,6 +335,7 @@ struct EPUBReader: View {
                                          pageMargins: pageMargins, publisherFont: publisherFont)
             if opened { store.markOpened(edition) }
         }
+        .onChange(of: layoutPreference) { companion.restoreDefaults() }
         .onChange(of: automaticallyFollowsAudio, initial: true) { _, enabled in
             book.setAutomaticFollow(enabled)
         }
@@ -390,7 +401,7 @@ struct EPUBReader: View {
     }
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
-        companion.close(in: displayedPlacement)
+        companion.close(in: displayedPlacement, preference: layoutPreference)
         artState = ArtPanelState()
     }
 
