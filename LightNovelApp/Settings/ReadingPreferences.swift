@@ -9,6 +9,13 @@ struct ReadingPreferences: DynamicProperty {
     @AppStorage("reading.follow") var automaticallyFollowsAudio = true
     @AppStorage("reading.layout") var layoutPreference = ReaderLayoutPreference.automatic
 
+    static func resetReadingAndAudio(in defaults: UserDefaults = .standard) {
+        for key in ["reading.theme", "reading.scale", "reading.leading", "reading.margin",
+                    "reading.publisherFont", "reading.follow", "reading.layout", "audio.rate", "audio.private"] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     func measure(_ setting: ReaderTextSetting) -> Binding<Double> {
         switch setting {
         case .size: $fontScale

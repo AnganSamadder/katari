@@ -3,6 +3,24 @@ import XCTest
 @testable import LightNovelApp
 
 final class LibraryStoreTests: XCTestCase {
+    func testResetClearsOnlyReadingAndAudioOverrides() throws {
+        let suite = "KatariPreferenceTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let overrides: [String: Any] = [
+            "reading.theme": "sepia", "reading.scale": 1.3, "reading.leading": 1.8, "reading.margin": 32.0,
+            "reading.publisherFont": false, "reading.follow": false, "reading.layout": "stacked",
+            "audio.rate": 1.75, "audio.private": false
+        ]
+        overrides.forEach { defaults.set($0.value, forKey: $0.key) }
+        defaults.set("keep", forKey: "reading.unrelated")
+        defaults.set("keep", forKey: "audio.unrelated")
+
+        ReadingPreferences.resetReadingAndAudio(in: defaults)
+        let saved = try XCTUnwrap(defaults.persistentDomain(forName: suite))
+        XCTAssertEqual(saved as? [String: String], ["reading.unrelated": "keep", "audio.unrelated": "keep"])
+    }
+
     @MainActor
     func testDuplicateAndRelaunchPreserveReaderDataAndOrder() async throws {
         let root = try testRoot()

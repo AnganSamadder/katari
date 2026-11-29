@@ -831,6 +831,84 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(timer.label, "Sleep timer")
     }
 
+    @MainActor func testResetPreferencesRequiresConfirmationAndKeepsBookData() async throws {
+        let app = try await openMarkerReader(markerCount: 3)
+        let options = app.buttons["reader.chapters"]
+        func openOptions() {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+        }
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Theme")).firstMatch
+        openOptions()
+        theme.tap()
+        app.buttons["Sepia"].tap()
+        openOptions()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("Marker 2 stands\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        openOptions()
+        app.buttons["Bookmarks"].tap()
+        app.buttons["bookmarks.add"].tap()
+        let bookmark = app.buttons["bookmarks.passage.1"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
+        app.navigationBars["Bookmarks"].buttons["Done"].tap()
+
+        func openBookVoice() {
+            openOptions()
+            app.buttons["Audio controls"].tap()
+            let position = app.staticTexts["reader.audio.position"]
+            XCTAssertTrue(position.waitForExistence(timeout: 10))
+            XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
+            app.buttons["Device voice"].tap()
+            XCTAssertTrue(app.navigationBars["Device voice"].waitForExistence(timeout: 10))
+        }
+        openBookVoice()
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice.choice.")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let voice = app.buttons[first.identifier]
+        voice.tap()
+        app.buttons["Apply"].tap()
+        let audio = app.navigationBars["Audio controls"]
+        if audio.exists { audio.buttons["Done"].tap() }
+        else { app.buttons["Close audio controls"].tap() }
+        app.buttons["Done"].tap()
+
+        app.buttons["shelf.settings"].tap()
+        let rate = app.buttons["settings.speech-rate"]
+        rate.tap()
+        app.buttons["1.75×"].tap()
+        let privacy = app.switches["settings.private-lock-screen"]
+        if privacy.value as? String != "0" {
+            privacy.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        let reset = app.buttons["Reset preferences"]
+        let confirmation = app.alerts["Reset reading and audio defaults?"]
+        reset.tap()
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(rate.label.hasSuffix("1.75×"))
+        XCTAssertEqual(privacy.value as? String, "0")
+        reset.tap()
+        confirmation.buttons["Reset preferences"].tap()
+        XCTAssertTrue(rate.wait(for: \.label, toEqual: "Default speech rate, 1×", timeout: 10))
+        XCTAssertEqual(privacy.value as? String, "1")
+        app.buttons["Done"].tap()
+
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        openOptions()
+        XCTAssertTrue(theme.label.contains("Follow system"))
+        app.buttons["Bookmarks"].tap()
+        XCTAssertTrue(bookmark.label.contains("Marker 2 stands"))
+        app.navigationBars["Bookmarks"].buttons["Done"].tap()
+        openBookVoice()
+        XCTAssertTrue(voice.isSelected)
+    }
+
     @MainActor func testShelfNarrationDefaultsReachNewSessionsAndSharePrivacyChanges() async throws {
         let app = try await openMarkerReader(longFirstMarker: true)
         let listenHere = app.buttons["reader.listenHere"]
