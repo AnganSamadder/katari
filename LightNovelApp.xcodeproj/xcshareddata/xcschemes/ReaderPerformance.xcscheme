@@ -50,6 +50,17 @@
                ReferencedContainer = "container:LightNovelApp.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "10ECF197C863710A5086B9DB"
+               BuildableName = "ReaderPerformanceUITests.xctest"
+               BlueprintName = "ReaderPerformanceUITests"
+               ReferencedContainer = "container:LightNovelApp.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
          <CommandLineArgument

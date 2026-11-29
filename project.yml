@@ -98,7 +98,7 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources: [ReaderPerformanceTests]
-    postBuildScripts:
+    postBuildScripts: &bundlePerformanceBook
       - name: Generate illustrated performance EPUB
         script: |
           /usr/bin/python3 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
@@ -109,6 +109,17 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.performancetests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LightNovelApp
+  ReaderPerformanceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ReaderPerformanceUITests]
+    postBuildScripts: *bundlePerformanceBook
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.performanceuitests
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: LightNovelApp
@@ -132,4 +143,4 @@ schemes:
       config: ReleaseQA
       commandLineArguments:
         "--qa-library": true
-      targets: [ReaderPerformanceTests]
+      targets: [ReaderPerformanceTests, ReaderPerformanceUITests]
