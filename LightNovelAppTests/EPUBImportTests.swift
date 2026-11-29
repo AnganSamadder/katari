@@ -540,7 +540,8 @@ extension EPUBImportTests {
             """
         let archive = try await EPUBArchive(url: fixture("LanternFerry"))
         var opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)
-        var replacements = ["OEBPS/Text/ch1.xhtml": Data(chapter.utf8), "OEBPS/Text/ch2.xhtml": Data(chapter.utf8)]
+        let distantChapter = chapter.replacingOccurrences(of: "<body>", with: "<body>" + filler)
+        var replacements = ["OEBPS/Text/ch1.xhtml": Data(chapter.utf8), "OEBPS/Text/ch2.xhtml": Data(distantChapter.utf8)]
         // The last chapter must be a new document when the fragment is requested.
         for index in 1...8 {
             let name = "stop-\(index)"
@@ -576,6 +577,8 @@ extension EPUBImportTests {
         _ = try await expectPage("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.id === 'plate'")
         let before = try await VisiblePassage.sample(in: page)
         XCTAssertNil(before.characterAnchor(in: edition))
+        let neighbor = try await before.besideMedia(in: page, edition: edition)
+        XCTAssertEqual(neighbor.characterAnchor(in: edition)?.selector, "#arrival")
         await book.applyTextOnly(true, in: edition) {}
         let arrivalVisible = """
             (() => { const r = document.querySelector('#arrival')?.getBoundingClientRect();
