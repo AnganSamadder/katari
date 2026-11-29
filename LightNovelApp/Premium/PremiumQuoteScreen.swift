@@ -128,6 +128,10 @@ private struct ChapterEstimate: View {
             player?.stopCachedPreview()
             status = nil
         }
+        .onPlaybackInterruption { cancelPendingSample() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            cancelPendingSample()
+        }
         .onChange(of: connection.sessionAudio.revision) { stopSample() }
         .onChange(of: connection.authorizationRevision) { stopSample() }
         .onDisappear {
@@ -218,8 +222,12 @@ private struct ChapterEstimate: View {
         }
     }
 
-    private func stopSample() {
+    private func cancelPendingSample() {
         if loadingSample { job?.cancel() }
+    }
+
+    private func stopSample() {
+        cancelPendingSample()
         player?.stopCachedPreview()
     }
 

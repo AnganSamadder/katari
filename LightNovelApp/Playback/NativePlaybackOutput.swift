@@ -59,17 +59,17 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
             let engine = AVAudioEngine()
             let node = AVAudioPlayerNode()
             engine.attach(node)
-            engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
+            try engine.connectNode(node, to: engine.mainMixerNode, format: file.processingFormat)
             try engine.start()
             sampleEngine = engine
             node.scheduleSegment(file, startingFrame: 0, frameCount: frames, at: nil,
-                                 completionCallbackType: .dataPlayedBack) { [weak self, weak engine] _ in
+                                 completionCallbackType: .dataPlayedBack) { @Sendable [weak self, weak engine] _ in
                 Task { @MainActor in
                     guard let self, let engine, self.sampleEngine === engine else { return }
                     finished(true)
                 }
             }
-            node.play()
+            try node.playAudio()
         } catch {
             finished(false)
         }

@@ -55,6 +55,27 @@ final class PlaybackTests: XCTestCase {
     }
 
     #if READER_QA
+    func testNativeCachedSampleEndsAfterEightSecondsOfALongerClip() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chunk = PremiumChapterQuote.Chunk(passages: 0...0, passageTexts: ["Sample"])
+        let data = try await PremiumTestNarration.response(for: chunk)
+        let clip = try await PremiumNarrationClip.prepare(data, for: chunk, in: root)
+        XCTAssertGreaterThan(clip.duration, 15)
+        let output = NativePlaybackOutput()
+        try output.activate()
+        defer { output.stop(); output.deactivate() }
+        let ended = expectation(description: "Rendered the bounded sample")
+        let start = ContinuousClock.now
+        output.previewClip(clip.url) { success in
+            XCTAssertTrue(success)
+            XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(7.5))
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 14)
+    }
+
     func testCachedSampleRestoresBookOffsetAndRespectsPauseInterruptionAndSleep() async throws {
         let book = edition
         let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "V", model: .flash)
