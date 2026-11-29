@@ -77,9 +77,10 @@ struct EPUBReader: View {
     private struct NarrationState: Equatable {
         let position: Int
         let isPlaying: Bool
+        let pauseRevision: Int
     }
     private var narrationState: NarrationState? {
-        book.player.map { NarrationState(position: $0.position, isPlaying: $0.isPlaying) }
+        book.player.map { NarrationState(position: $0.position, isPlaying: $0.isPlaying, pauseRevision: $0.pauseRevision) }
     }
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
@@ -465,7 +466,8 @@ struct EPUBReader: View {
                 return
             }
             // Chapter-end sleep stops and saves the next position in one transport update.
-            let stopped = previous?.isPlaying == true && !next.isPlaying
+            // Playback can start and stop between two reader updates.
+            let stopped = !next.isPlaying && previous?.pauseRevision != next.pauseRevision
             if stopped { book.follow.clearNarrationMark() }
             if !stopped || previous?.position != next.position {
                 book.follow.update(in: reader, player: player, markWhenPaused: !stopped)

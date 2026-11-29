@@ -181,6 +181,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                         if request.narrating { narratedPage = page }
                         let result = try? await page.evaluateJavaScript(move)
                         guard request.attachment == attachment else { return }
+                        if request.narrating && !request.player.isPlaying { clearNarrationMark() }
                         if result as? String == "browsing" { detach(); return }
                         if let result = result as? [Double], result.count == 4 {
                             // Even a superseded spoken index may have moved this page.
