@@ -16,13 +16,14 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
-    private enum Companion: Identifiable {
-        case illustrations, audio
-        var id: Self { self }
-    }
-    @State private var companion: Companion?
+    @State private var companion: ReaderCompanion?
+    @State private var showsTabletopAudio = true
     @State private var artState = ArtPanelState()
-    @State private var fitsCompanion = false
+    @State private var placement = ReaderCompanionLayout.Placement.single
+    private var selectedCompanion: ReaderCompanion? {
+        companion ?? (placement == .tabletop && showsTabletopAudio ? .audio : nil)
+    }
+    private var fitsCompanion: Bool { placement.showsInline(selectedCompanion) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -158,12 +159,12 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
-                        if fitsCompanion && companion == .illustrations {
+                        if fitsCompanion && selectedCompanion == .illustrations {
                             Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
                         } else {
                             Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
                         }
-                        if fitsCompanion && companion == .audio {
+                        if fitsCompanion && selectedCompanion == .audio {
                             Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
                         } else {
                             Button("Audio controls", systemImage: "headphones") { companion = .audio }
@@ -225,11 +226,11 @@ struct EPUBReader: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = IllustrationLayout(geometry: geometry, typeSize: typeSize)
-            ReaderCompanionPanes(layout: layout, showingCompanion: fitsCompanion && companion != nil) {
+            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize)
+            ReaderCompanionPanes(layout: layout, selection: fitsCompanion ? selectedCompanion : nil) {
                 reader
             } companion: {
-                if companion == .audio {
+                if selectedCompanion == .audio {
                     VStack(spacing: 0) {
                         HStack {
                             Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
@@ -248,11 +249,11 @@ struct EPUBReader: View {
                     }
                 }
             }
-            .onChange(of: book.sizeTransition == nil ? layout.fitsBesideReader : nil, initial: true) { _, beside in
-                guard let beside else { return }
+            .onChange(of: book.sizeTransition == nil ? layout.placement : nil, initial: true) { _, next in
+                guard let next else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { fitsCompanion = beside }
+                withTransaction(transaction) { placement = next }
             }
         }
         .sheet(item: $editingText, onDismiss: {
@@ -384,13 +385,14 @@ struct EPUBReader: View {
         editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
-    private var compactCompanionSheet: Binding<Companion?> {
+    private var compactCompanionSheet: Binding<ReaderCompanion?> {
         Binding(get: { fitsCompanion || otherReaderModal ? nil : companion }, set: { shown in
             if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion() }
         })
     }
 
     private func closeCompanion() {
+        if placement == .tabletop && selectedCompanion == .audio { showsTabletopAudio = false }
         companion = nil
         artState = ArtPanelState()
     }

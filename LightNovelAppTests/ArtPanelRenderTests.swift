@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct ArtPanelRenderTests {
     @Observable fileprivate final class PaneSettings {
-        var open = false
+        var selection: ReaderCompanion?
         var typeSize = DynamicTypeSize.large
     }
 
@@ -21,21 +21,26 @@ struct ArtPanelRenderTests {
         func updateUIView(_ view: UIView, context: Context) {}
     }
 
-    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft])
-    func readerAndArtworkRespectTheSystemDivisionWithoutReplacingTheReader(_ direction: LayoutDirection) async throws {
+    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft], [false, true])
+    func companionsRespectTheDivisionWithoutReplacingTheReader(_ direction: LayoutDirection,
+                                                                syntheticTabletop: Bool) async throws {
         let settings = PaneSettings()
         var container: UIView?
         var primary: UIView?
         weak var secondary: UIView?
+        let tabletop = CGRect(x: 0, y: 230, width: 400, height: 40)
         let content = GeometryReader { geometry in
-            let layout = IllustrationLayout(geometry: geometry, typeSize: settings.typeSize)
-            ReaderCompanionPanes(layout: layout, showingCompanion: settings.open) {
+            let layout = syntheticTabletop
+                ? ReaderCompanionLayout(size: geometry.size, typeSize: settings.typeSize, divisions: [tabletop])
+                : ReaderCompanionLayout(geometry: geometry, typeSize: settings.typeSize)
+            ReaderCompanionPanes(layout: layout, selection: settings.selection) {
                 Probe { primary = $0 }
             } companion: {
                 Probe { secondary = $0 }
             }
         }
         .background(Probe { container = $0 })
+        .frame(width: syntheticTabletop ? 400 : nil, height: syntheticTabletop ? 620 : nil)
         .environment(\.layoutDirection, direction)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -51,22 +56,28 @@ struct ArtPanelRenderTests {
                 guard direction == .rightToLeft else { return rect }
                 return CGRect(x: root.bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
             }
-            let rects = root.reservedRegions(kind: .division).map { fromLeading($0.frame) }
-            let layout = IllustrationLayout(size: root.bounds.size, typeSize: settings.typeSize, divisions: rects)
-            let sideBySide = settings.open && layout.fitsBesideReader
-            let insets = sideBySide ? EdgeInsets() : layout.singlePaneInsets
+            let rects = syntheticTabletop ? [tabletop] : root.reservedRegions(kind: .division).map { fromLeading($0.frame) }
+            let layout = ReaderCompanionLayout(size: root.bounds.size, typeSize: settings.typeSize, divisions: rects)
+            let inline = layout.placement.showsInline(settings.selection)
+            let stacked = inline && layout.placement == .tabletop
+            let insets = inline ? EdgeInsets() : layout.singlePaneInsets
             let observed = fromLeading(original.convert(original.bounds, to: root))
+            let width = root.bounds.width - insets.leading - insets.trailing
+            let height = root.bounds.height - insets.top - insets.bottom
             let expected = CGRect(x: insets.leading, y: insets.top,
-                                  width: sideBySide ? layout.leadingPaneWidth ?? (root.bounds.width / 2) :
-                                      root.bounds.width - insets.leading - insets.trailing,
-                                  height: root.bounds.height - insets.top - insets.bottom)
+                                  width: inline && !stacked ? layout.firstPaneExtent ?? width / 2 : width,
+                                  height: stacked ? layout.firstPaneExtent ?? height / 2 : height)
             guard primary === original, abs(observed.minX - expected.minX) < 1,
                   abs(observed.minY - expected.minY) < 1, abs(observed.width - expected.width) < 1,
                   abs(observed.height - expected.height) < 1 else { return false }
-            guard sideBySide else { return secondary?.window == nil }
+            guard inline else { return secondary?.window == nil }
             guard let secondary, secondary.window === window else { return false }
-            let art = fromLeading(secondary.convert(secondary.bounds, to: root))
-            return abs(art.maxX - root.bounds.maxX) < 1 && abs(art.minX - observed.maxX - layout.divisionWidth) <= 1
+            let panel = fromLeading(secondary.convert(secondary.bounds, to: root))
+            if stacked {
+                return abs(panel.minY - observed.maxY - layout.divisionExtent) < 1 &&
+                    abs(panel.maxY - root.bounds.maxY) < 1 && abs(panel.width - root.bounds.width) < 1
+            }
+            return abs(panel.maxX - root.bounds.maxX) < 1 && abs(panel.minX - observed.maxX - layout.divisionExtent) <= 1
         }
         func verify() async throws {
             let deadline = ContinuousClock.now + .seconds(2)
@@ -77,11 +88,13 @@ struct ArtPanelRenderTests {
             #expect(framesMatch())
         }
         try await verify()
-        settings.open = true
+        settings.selection = .illustrations
+        try await verify()
+        settings.selection = .audio
         try await verify()
         settings.typeSize = .accessibility5
         try await verify()
-        settings.open = false
+        settings.selection = nil
         try await verify()
     }
 
