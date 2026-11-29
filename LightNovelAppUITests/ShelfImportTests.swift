@@ -18,7 +18,7 @@ final class ShelfImportTests: XCTestCase {
         app.buttons["Sepia"].tap()
         app.buttons["Reset text size"].tap()
         let size = app.steppers["reader.text-size"]
-        size.buttons["Increment"].tap()
+        size.buttons["reader.text-size-Increment"].tap()
         app.buttons["Done"].tap()
 
         app.buttons["shelf.demo"].tap()

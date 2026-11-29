@@ -28,7 +28,7 @@ struct ReadingSettings: View {
         let palette = preferences.theme.colors(darkSystem: colorScheme == .dark)
         Form {
             Section("Page preview") {
-                Text("From the far bank came the sound of a bell.")
+                Text("From the far bank came the sound of a bell.\nThe ferry drew closer.")
                     .font(.system(size: previewSize * ReaderTextSetting.size.normalized(preferences.fontScale),
                                   design: preferences.publisherFont ? .default : .serif))
                     .lineSpacing(4 * ReaderTextSetting.lineSpacing.normalized(preferences.lineSpacing))
@@ -50,6 +50,7 @@ struct ReadingSettings: View {
                                        set: { value.wrappedValue = setting.value(at: $0) })
                     Stepper("\(setting.title) · \(setting.formattedValue(at: step.wrappedValue))",
                             value: step, in: setting.range)
+                    .accessibilityValue(setting.formattedValue(at: step.wrappedValue))
                     .accessibilityIdentifier(setting.valueIdentifier)
                     if setting == .size {
                         Button("Reset text size") { value.wrappedValue = setting.value(at: setting.defaultStep) }
