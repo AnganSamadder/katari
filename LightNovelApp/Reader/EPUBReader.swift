@@ -395,7 +395,7 @@ struct EPUBReader: View {
             }
         }
         .sheet(isPresented: $showingPremium) {
-            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition))
+            PremiumQuoteScreen(edition: edition, position: book.player?.position ?? store.position(in: edition), player: book.player)
         }
         .sheet(item: $passageList, onDismiss: openSelection) { list in
             switch list {

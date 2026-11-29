@@ -28,23 +28,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "connect a key")).firstMatch.waitForExistence(timeout: 10))
         quote.buttons["Done"].tap()
         app.buttons["Done"].tap()
-        app.buttons["shelf.settings"].tap()
-        app.buttons["Premium voice"].tap()
-        let key = app.secureTextFields["ElevenLabs API key"]
-        key.tap()
-        key.typeText("fixture")
-        app.buttons["Validate and connect"].tap()
-        XCTAssertTrue(app.staticTexts["Key connected"].waitForExistence(timeout: 10))
-        let consent = app.switches["premium.consent"]
-        if !consent.isHittable { app.swipeUp() }
-        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(consent.value as? String, "1")
-        let voice = app.textFields["Provider voice ID"]
-        if !voice.isHittable { app.swipeDown() }
-        voice.tap()
-        voice.typeText("FixtureVoice")
-        quote.buttons.element(boundBy: 0).tap()
-        app.navigationBars["Settings"].buttons["Done"].tap()
+        configureVoice(in: app)
         openReaderQuote()
         let selector = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "voice FixtureVoice")).firstMatch
         XCTAssertTrue(selector.waitForExistence(timeout: 10))
@@ -71,5 +55,63 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         quote.buttons["Done"].tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
     }
+    @MainActor private func configureVoice(in app: XCUIApplication) {
+        app.buttons["shelf.settings"].tap()
+        app.buttons["Premium voice"].tap()
+        let key = app.secureTextFields["ElevenLabs API key"]
+        key.tap()
+        key.typeText("fixture")
+        app.buttons["Validate and connect"].tap()
+        XCTAssertTrue(app.staticTexts["Key connected"].waitForExistence(timeout: 10))
+        let consent = app.switches["premium.consent"]
+        if !consent.isHittable { app.swipeUp() }
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(consent.value as? String, "1")
+        let voice = app.textFields["Provider voice ID"]
+        if !voice.isHittable { app.swipeDown() }
+        voice.tap()
+        voice.typeText("FixtureVoice")
+        app.navigationBars["Premium voice"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+    }
+
+    @MainActor func testApproveChapterFromReader() { approveChapter(fromReader: true) }
+    @MainActor func testApproveChapterFromShelfListen() { approveChapter(fromReader: false) }
+
+    @MainActor private func approveChapter(fromReader: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library", "--premium-qa"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        let demo = app.buttons["shelf.demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+        configureVoice(in: app)
+        app.buttons[fromReader ? "shelf.read" : "shelf.listen"].tap()
+        let menu = app.buttons[fromReader ? "reader.chapters" : "Playback options"]
+        let toggle = app.buttons[fromReader ? "reader.toggle" : "player.toggle"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        if !fromReader && toggle.label == "Pause" { toggle.tap() }
+        menu.tap()
+        app.buttons["Premium voice"].tap()
+        let approve = app.buttons["premium.approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 15))
+        if !approve.isHittable { app.swipeUp() }
+        approve.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
+        if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }
+        toggle.tap()
+        XCTAssertNotEqual(toggle.label, "Pause")
+        menu.tap()
+        app.buttons["Premium voice"].tap()
+        XCTAssertTrue(app.staticTexts["premium.recordedAttempt"].waitForExistence(timeout: 15))
+        XCTAssertFalse(approve.exists)
+    }
+
 }
 #endif

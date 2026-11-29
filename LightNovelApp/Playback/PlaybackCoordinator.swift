@@ -8,6 +8,9 @@ protocol PlaybackOutput: AnyObject {
     func activate() throws
     func deactivate()
     func stop()
+    var clipTime: Double? { get }
+    func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,
+                  finished: @escaping @MainActor @Sendable (Bool) -> Void)
     func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (SpeechResult) -> Void)
 }
 
@@ -23,6 +26,9 @@ final class PlaybackCoordinator {
         let resumeBook: Bool
     }
 
+    private(set) var premiumChapter: PremiumGeneratedChapter?
+    @ObservationIgnored private var clipIndex = 0
+    @ObservationIgnored private var clipOffset = 0.0
     private var preview: VoicePreview? { didSet { system?.publish() } }
     var previewVoiceID: String? { preview?.id }
 
@@ -75,6 +81,8 @@ final class PlaybackCoordinator {
     }
 
     func didApplyVoice(preferenceChanged: Bool) {
+        if preferenceChanged { premiumChapter = nil }
+        if premiumChapter != nil && preview == nil { return }
         if preview != nil {
             needsDeviceVoice = false
             message = nil
@@ -100,12 +108,21 @@ final class PlaybackCoordinator {
         system?.disconnect()
         system = nil
         pause()
+        premiumChapter = nil
     }
 
     func play() {
         guard !isPlaying, edition.passages.indices.contains(position), !expireSleep() else { return }
         let replacingPreview = preview != nil
         if replacingPreview { stopOutput(deactivate: false) }
+        if let premiumChapter {
+            guard replacingPreview || activateOutput() else { return }
+            needsDeviceVoice = false
+            message = nil
+            isPlaying = true
+            startClip(premiumChapter)
+            return
+        }
         guard let voiceID = selectVoice() else {
             if replacingPreview { output.deactivate() }
             needsDeviceVoice = true
@@ -118,6 +135,60 @@ final class PlaybackCoordinator {
         isPlaying = true
         message = nil
         speak(voiceID: voiceID)
+    }
+
+    @discardableResult
+    func playPremiumChapter(_ chapter: PremiumGeneratedChapter) -> Bool {
+        guard edition.id == chapter.editionID, let start = clipLocation(position, in: chapter), !expireSleep() else { return false }
+        pause()
+        premiumChapter = chapter
+        (clipIndex, clipOffset) = start
+        play()
+        return isPlaying
+    }
+
+    private func clipLocation(_ passage: Int, in chapter: PremiumGeneratedChapter) -> (Int, Double)? {
+        for (index, clip) in chapter.clips.enumerated() {
+            if let timing = clip.timings.first(where: { $0.passage == passage }) { return (index, timing.start) }
+        }
+        return nil
+    }
+
+    private func startClip(_ chapter: PremiumGeneratedChapter) {
+        let clip = chapter.clips[clipIndex]
+        generation += 1
+        let token = generation
+        output.playClip(clip.url, at: clipOffset, rate: rate) { [weak self] seconds in
+            guard let self, self.generation == token, !self.expireSleep(),
+                  let timing = clip.timings.last(where: { $0.start <= seconds }), timing.passage != self.position else { return }
+            if !self.commitPosition(timing.passage) { self.pause() }
+        } finished: { [weak self, weak chapter] success in
+            guard let self, let chapter, self.generation == token, !self.expireSleep() else { return }
+            guard success, let last = clip.timings.last else {
+                self.pause()
+                self.premiumChapter = nil
+                self.message = "Chapter audio stopped. Play to continue with device voice."
+                return
+            }
+            self.clipIndex += 1
+            self.clipOffset = 0
+            if chapter.clips.indices.contains(self.clipIndex), let next = chapter.clips[self.clipIndex].timings.first {
+                if next.passage != self.position && !self.commitPosition(next.passage) { self.pause(); return }
+                self.startClip(chapter)
+            } else {
+                self.pause()
+                self.premiumChapter = nil
+                let next = last.passage + 1
+                if self.edition.passages.indices.contains(next) {
+                    guard self.commitPosition(next) else { return }
+                    if self.sleepTimer == .chapterEnd(next) { self.clearSleep() } else { self.play() }
+                } else {
+                    self.clearSleep()
+                    guard self.position == last.passage || self.commitPosition(last.passage) else { return }
+                    self.message = "End of book"
+                }
+            }
+        }
     }
 
     private func activateOutput() -> Bool {
@@ -202,6 +273,8 @@ final class PlaybackCoordinator {
     }
 
     private func stopOutput(deactivate: Bool) {
+        if let chapter = premiumChapter, chapter.clips.indices.contains(clipIndex), let time = output.clipTime,
+           time >= 0 && time < chapter.clips[clipIndex].duration { clipOffset = time }
         generation += 1
         if preview != nil { preview = nil }
         activeVoiceID = nil
@@ -230,6 +303,10 @@ final class PlaybackCoordinator {
         if index != position {
             pause()
             guard commitPosition(index) else { return false }
+            if let chapter = premiumChapter {
+                if let location = clipLocation(index, in: chapter) { (clipIndex, clipOffset) = location }
+                else { premiumChapter = nil }
+            }
         } else {
             if preview != nil { pause() }
             if message == Self.positionSaveFailure { message = nil }

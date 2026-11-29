@@ -3,6 +3,7 @@ import SwiftUI
 struct PremiumQuoteScreen: View {
     let edition: Edition
     let position: Int
+    let player: PlaybackCoordinator?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -10,7 +11,7 @@ struct PremiumQuoteScreen: View {
             Group {
                 if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
                     if connection.status == .connected && connection.allowsCloudText {
-                        ChapterEstimate(edition: edition, position: position)
+                        ChapterEstimate(edition: edition, position: position, player: player, connection: connection)
                             .defaultAppStorage(store)
                     } else {
                         Text("To review a chapter estimate, connect a key and allow cloud text submission in Shelf Settings → Premium voice.")
@@ -44,6 +45,20 @@ struct PremiumEstimateSelection: Equatable {
 private struct ChapterEstimate: View {
     let edition: Edition
     let position: Int
+    let player: PlaybackCoordinator?
+    let connection: PremiumConnection
+    @Environment(\.dismiss) private var dismiss
+    @State private var job: Task<Void, Never>?
+    @State private var requests = 0
+    @State private var status: String?
+    @State private var revision = 0
+    @State private var refreshedRevision = -1
+
+    private struct LoadKey: Equatable {
+        let scope: PremiumEstimateSelection
+        let revision: Int
+    }
+
     @AppStorage("premium.voiceID") private var voice = ""
     @AppStorage("premium.model") private var model = PremiumModel.flash
     @State private var budget: PremiumLocalBudget?
@@ -63,7 +78,12 @@ private struct ChapterEstimate: View {
                 ProgressView("Calculating chapter estimate")
             }
         }
-        .task(id: scope) {
+        .onChange(of: scope) { _, _ in
+            job?.cancel()
+            status = nil
+        }
+        .onDisappear { job?.cancel() }
+        .task(id: LoadKey(scope: scope, revision: revision)) {
             do {
                 let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetURL)
                 let history: PremiumAttemptHistory
@@ -80,6 +100,7 @@ private struct ChapterEstimate: View {
                 guard !Task.isCancelled else { return }
                 result = .failure(error)
             } catch { return }
+            refreshedRevision = revision
             loaded = scope
         }
     }
@@ -115,6 +136,77 @@ private struct ChapterEstimate: View {
                 }
             }
             Text("This estimate is calculated on this device. Account rates and credits may differ.")
+        }
+        if let player {
+            Section("Chapter narration") {
+                if job != nil {
+                    ProgressView(requests == 0 ? "Preparing chapter" : "Preparing request \(requests) of \(quote.chunks.count)")
+                    Button("Stop generation") { job?.cancel() }
+                } else if !quote.hasRecordedAttempt, case let .available(remaining, _) = budget, quote.microdollars <= remaining {
+                    #if READER_QA
+                    Text("Approval generates temporary test audio on this device.")
+                    #else
+                    Text("Approval sends the listed passages to ElevenLabs. Only send text you have permission to share. Audio is held temporarily for playback.")
+                    #endif
+                    Button("Approve and play chapter") { submit(quote, player: player) }
+                        .disabled(refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
+                        .accessibilityIdentifier("premium.approve")
+                } else if quote.hasRecordedAttempt {
+                    Text("A previous attempt is recorded. Use device voice to continue.")
+                }
+                if let status { Text(status).accessibilityIdentifier("premium.status") }
+            }
+        }
+    }
+
+    private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
+        guard job == nil, refreshedRevision == revision else { return }
+        requests = 0
+        status = nil
+        let authorization = connection.authorizationRevision
+        let check: @MainActor @Sendable () throws -> Void = {
+            try Task.checkCancellation()
+            guard connection.authorizationRevision == authorization, connection.status == .connected, connection.allowsCloudText,
+                  quote.passages.contains(player.position), player.edition.id == quote.editionID,
+                  voice == quote.voice, model == quote.model else { throw PremiumReservationError.stale }
+        }
+        job = Task { @MainActor in
+            defer { job = nil }
+            do {
+                #if READER_QA
+                let chapter = try await PremiumTestNarration.generate(approved: quote, edition: edition, connection: connection,
+                                                                     didStart: { requests += 1 }, checkSelection: check)
+                #else
+                let chapter = try await ElevenLabsNarration.generate(approved: quote, edition: edition,
+                                                                     didStart: { requests += 1 }, checkSelection: check)
+                #endif
+                try check()
+                if player.playPremiumChapter(chapter) {
+                    dismiss()
+                    return
+                }
+                status = player.message ?? "Chapter audio could not start. Use device voice to continue."
+            } catch is CancellationError {
+                status = "Generation stopped."
+            } catch {
+                status = Self.message(for: error)
+            }
+            revision += 1
+        }
+    }
+
+    private static func message(for error: Error) -> String {
+        switch error {
+        case PremiumDispatchError.accessDenied: "The provider rejected the key. Reconnect in Premium voice settings."
+        case PremiumDispatchError.quotaLimited: "The provider reported a quota limit. Review the estimate before retrying."
+        case PremiumTransportError.offline: "Offline. Try again when connected."
+        case PremiumTransportError.uncertain: "The request outcome is unknown. Check your provider usage."
+        case PremiumAudioError.malformedResponse, PremiumTransportError.responseTooLarge: "The provider returned unusable audio. Check your provider usage."
+        case PremiumReservationError.previousAttempt: "This chapter already has a recorded attempt."
+        case PremiumReservationError.budgetExceeded: "This chapter exceeds the remaining local budget."
+        case PremiumReservationError.stale: "The selection changed. Review the new estimate."
+        case PremiumReservationError.busy: "Another chapter is being generated."
+        default: "Chapter narration is unavailable. Review your connection and estimate."
         }
     }
 
