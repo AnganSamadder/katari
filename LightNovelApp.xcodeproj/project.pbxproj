@@ -59,6 +59,7 @@
 		BB5B2EC4E45F5AB0D359E656 /* PremiumNarrationClipTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AACA3C98E3410227C169C44 /* PremiumNarrationClipTests.swift */; };
 		C11B5E64B9F7DB20AB9708BB /* EPUBReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC302CFBFB85A61F015B963D /* EPUBReader.swift */; };
 		C180D87B0DC44C5DD04C06C0 /* ReadiumZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 96F41C37AEB956FB38DCFAC5 /* ReadiumZIPFoundation */; };
+		C1948A4C7B53A0AD1BD60250 /* PremiumSessionAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF94F0D4E4E9DBD6B506338 /* PremiumSessionAudio.swift */; };
 		C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */; };
 		C8E2E0F7821CDE8520229136 /* Acknowledgements.txt in Resources */ = {isa = PBXBuildFile; fileRef = B672877F504A9B3263D2BE13 /* Acknowledgements.txt */; };
 		C9A379176B78E29BCAF50550 /* NativePlaybackOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */; };
@@ -164,6 +165,7 @@
 		D02DA7C0A3EF972958D3B549 /* AnchorRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorRecovery.swift; sourceTree = "<group>"; };
 		D03ADC3E8FBC6F502C6D6A06 /* ReaderAudioFollow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderAudioFollow.swift; sourceTree = "<group>"; };
 		D9CF525E9E153688A7C2BA36 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		DAF94F0D4E4E9DBD6B506338 /* PremiumSessionAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumSessionAudio.swift; sourceTree = "<group>"; };
 		DCE00583536393E8F1688265 /* LightNovelApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LightNovelApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		DF1458626C26127B403D0075 /* PremiumRequestReservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumRequestReservationTests.swift; sourceTree = "<group>"; };
@@ -312,6 +314,7 @@
 				B3B469C31AE3C81677732F9E /* PremiumNarrationClip.swift */,
 				F1FA444D1922AC725ED59688 /* PremiumQuoteScreen.swift */,
 				BBB9600E5161E86B4069ECA0 /* PremiumRequestReservations.swift */,
+				DAF94F0D4E4E9DBD6B506338 /* PremiumSessionAudio.swift */,
 				154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */,
 			);
 			path = Premium;
@@ -636,6 +639,7 @@
 				39AECF9C2302EC237DF5F497 /* PremiumNarrationClip.swift in Sources */,
 				8FBEBBE4719A73CEC5475F41 /* PremiumQuoteScreen.swift in Sources */,
 				7955B52E489DFA509D0E903C /* PremiumRequestReservations.swift in Sources */,
+				C1948A4C7B53A0AD1BD60250 /* PremiumSessionAudio.swift in Sources */,
 				1FB023F7FAFE3A0C23041E8E /* PremiumTestNarration.swift in Sources */,
 				8C8EF27A4B160123C2172EAB /* ReachedArtwork.swift in Sources */,
 				EABF713F02CAC3E1466EA540 /* ReaderAudioFollow.swift in Sources */,

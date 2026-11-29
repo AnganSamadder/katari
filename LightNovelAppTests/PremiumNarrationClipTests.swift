@@ -73,6 +73,55 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: location.path))
     }
 
+    @MainActor func testSessionReplayValidatesEveryClipAndLeavesAttemptsAndBudgetAlone() async throws {
+        let root = try directory(), ledger = root.appending(path: "ledger")
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root)
+        let edition = book([String(repeating: "X", count: 1_200), "B"])
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Voice", model: .flash)
+        let alternate = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Other", model: .flash)
+        let bytes = NarrationFixtureAudio.wave(), payload = try response(bytes)
+        let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger,
+                                                                 workspace: workspace, checkAuthorization: {}) { _ in Task { payload } }
+        let cache = PremiumSessionAudio(byteLimit: bytes.count * 2)
+        cache.remember(chapter)
+        let before = try Data(contentsOf: ledger)
+        let wrongVoice = try await cache.replay(alternate)
+        XCTAssertNil(wrongVoice)
+        let hit = try await cache.replay(quote)
+        XCTAssertTrue(hit === chapter)
+        var edited = bytes
+        edited[edited.count - 1] ^= 1
+        try edited.write(to: chapter.clips[1].url)
+        let corrupt = try await cache.replay(quote)
+        XCTAssertNil(corrupt)
+        XCTAssertFalse(cache.containsEdition(edition.id))
+        XCTAssertEqual(try Data(contentsOf: ledger), before)
+    }
+
+    @MainActor func testEvictingTemporaryAudioKeepsActivePlaybackFilesAndMissingClipsCannotReplay() async throws {
+        let root = try directory(), ledger = root.appending(path: "ledger")
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root), edition = book(["Short"])
+        let bytes = NarrationFixtureAudio.wave(), payload = try response(bytes)
+        let cache = PremiumSessionAudio(byteLimit: bytes.count)
+        func generate(_ voice: String) async throws -> (PremiumChapterQuote, PremiumGeneratedChapter) {
+            let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: voice, model: .flash)
+            let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger,
+                                                                     workspace: workspace, checkAuthorization: {}) { _ in Task { payload } }
+            cache.remember(chapter)
+            return (quote, chapter)
+        }
+        let (first, playing) = try await generate("First")
+        let (second, latest) = try await generate("Second")
+        let evicted = try await cache.replay(first)
+        XCTAssertNil(evicted)
+        XCTAssertTrue(try AVAudioPlayer(contentsOf: playing.clips[0].url).prepareToPlay())
+        let retained = try await cache.replay(second)
+        XCTAssertTrue(retained === latest)
+        try FileManager.default.removeItem(at: latest.clips[0].url)
+        let missing = try await cache.replay(second)
+        XCTAssertNil(missing)
+    }
+
     func testInvalidAudioStopsLaterRequestsRetainsBothAttemptsAndRemovesTemporaryFiles() async throws {
         let root = try directory(), edition = book([String(repeating: "a", count: 1_200), "Bad", String(repeating: "b", count: 1_200)])
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)

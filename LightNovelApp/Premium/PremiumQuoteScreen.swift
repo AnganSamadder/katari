@@ -12,13 +12,11 @@ struct PremiumQuoteScreen: View {
         NavigationStack {
             Group {
                 if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
-                    if connection.status == .connected && connection.allowsCloudText {
+                    if (connection.status == .connected && connection.allowsCloudText) || connection.sessionAudio.containsEdition(edition.id) {
                         ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
                             .defaultAppStorage(store)
                     } else {
-                        if connection.rejectedCredential { Text("The provider rejected the key.") }
-                        Text("To review a chapter estimate, connect a key and allow cloud text submission in Shelf Settings → Premium voice.")
-                            .padding()
+                        PremiumSetupPrompt(connection: connection)
                     }
                 } else {
                     Text("Premium voice connection is unavailable in this build.").padding()
@@ -36,6 +34,16 @@ struct PremiumQuoteScreen: View {
             }
             .interactiveDismissDisabled(job != nil)
         }
+    }
+}
+
+private struct PremiumSetupPrompt: View {
+    let connection: PremiumConnection
+
+    var body: some View {
+        if connection.rejectedCredential { Text("The provider rejected the key.") }
+        Text("To review a chapter estimate, connect a key and allow cloud text submission in Shelf Settings → Premium voice.")
+            .padding()
     }
 }
 
@@ -61,6 +69,7 @@ private struct ChapterEstimate: View {
     let didStartPlayback: () -> Void
     @Binding var job: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
+    @State private var replayAvailable = false
     @State private var requests = 0
     @State private var status: String?
     @State private var revision = 0
@@ -69,6 +78,7 @@ private struct ChapterEstimate: View {
     private struct LoadKey: Equatable {
         let scope: PremiumEstimateSelection
         let revision: Int
+        let audioRevision: Int
     }
 
     @AppStorage("premium.voiceID") private var voice = ""
@@ -82,9 +92,22 @@ private struct ChapterEstimate: View {
         let scope = current.taskSelection(using: loaded, quote: try? result?.get())
         List {
             if loaded == scope, let result {
-                switch result {
-                case let .success(quote): details(quote)
-                case let .failure(error): Text(error.localizedDescription)
+                if case let .success(quote) = result, replayAvailable, let player {
+                    Section("Narration chapter \(quote.chapter)") {
+                        if let title = quote.title { Text(verbatim: title) }
+                        Text("Temporary audio is available for this app session. Replaying sends no text and uses no additional budget.")
+                        Button("Play cached chapter") { replay(quote, player: player) }
+                            .accessibilityIdentifier("premium.replay")
+                            .disabled(job != nil)
+                        if let status { Text(status) }
+                    }
+                } else if connection.status == .connected && connection.allowsCloudText {
+                    switch result {
+                    case let .success(quote): details(quote)
+                    case let .failure(error): Text(error.localizedDescription)
+                    }
+                } else {
+                    PremiumSetupPrompt(connection: connection)
                 }
             } else {
                 ProgressView("Calculating chapter estimate")
@@ -96,7 +119,7 @@ private struct ChapterEstimate: View {
             status = nil
         }
         .onDisappear { job?.cancel() }
-        .task(id: LoadKey(scope: scope, revision: revision)) {
+        .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision)) {
             do {
                 let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetURL)
                 let history: PremiumAttemptHistory
@@ -106,7 +129,9 @@ private struct ChapterEstimate: View {
                 }
                 let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice,
                                                                    model: model, history: history)
+                let cached = try await connection.sessionAudio.replay(quote)
                 try Task.checkCancellation()
+                replayAvailable = cached != nil
                 budget = balance
                 result = .success(quote)
             } catch let error as PremiumQuoteError {
@@ -172,6 +197,31 @@ private struct ChapterEstimate: View {
         }
     }
 
+    private func replay(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
+        guard job == nil else { return }
+        status = nil
+        job = Task { @MainActor in
+            defer { job = nil }
+            do {
+                let chapter = try await connection.sessionAudio.replay(quote)
+                try Task.checkCancellation()
+                guard player.edition.id == quote.editionID, quote.passages.contains(player.position),
+                      voice == quote.voice, model == quote.model else { return }
+                guard let chapter else {
+                    status = "Temporary audio is unavailable. Use device voice to continue."
+                    revision += 1
+                    return
+                }
+                if player.playPremiumChapter(chapter) {
+                    didStartPlayback()
+                    dismiss()
+                } else {
+                    status = player.message ?? "Chapter audio could not start."
+                }
+            } catch { return }
+        }
+    }
+
     private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
         guard job == nil, refreshedRevision == revision else { return }
         requests = 0
@@ -194,6 +244,7 @@ private struct ChapterEstimate: View {
                                                                      didStart: { requests += 1 }, checkSelection: check)
                 #endif
                 try check()
+                connection.sessionAudio.remember(chapter)
                 if player.playPremiumChapter(chapter) {
                     didStartPlayback()
                     dismiss()

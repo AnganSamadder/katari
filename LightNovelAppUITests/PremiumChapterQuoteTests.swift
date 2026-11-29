@@ -112,10 +112,28 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }
         toggle.tap()
         XCTAssertNotEqual(toggle.label, "Pause")
+        app.buttons["Done"].tap()
+        if fromReader {
+            app.buttons["shelf.settings"].tap()
+            app.buttons["Premium voice"].tap()
+            let consent = app.switches["premium.consent"]
+            if !consent.isHittable { app.swipeUp() }
+            consent.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            XCTAssertEqual(consent.value as? String, "0")
+            app.navigationBars["Premium voice"].buttons.element(boundBy: 0).tap()
+            app.navigationBars["Settings"].buttons["Done"].tap()
+        }
+        app.buttons[fromReader ? "shelf.read" : "shelf.listen"].tap()
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        if !fromReader && toggle.label == "Pause" { toggle.tap() }
         menu.tap()
         app.buttons["Premium voice"].tap()
-        XCTAssertTrue(app.staticTexts["premium.recordedAttempt"].waitForExistence(timeout: 15))
+        let replay = app.buttons["premium.replay"]
+        XCTAssertTrue(replay.waitForExistence(timeout: 15))
         XCTAssertFalse(approve.exists)
+        replay.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
+        if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }
     }
 
 }
