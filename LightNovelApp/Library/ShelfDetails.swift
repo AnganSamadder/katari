@@ -179,7 +179,7 @@ struct CollectionDetails: View {
                     }
                 }
             }
-            .confirmationDialog("Delete Collection?", isPresented: $confirming, titleVisibility: .visible) {
+            .alert("Delete Collection?", isPresented: $confirming) {
                 Button("Delete Collection", role: .destructive) {
                     if let collection {
                         do {

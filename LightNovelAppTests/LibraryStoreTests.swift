@@ -396,6 +396,46 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedCollectionDeletionPreservesFilterAndBookDataThroughRetry() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var rejectSave = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if rejectSave { throw CocoaError(.fileWriteOutOfSpace) }
+            try context.save()
+        }, prepare: Self.prepare)
+        let ferry = try await store.importBook(source("Ferry")).edition
+        let harbor = try await store.importBook(source("Harbor")).edition
+        store.setPosition(1, in: ferry)
+        store.toggleBookmark(1, in: ferry)
+        try store.saveCollection(nil, name: "Crossings")
+        let crossings = try XCTUnwrap(store.collections.first)
+        store.toggleMembership(ferry, in: crossings)
+        try store.saveCollection(nil, name: "History")
+        let history = try XCTUnwrap(store.collections.first { $0.name == "History" })
+        store.toggleMembership(ferry, in: history)
+        store.collectionID = crossings.id
+
+        rejectSave = true
+        XCTAssertThrowsError(try store.deleteCollection(crossings))
+        XCTAssertEqual(store.collectionID, crossings.id)
+        XCTAssertEqual(store.visibleEditions, [ferry])
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.collections.first { $0.id == crossings.id }?.editionIDs, [ferry.id])
+
+        rejectSave = false
+        try store.deleteCollection(crossings)
+        XCTAssertNil(store.collectionID)
+        XCTAssertEqual(Set(store.visibleEditions.map(\.id)), [ferry.id, harbor.id])
+        let remaining = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(remaining.collections.map(\.id), [history.id])
+        XCTAssertEqual(remaining.collections.first?.editionIDs, [ferry.id])
+        XCTAssertEqual(remaining.position(in: ferry), 1)
+        XCTAssertEqual(remaining.bookmarks(in: ferry), [1])
+        XCTAssertEqual(try Data(contentsOf: remaining.files(for: ferry).original), Data("Ferry".utf8))
+    }
+
+    @MainActor
     func testSearchSortCollectionDeletionAndBookRemoval() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

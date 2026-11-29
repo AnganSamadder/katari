@@ -379,6 +379,80 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.label.contains("The Lantern Ferry"))
     }
 
+    @MainActor func testCancelAndConfirmCollectionDeletionKeepsMemberBook() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+
+        let all = app.buttons["All Books"]
+        let collection = app.buttons["Crossings"]
+        all.tap()
+        app.buttons["New Collection"].tap()
+        let name = app.textFields["Name"]
+        name.tap()
+        name.typeText("Crossings")
+        app.navigationBars["New Collection"].buttons["Save"].tap()
+        let book = app.buttons["shelf.book-details"]
+        book.tap()
+        let member = app.switches["Crossings"]
+        for _ in 0..<6 where !member.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        member.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(member.value as? String, "1")
+        app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+        all.tap()
+        collection.tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        let search = app.textFields["Search your Shelf"]
+        search.tap()
+        search.typeText("Lantern")
+        let editor = app.navigationBars["Edit Collection"]
+        func openEditor() {
+            collection.tap()
+            app.buttons["Edit Collection"].tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        }
+        openEditor()
+        device.orientation = .landscapeRight
+        let remove = app.buttons["Delete Collection"]
+        remove.tap()
+        let confirmation = app.alerts["Delete Collection?"]
+        XCTAssertTrue(confirmation.staticTexts["The books in this collection will stay on your Shelf."].waitForExistence(timeout: 8))
+        let cancel = confirmation.buttons["Cancel"]
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        cancel.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 8))
+        device.orientation = .portrait
+        editor.buttons["Cancel"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(collection.exists)
+        XCTAssertEqual(search.value as? String, "Lantern")
+        XCTAssertTrue(book.exists)
+
+        openEditor()
+        remove.tap()
+        confirmation.buttons["Delete Collection"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(all.exists)
+        XCTAssertEqual(search.value as? String, "Lantern")
+        XCTAssertTrue(book.exists)
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+        all.tap()
+        XCTAssertTrue(app.buttons["New Collection"].waitForExistence(timeout: 8))
+        XCTAssertFalse(collection.exists)
+    }
+
     @MainActor func testDemoImportDetailsAndRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
