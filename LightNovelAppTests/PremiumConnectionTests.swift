@@ -31,6 +31,19 @@ final class PremiumConnectionTests: XCTestCase {
         }
     }
 
+    func testRevocationPreventsReturningAnAlreadyPreparedNarrationResult() async throws {
+        let connection = PremiumConnection(vault: Vault()) { _ in }
+        try await connection.connect("fixture")
+        try connection.setCloudTextAllowed(true)
+        do {
+            _ = try await connection.duringNarration {
+                try connection.setCloudTextAllowed(false)
+                return "prepared"
+            }
+            XCTFail("Returned a result after revocation")
+        } catch is CancellationError {}
+    }
+
     func testRejectedCredentialStaysDisconnectedWhenKeychainCleanupFailsAndAfterRestart() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -48,7 +48,10 @@ final class PremiumConnection {
         let task = Task { try await operation() }
         narrationCancellations[id] = { task.cancel() }
         defer { narrationCancellations.removeValue(forKey: id) }
-        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        guard !task.isCancelled else { throw CancellationError() }
+        try Task.checkCancellation()
+        return result
     }
 
     private func authorizationChanged() {
