@@ -31,10 +31,3 @@ struct RecoverySheet: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
 }
-
-struct ResumeRecovery: Identifiable {
-    let edition: Edition
-    let location: AnchorRecovery
-    let listen: Bool
-    var id: String { edition.id }
-}

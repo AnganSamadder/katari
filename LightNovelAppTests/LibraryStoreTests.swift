@@ -71,6 +71,7 @@ final class LibraryStoreTests: XCTestCase {
         let second = try await store.importBook(source("Harbor")).edition
         XCTAssertNil(store.shelfResumePosition(in: first))
         XCTAssertNil(store.shelfResumePosition(in: second))
+        XCTAssertNil(store.currentShelfBook)
         store.markOpened(first)
         XCTAssertEqual(store.shelfResumePosition(in: first), 0)
         failSave = true
@@ -80,6 +81,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertFalse(store.setPosition(1, in: first))
         XCTAssertEqual(store.shelfResumePosition(in: first), 0)
         let afterFailure = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(afterFailure.currentShelfBook?.id, first.id)
         XCTAssertEqual(afterFailure.shelfResumePosition(in: first), 0)
         XCTAssertNil(afterFailure.shelfResumePosition(in: second))
         failSave = false
@@ -88,6 +90,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(store.setPosition(1, in: first))
         XCTAssertEqual(store.shelfResumePosition(in: first), 1)
         let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.currentShelfBook?.id, second.id)
         XCTAssertEqual(reopened.shelfResumePosition(in: first), 1)
         XCTAssertEqual(reopened.shelfResumePosition(in: second), 0)
         failSave = true
@@ -99,6 +102,7 @@ final class LibraryStoreTests: XCTestCase {
         let reimported = try await store.importBook(source("Harbor")).edition
         XCTAssertNil(store.shelfResumePosition(in: reimported))
         let afterReimport = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertNil(afterReimport.currentShelfBook)
         XCTAssertNil(afterReimport.shelfResumePosition(in: reimported))
     }
 

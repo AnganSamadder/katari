@@ -17,6 +17,9 @@ struct ShelfView: View {
     @State private var confirmedRecovery: ResumeRecovery?
     @State private var listening: Edition?
     @State private var listenPlayer: PlaybackCoordinator?
+    @State private var shelfPlayer: PlaybackCoordinator?
+    @AppStorage("audio.private") private var privateLockScreen = true
+    @AppStorage("audio.rate") private var storedRate = 1.0
     @State private var details: Edition?
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
@@ -52,6 +55,9 @@ struct ShelfView: View {
             .frame(maxWidth: .infinity)
             .scrollTargetLayout()
         }
+        .safeAreaInset(edge: .bottom) {
+            if let book = store.currentShelfBook { currentBookBar(book) }
+        }
         .disabled(preparation != nil)
         .overlay {
             if preparation != nil {
@@ -63,7 +69,13 @@ struct ShelfView: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .onDisappear(perform: cancelPreparation)
+        .onDisappear {
+            cancelPreparation()
+            closeShelfPlayer()
+        }
+        .onPlaybackInterruption { shelfPlayer?.interrupt() }
+        .onChange(of: privateLockScreen) { _, value in shelfPlayer?.system?.privateLockScreen = value }
+        .onChange(of: storedRate) { _, value in shelfPlayer?.setRate(value) }
         .onChange(of: canPresentResults) { _, ready in
             if ready {
                 resultsWaiting = false
@@ -95,7 +107,7 @@ struct ShelfView: View {
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
             confirmedRecovery = nil
-            present(request.edition, listen: request.listen)
+            present(request.edition, destination: request.destination)
         }) { request in
             NavigationStack {
                 RecoverySheet(store: store, edition: request.edition, recovery: request.location) { _ in
@@ -121,6 +133,7 @@ struct ShelfView: View {
         .sheet(item: $details) { edition in
             BookDetails(store: store, edition: edition, remove: {
                 try store.remove(edition)
+                if shelfPlayer?.edition.id == edition.id { closeShelfPlayer() }
                 details = nil
             })
         }
@@ -294,24 +307,63 @@ struct ShelfView: View {
     @ViewBuilder
     private func bookActions(_ edition: Edition, resuming: Bool) -> some View {
         Button(resuming ? "Continue Reading" : "Read", systemImage: "book") {
-            open(edition, listen: false)
+            open(edition, destination: .reader)
         }
         .frame(minHeight: 44)
         .accessibilityIdentifier("shelf.read")
         if !edition.passages.isEmpty {
             Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones") {
-                open(edition, listen: true)
+            open(edition, destination: .player)
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("shelf.listen")
         }
     }
 
-    private func open(_ edition: Edition, listen: Bool) {
+    private func currentBookBar(_ edition: Edition) -> some View {
+        let title = store.title(for: edition)
+        let playing = shelfPlayer?.isPlaying == true
+        return VStack(alignment: .leading, spacing: 2) {
+            if let message = shelfPlayer?.message {
+                Text(message).font(.footnote)
+            }
+            HStack {
+                Button { open(edition, destination: .reader) } label: {
+                    Text(title).lineLimit(1).frame(minHeight: 44)
+                }
+                .accessibilityHint("Open the current book")
+                .accessibilityIdentifier("shelf.current-book")
+                Spacer()
+                Button {
+                    if playing { shelfPlayer?.pause() }
+                    else { open(edition, destination: .shelfPlayback) }
+                } label: {
+                    Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityIdentifier("shelf.current-playback")
+            }
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .onChange(of: title) { _, updated in
+            shelfPlayer?.connectSystem(title: updated, privateLockScreen: privateLockScreen)
+        }
+    }
+
+    private func closeShelfPlayer() {
+        shelfPlayer?.close()
+        shelfPlayer = nil
+    }
+
+    private func open(_ edition: Edition, destination: ShelfDestination) {
         cancelPreparation()
+        if destination != .shelfPlayback { closeShelfPlayer() }
         updateNotice = nil
         guard edition.needsRenditionUpdate else {
-            present(edition, listen: listen)
+            present(edition, destination: destination)
             return
         }
         preparation = Task {
@@ -322,7 +374,7 @@ struct ShelfView: View {
             if current.needsRenditionUpdate {
                 updateNotice = "The reading copy of “\(store.title(for: current))” could not be updated. Katari will try again next time you open it."
             }
-            present(current, listen: listen)
+            present(current, destination: destination)
         }
     }
 
@@ -331,18 +383,30 @@ struct ShelfView: View {
         preparation = nil
     }
 
-    private func present(_ edition: Edition, listen: Bool) {
+    private func present(_ edition: Edition, destination: ShelfDestination) {
         guard let location = store.positionRecovery(in: edition) else { return }
         if location.resolution == .unresolved {
-            recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
+            recovery = ResumeRecovery(edition: edition, location: location, destination: destination)
             return
         }
         if modeEditionID != edition.id {
             modeEditionID = edition.id
             readingMode = .illustrated
         }
-        if listen { listening = edition }
-        else { reading = ReaderDestination(edition: edition, position: store.position(in: edition)) }
+        switch destination {
+        case .reader:
+            reading = ReaderDestination(edition: edition, position: store.position(in: edition))
+        case .player:
+            listening = edition
+        case .shelfPlayback:
+            if shelfPlayer?.edition.id != edition.id || shelfPlayer?.edition.renditionVersion != edition.renditionVersion {
+                closeShelfPlayer()
+                let player = PlaybackCoordinator(edition: edition, store: store)
+                player.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
+                shelfPlayer = player
+            }
+            shelfPlayer?.play()
+        }
     }
 
     private var canPresentResults: Bool {
@@ -419,6 +483,15 @@ struct ShelfView: View {
 private struct ReaderDestination: Identifiable {
     let edition: Edition
     let position: Int
+    var id: String { edition.id }
+}
+
+private enum ShelfDestination { case reader, player, shelfPlayback }
+
+private struct ResumeRecovery: Identifiable {
+    let edition: Edition
+    let location: AnchorRecovery
+    let destination: ShelfDestination
     var id: String { edition.id }
 }
 
