@@ -50,7 +50,44 @@ struct VisiblePassage: Decodable {
 
     @MainActor
     static func sample(in page: WKWebView, selectedText: Bool = false) async throws -> Self {
-        let result = try await page.evaluateJavaScript(selectedText ? selection : sample)
+        try await evaluate(selectedText ? selection : sample, in: page)
+    }
+
+    static let pageMediaSelector = "img, svg, picture, video, canvas, [data-katari-svg-fallback]"
+
+    /// When a plate fills the viewport, retain the neighboring prose as it collapses.
+    @MainActor static func besideMedia(in page: WKWebView) async throws -> Self {
+        try await evaluate(#"""
+            (() => {
+                \#(documentOffsets)
+                const media = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("\#(pageMediaSelector)");
+                if (!media) return null;
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                for (const forward of [true, false]) {
+                    walker.currentNode = media;
+                    let node;
+                    while ((node = forward ? walker.nextNode() : walker.previousNode())) {
+                        const parent = node.parentElement;
+                        if (!node.textContent.trim() || parent.closest("rt,rp,rtc,[aria-hidden=true],\#(pageMediaSelector)")) continue;
+                        const block = parent.closest(blockNames);
+                        const range = new Range();
+                        range.selectNodeContents(node);
+                        if (!block || !range.getClientRects().length) continue;
+                        const base = baseOffset(block, node);
+                        if (base === undefined) continue;
+                        const trimmed = forward ? node.data.trimStart() : node.data.trimEnd();
+                        const offset = forward ? node.length - trimmed.length : trimmed.length - 1;
+                        hits.push({selector: selector(block), offset: base + offset});
+                        break;
+                    }
+                }
+                return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
+            })()
+            """#, in: page)
+    }
+
+    @MainActor private static func evaluate(_ script: String, in page: WKWebView) async throws -> Self {
+        let result = try await page.evaluateJavaScript(script)
         guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(Self.self, from: data)

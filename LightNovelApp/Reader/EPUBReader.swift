@@ -183,15 +183,16 @@ struct EPUBReader: View {
                                 ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
                             }
                             .pickerStyle(.inline)
+                            Divider()
+                            Button(textOnly ? "Show page illustrations" : "Text only",
+                                   systemImage: textOnly ? "photo" : "text.alignleft") {
+                                Task { await changeTextOnly(!textOnly) }
+                            }
+                            .accessibilityIdentifier("reader.textOnly")
                         } label: {
                             Label("Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
                         }
                         .accessibilityIdentifier("reader.layout")
-                        Button(textOnly ? "Show page illustrations" : "Text only",
-                               systemImage: textOnly ? "photo" : "text.alignleft") {
-                            Task { await changeTextOnly(!textOnly) }
-                        }
-                        .accessibilityIdentifier("reader.textOnly")
                         Menu {
                             Picker("Theme", selection: $theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
@@ -745,8 +746,14 @@ private final class ReaderPageMedia: NSObject, WKScriptMessageHandler {
 
     func install(in controller: WKUserContentController) {
         controller.add(self, contentWorld: world, name: "chapterOpened")
-        controller.addUserScript(WKUserScript(source: updateScript + "; webkit.messageHandlers.chapterOpened.postMessage(null)",
-                                              injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+        let source = """
+            const mediaStyle = new CSSStyleSheet();
+            mediaStyle.replaceSync("html.katari-text-only body :is(\(VisiblePassage.pageMediaSelector)) { display: none !important; }");
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, mediaStyle];
+            \(updateScript);
+            webkit.messageHandlers.chapterOpened.postMessage(null);
+            """
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -856,14 +863,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard ready, !changingChapter, !savingPlace else { return }
         changingChapter = true
         defer { changingChapter = false }
-        await reflow(in: edition) {
+        await reflow(in: edition, hidingMedia: enabled) {
             pageMedia.setTextOnly(enabled)
             updateControls()
             return "document.documentElement.classList.contains('katari-text-only') === \(enabled)"
         }
     }
 
-    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false,
+    private func reflow(in edition: Edition, waitForPublisherFonts: Bool = false, hidingMedia: Bool = false,
                         update: () -> String) async {
         guard let reader = navigator else { return }
         let wasFollowing = follow.active
@@ -879,6 +886,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
         var anchor: BookAnchor?
         if !wasFollowing, let page, let place = try? await VisiblePassage.sample(in: page) {
             anchor = place.characterAnchor(in: edition)
+            if anchor == nil, hidingMedia {
+                anchor = try? await VisiblePassage.besideMedia(in: page).characterAnchor(in: edition)
+            }
         }
         guard navigator === reader else { return }
         let applied = update()

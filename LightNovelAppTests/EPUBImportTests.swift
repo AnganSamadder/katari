@@ -530,6 +530,65 @@ extension EPUBImportTests {
     }
 
     @MainActor
+    func testTextOnlyKeepsProseBesideAFullPagePlateAndOpensADistantFragment() async throws {
+        let filler = (1...90).map { "<p>The ferry stops at landing \($0).</p>" }.joined()
+        let chapter = """
+            <html><body>\(filler)<figure><img id="plate" src="../Images/landing.jpg" alt="Pier"
+            style="width: 100%; height: 3000px; max-height: none"/></figure>
+            <p id="arrival">The last passenger comes ashore.</p>\(filler)</body></html>
+            """
+        let archive = try await EPUBArchive(url: fixture("LanternFerry"))
+        var opf = try await String(decoding: archive.read("OEBPS/content.opf"), as: UTF8.self)
+        var replacements = ["OEBPS/Text/ch1.xhtml": Data(chapter.utf8), "OEBPS/Text/ch2.xhtml": Data(chapter.utf8)]
+        // The last chapter must be a new document when the fragment is requested.
+        for index in 1...8 {
+            let name = "stop-\(index)"
+            opf = opf.replacingOccurrences(of: "</manifest>", with: "<item id='\(name)' href='Text/\(name).xhtml' media-type='application/xhtml+xml'/></manifest>")
+            opf = opf.replacingOccurrences(of: "<itemref idref=\"two\"/>", with: "<itemref idref='\(name)'/><itemref idref=\"two\"/>")
+            replacements["OEBPS/Text/\(name).xhtml"] = Data("<html><body><p>Stop \(index).</p></body></html>".utf8)
+        }
+        replacements["OEBPS/content.opf"] = Data(opf.utf8)
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let source = try await variation(replacements)
+        let edition = try await store.importBook(source).edition
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        func expectPage(_ predicate: String, file: StaticString = #filePath, line: UInt = #line) async throws -> WKWebView {
+            let deadline = ContinuousClock.now + .seconds(12)
+            repeat {
+                if book.ready, let page = VisiblePassage.settledPage(in: reader.view),
+                   (try? await page.evaluateJavaScript(predicate)) as? Bool == true { return page }
+                try await Task.sleep(for: .milliseconds(60))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected the reader document to match: \(predicate)", file: file, line: line)
+            throw CocoaError(.coderReadCorrupt)
+        }
+        let page = try await expectPage("document.querySelector('#plate')?.complete === true")
+        _ = try await page.evaluateJavaScript("document.getElementById('plate').scrollIntoView({block:'center', behavior:'instant'})")
+        _ = try await expectPage("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.id === 'plate'")
+        let before = try await VisiblePassage.sample(in: page)
+        XCTAssertNil(before.characterAnchor(in: edition))
+        await book.applyTextOnly(true, in: edition) {}
+        let arrivalVisible = """
+            (() => { const r = document.querySelector('#arrival')?.getBoundingClientRect();
+                return !!r && r.top < innerHeight && r.bottom > 0 && !document.querySelector('#plate').getClientRects().length; })()
+            """
+        _ = try await expectPage(arrivalVisible)
+        let destination = try XCTUnwrap(edition.chapters.last?.href)
+        let url = try XCTUnwrap(AnyURL(string: destination + "#arrival"))
+        let moved = await reader.go(to: Locator(href: url, mediaType: .xhtml, locations: .init(fragments: ["arrival"])))
+        XCTAssertTrue(moved)
+        _ = try await expectPage("window.readium?.link?.href === '\(destination)' && " + arrivalVisible)
+    }
+
+    @MainActor
     func testReaderScalesPublisherSizedTextAndKeepsVisibleCharacter() async throws {
         try await checkTextSize(vertical: false)
     }

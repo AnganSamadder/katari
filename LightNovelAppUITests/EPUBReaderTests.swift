@@ -993,6 +993,7 @@ final class EPUBReaderTests: XCTestCase {
         func choose(_ control: String) {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
+            if control == "reader.textOnly" { app.buttons["reader.layout"].tap() }
             app.buttons[control].tap()
         }
         let firstFigure = app.webViews.images["Harbor ropes"].firstMatch
