@@ -898,19 +898,29 @@ final class ReaderBook: EPUBNavigatorDelegate {
                                in reader: EPUBNavigatorViewController, allowed: @MainActor () -> Bool = { true }) async -> Bool {
         @MainActor func place() async -> Bool {
             guard allowed(), let page = VisiblePassage.settledPage(in: reader.view) else { return false }
-            let moved = try? await page.callAsyncJavaScript("""
-                if (window.readium?.link?.href !== href) return false;
-                const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
-                                       : document.getElementById(target);
-                if (!element || !element.getClientRects().length) return false;
-                if (figure && (!element.complete || element.naturalWidth === 0)) return false;
-                element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
-                if (!figure) return true;
-                const box = element.getBoundingClientRect();
-                return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth &&
-                       box.bottom > 0 && box.top < innerHeight;
-                """, arguments: ["href": chapter.href, "target": target, "figure": figure], in: nil, contentWorld: .page)
-            return moved as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            func locate(scroll: Bool) async -> Bool {
+                let visible = try? await page.callAsyncJavaScript("""
+                    if (window.readium?.link?.href !== href) return false;
+                    const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
+                                           : document.getElementById(target);
+                    if (!element || !element.getClientRects().length) return false;
+                    if (figure && (!element.complete || element.naturalWidth === 0)) return false;
+                    if (scroll) element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
+                    if (!figure) return true;
+                    const box = element.getBoundingClientRect();
+                    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth &&
+                           box.bottom > 0 && box.top < innerHeight;
+                    """, arguments: ["href": chapter.href, "target": target, "figure": figure, "scroll": scroll],
+                    in: nil, contentWorld: .page)
+                return visible as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            }
+            guard await locate(scroll: true) else { return false }
+            guard figure else { return true }
+            // WebKit can report the target onscreen before UIKit settles the new scroll offset.
+            try? await Task.sleep(for: .milliseconds(60))
+            guard navigator === reader, !Task.isCancelled, allowed(),
+                  VisiblePassage.settledPage(in: reader.view) === page else { return false }
+            return await locate(scroll: false)
         }
         if await place() { return true }
         guard navigator === reader, allowed(), await reader.go(to: chapter) else { return false }
