@@ -1695,6 +1695,53 @@ extension EPUBImportTests {
 }
 
 extension EPUBImportTests {
+    @MainActor func testSentenceTapRequiresAGlyphAndMapsSharedPronunciations() async throws {
+        for mode in ["horizontal-tb", "vertical-rl"] {
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+            let navigation = EPUBTestNavigation()
+            web.navigationDelegate = navigation
+            web.loadHTMLString("""
+                <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                <style>:root { --katari-passage-ready: 1; writing-mode: \(mode) } body {font-size: 24px}</style></head>
+                <body><p id="line">東。<em>船。</em><ruby>夜。朝。<rt data-katari-reading-parts="4:2:0:1 6:2:1:1"
+                data-katari-reading-block="#line">夜<span>朝</span></rt></ruby></p>
+                <p><a href="#line">link</a><button>go</button><span aria-hidden="true">hidden</span>
+                <svg width="30" height="30"><rect width="30" height="30"/></svg></p></body></html>
+                """, baseURL: nil)
+            await fulfillment(of: [navigation.ready], timeout: 10)
+            func hit(_ target: String, _ offset: Int = 0, select: Bool = false) async throws -> [String: Any]? {
+                try await web.callAsyncJavaScript(VisiblePassage.tappedRange + """
+                    const element = document.querySelector(target);
+                    const range = new Range();
+                    if (element.firstChild?.nodeType === Node.TEXT_NODE) {
+                      range.setStart(element.firstChild, offset);
+                      range.setEnd(element.firstChild, offset + 1);
+                    } else { range.selectNode(element); }
+                    if (selected) getSelection().addRange(range);
+                    const r = range.getBoundingClientRect();
+                    const sample = tapHit(r.x + r.width/2, r.y + r.height/2);
+                    return sample?.hits[0] ?? null;
+                    """, arguments: ["target": target, "offset": offset, "selected": select], in: nil,
+                    contentWorld: .page) as? [String: Any]
+            }
+            let base = try await hit("em", 1)
+            XCTAssertEqual(base?["selector"] as? String, "#line", mode)
+            XCTAssertEqual(base?["offset"] as? Int, 3, mode)
+            let reading = try await hit("rt span")
+            XCTAssertEqual(reading?["selector"] as? String, "#line", mode)
+            XCTAssertEqual(reading?["offset"] as? Int, 6, mode)
+            for selector in ["a", "button", "[aria-hidden]", "rect"] {
+                let ignored = try await hit(selector)
+                XCTAssertNil(ignored, selector)
+            }
+            let blank = try await web.callAsyncJavaScript(VisiblePassage.tappedRange + "return tapHit(1, innerHeight - 1);",
+                                                          arguments: [:], in: nil, contentWorld: .page)
+            XCTAssertTrue(blank == nil || blank is NSNull, mode)
+            let selected = try await hit("em", select: true)
+            XCTAssertNil(selected, mode)
+        }
+    }
+
     @MainActor func testOrderedTextSelectionResolvesTheDisplayedOccurrence() async throws {
         let html = """
             <html><body><p id="line">🚢 A boat. <em>The same boat.</em> <span>The same boat.</span></p>
