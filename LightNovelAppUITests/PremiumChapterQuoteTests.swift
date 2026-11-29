@@ -103,12 +103,12 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(submitted.waitForExistence(timeout: 10))
 
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
         app.activate()
         let stopped = app.staticTexts["premium.status"]
         for _ in 0..<3 where !stopped.exists { list.swipeUp() }
         XCTAssertTrue(stopped.waitForExistence(timeout: 5))
-        XCTAssertTrue(stopped.label.contains("stopped"), stopped.label)
+        XCTAssertEqual(stopped.label, "Generation stopped. A submitted request may still count toward your budget.")
         let recorded = app.staticTexts["premium.recordedAttempt"]
         for _ in 0..<3 where !recorded.isHittable { list.swipeDown() }
         XCTAssertTrue(recorded.exists)
