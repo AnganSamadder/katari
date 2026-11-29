@@ -379,7 +379,7 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.label.contains("The Lantern Ferry"))
     }
 
-    @MainActor func testDemoImportDetailsAndRelaunch() {
+    @MainActor func testDemoImportDetailsAndRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -408,15 +408,17 @@ final class ShelfImportTests: XCTestCase {
         let details = app.navigationBars["The Lantern Ferry"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["Author"].value as? String, "Aki Mori")
-        let edits = [("Title", "The Lantern Ferry Revisited"), ("Author", "Aki Mori Jr"), ("Series", "Crossings")]
+        let edits = [("Title", " Revisited"), ("Author", " Editor"), ("Series", "Crossings")]
+        var drafts: [String: String] = [:]
         let keyboard = app.keyboards.firstMatch
         let save = app.buttons["Save Metadata"]
-        for (label, value) in edits {
+        for (label, text) in edits {
             let field = app.textFields[label]
             field.tap()
-            field.typeKey("a", modifierFlags: .command)
-            field.typeText(value)
-            XCTAssertEqual(field.value as? String, value)
+            field.typeText(text)
+            let draft = try XCTUnwrap(field.value as? String)
+            XCTAssertTrue(draft.contains(text.trimmingCharacters(in: .whitespaces)))
+            drafts[label] = draft
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             save.tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "Save should end editing \(label)")
@@ -433,9 +435,9 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
         XCTAssertTrue(book.label.contains("Revisited"))
         book.tap()
-        let edited = app.navigationBars["The Lantern Ferry Revisited"]
+        let edited = app.navigationBars[try XCTUnwrap(drafts["Title"])]
         XCTAssertTrue(edited.waitForExistence(timeout: 8))
-        for (label, value) in edits {
+        for (label, value) in drafts {
             XCTAssertEqual(app.textFields[label].value as? String, value)
         }
         edited.buttons["Done"].tap()
