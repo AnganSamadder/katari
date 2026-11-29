@@ -20,7 +20,18 @@ struct EPUBReader: View {
     @State private var companion = ReaderCompanionSelection()
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
-    private var fitsCompanion: Bool { placement.showsInline(companion.selected(in: placement, preference: layoutPreference)) }
+    private var presentedCompanion: ReaderCompanionSelection {
+        guard companion.requested == nil, case .inspect = artState.route else { return companion }
+        let reached = ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition))
+        guard artState.route.inspected(in: reached) != nil else { return companion }
+        var selection = companion
+        selection.requested = .illustrations
+        return selection
+    }
+
+    private var fitsCompanion: Bool {
+        placement.showsInline(presentedCompanion.selected(in: placement, preference: layoutPreference))
+    }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -233,7 +244,7 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: layoutPreference)
-            let inline = companion.inline(in: layout.placement, settled: placement, preference: layoutPreference)
+            let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference)
             let closePanel = { closeCompanion(in: layout.placement) }
             ReaderCompanionPanes(layout: layout, selection: inline) {
                 reader(inline: inline, closePanel: closePanel)
@@ -304,6 +315,10 @@ struct EPUBReader: View {
                 IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
                     selectedFigure = plate
                     closeCompanion(in: placement)
+                }
+                .onAppear {
+                    // A transferred inspection can navigate back inside its sheet.
+                    companion.requested = .illustrations
                 }
             }
         }
@@ -395,13 +410,15 @@ struct EPUBReader: View {
     }
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
-        Binding(get: { fitsCompanion || otherReaderModal ? nil : companion.requested }, set: { shown in
+        Binding(get: { fitsCompanion || otherReaderModal ? nil : presentedCompanion.requested }, set: { shown in
             if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion(in: placement) }
         })
     }
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
-        companion.close(in: displayedPlacement, preference: layoutPreference)
+        var selection = presentedCompanion
+        selection.close(in: displayedPlacement, preference: layoutPreference)
+        companion = selection
         artState = ArtPanelState()
     }
 
