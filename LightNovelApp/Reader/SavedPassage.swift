@@ -29,6 +29,23 @@ enum SavedPassage {
           background-color: Highlight !important;
         }
         [data-katari-ruby-bands] {
+          position: relative !important;
+          isolation: isolate;
+        }
+        :root [data-katari-ruby-bands]::before {
+          content: "";
+          position: absolute;
+          pointer-events: none;
+          z-index: -1;
+          top: var(--katari-ruby-top);
+          left: var(--katari-ruby-left);
+          /* Publisher rules for ::before can otherwise move or constrain the paint. */
+          margin: 0 !important;
+          padding: 0 !important;
+          max-width: none !important;
+          max-height: none !important;
+          width: var(--katari-ruby-width) !important;
+          height: var(--katari-ruby-height) !important;
           background-image: var(--katari-ruby-images) !important;
           background-size: var(--katari-ruby-sizes) !important;
           background-position: var(--katari-ruby-positions) !important;
@@ -152,15 +169,52 @@ enum SavedPassage {
             const ruby = r.startContainer.parentElement.closest("ruby");
             return ruby && !whole.has(ruby);
           });
+          // The importer's UTF-16 slices use the same sentence boundaries as playback.
+          // Keep separate ranges for inline text nodes so their parent boxes are never painted.
+          for (const ruby of touched) {
+            if (whole.has(ruby)) continue;
+            for (const rt of ruby.querySelectorAll(":scope > rt[data-katari-reading-parts]")) {
+              if (rt.dataset.katariReadingBlock !== anchor.selector) continue;
+              for (const part of rt.dataset.katariReadingParts.split(" ")) {
+                const [offset, length, start, count] = part.split(":").map(Number);
+                if (offset !== anchor.offset || length !== anchor.length) continue;
+                const text = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+                let node, position = 0;
+                while (position < start + count && (node = text.nextNode())) {
+                  const from = Math.max(0, start - position);
+                  const to = Math.min(node.length, start + count - position);
+                  if (from < to) {
+                    const range = new Range();
+                    range.setStart(node, from);
+                    range.setEnd(node, to);
+                    partial.push(range);
+                  }
+                  position += node.length;
+                }
+              }
+            }
+          }
           const block = matches[0];
           let observer, preferences;
+          const hadStyle = block.hasAttribute("style");
           function paintBands() {
             const box = block.getBoundingClientRect();
             const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            // A hanging line may extend outside the paragraph. The paint layer covers the actual ink.
+            let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+            for (const r of rects) {
+              left = Math.min(left, r.left); top = Math.min(top, r.top);
+              right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom);
+            }
+            if (!rects.length) left = right = top = bottom = 0;
+            block.style.setProperty("--katari-ruby-left", `${left - box.left - block.clientLeft + block.scrollLeft}px`);
+            block.style.setProperty("--katari-ruby-top", `${top - box.top - block.clientTop + block.scrollTop}px`);
+            block.style.setProperty("--katari-ruby-width", `${right - left}px`);
+            block.style.setProperty("--katari-ruby-height", `${bottom - top}px`);
             const tint = "color-mix(in srgb, Highlight 55%, transparent)";
             block.style.setProperty("--katari-ruby-images", rects.map(() => `linear-gradient(${tint}, ${tint})`).join(","));
             block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
-            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-box.left}px ${r.top-box.top}px`).join(","));
+            block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-left}px ${r.top-top}px`).join(","));
           }
           if (partial.length) {
             block.setAttribute("data-katari-ruby-bands", "");
@@ -183,7 +237,10 @@ enum SavedPassage {
               window.removeEventListener("resize", paintBands);
               document.fonts.removeEventListener("loadingdone", paintBands);
               block.removeAttribute("data-katari-ruby-bands");
-              for (const property of ["images","sizes","positions"]) block.style.removeProperty("--katari-ruby-" + property);
+              for (const property of ["left","top","width","height","images","sizes","positions"]) {
+                block.style.removeProperty("--katari-ruby-" + property);
+              }
+              if (!hadStyle && !block.style.length) block.removeAttribute("style");
             }
             window.katariClearRubyPaint = null;
           };

@@ -20,6 +20,8 @@ final class EPUBTimeline {
     private struct Reading {
         var range: NSRange
         var pronunciation: String
+        var annotation: EPUBElement
+        var annotationOffset: Int? = nil
     }
     /// Keep sentence boundaries where the publisher's reading can be divided at the same punctuation.
     /// An indivisible reading joins only the sentences that overlap its base.
@@ -40,25 +42,34 @@ final class EPUBTimeline {
             while last + 1 < sentences.count, sentences[last + 1].location < NSMaxRange(reading.range) { last += 1 }
             let base = NSIntersectionRange(NSUnionRange(sentences[first], sentences[last]), reading.range)
             guard first < last else {
-                aligned.append(Reading(range: base, pronunciation: reading.pronunciation))
+                aligned.append(Reading(range: base, pronunciation: reading.pronunciation, annotation: reading.annotation))
                 continue
             }
 
             let bases = sentences[first...last].map { NSIntersectionRange($0, base) }
             let pronunciation = reading.pronunciation
             tokenizer.string = pronunciation
-            let parts = tokenizer.tokens(for: pronunciation.startIndex..<pronunciation.endIndex).map {
+            let tokens = tokenizer.tokens(for: pronunciation.startIndex..<pronunciation.endIndex)
+            let parts = tokens.map {
                 pronunciation[$0].trimmingCharacters(in: .whitespacesAndNewlines)
             }
             let matches = parts.count == bases.count && bases.indices.allSatisfy { index in
                 let ending = punctuation(source.substring(with: bases[index]))
-                return (index == bases.count - 1 || !ending.isEmpty) && ending == punctuation(parts[index])
+                return !parts[index].isEmpty && (index == bases.count - 1 || !ending.isEmpty) && ending == punctuation(parts[index])
             }
             if matches {
-                aligned += zip(bases, parts).map { Reading(range: $0, pronunciation: $1) }
+                let raw = reading.annotation.text as NSString
+                let leading = raw.range(of: pronunciation, options: .literal).location
+                let speech = pronunciation as NSString
+                for index in parts.indices {
+                    let token = NSRange(tokens[index], in: pronunciation)
+                    let offset = speech.range(of: parts[index], options: .literal, range: token).location
+                    aligned.append(Reading(range: bases[index], pronunciation: parts[index], annotation: reading.annotation,
+                                           annotationOffset: leading + offset))
+                }
             } else {
                 joined.insert(integersIn: (first + 1)...last)
-                aligned.append(Reading(range: base, pronunciation: pronunciation))
+                aligned.append(Reading(range: base, pronunciation: pronunciation, annotation: reading.annotation))
             }
         }
 
@@ -137,6 +148,8 @@ final class EPUBTimeline {
                 return NSRange(location: range.location + trimmed.location, length: trimmed.length)
             }
             let aligned = Self.align(readings, with: sentences, source: source, tokenizer: tokenizer)
+            // Record only slices actually used to build a passage’s spoken text.
+            var slices: [ObjectIdentifier: [String]] = [:]
             var readingIndex = 0
             for display in aligned.sentences {
                 let quote = source.substring(with: display)
@@ -148,6 +161,11 @@ final class EPUBTimeline {
                     guard reading.range.location >= cursor, NSMaxRange(reading.range) <= NSMaxRange(display) else { continue }
                     spoken += source.substring(with: NSRange(location: cursor, length: reading.range.location - cursor))
                     spoken += reading.pronunciation
+                    if let start = reading.annotationOffset {
+                        let passageOffset = runStart - block.start + display.location
+                        let slice = "\(passageOffset):\(display.length):\(start):\(reading.pronunciation.utf16.count)"
+                        slices[ObjectIdentifier(reading.annotation), default: []].append(slice)
+                    }
                     cursor = NSMaxRange(reading.range)
                 }
                 spoken += source.substring(with: NSRange(location: cursor, length: NSMaxRange(display) - cursor))
@@ -160,6 +178,12 @@ final class EPUBTimeline {
                                         offset: runStart - block.start + display.location, length: display.length, quote: quote)
                 passages.append(Passage(anchor: anchor, spokenText: spoken))
                 guard passages.count <= 200_000 else { throw EPUBImportError.oversized }
+            }
+            for reading in readings {
+                if let parts = slices[ObjectIdentifier(reading.annotation)] {
+                    reading.annotation.attributes["data-katari-reading-block"] = block.selector
+                    reading.annotation.attributes["data-katari-reading-parts"] = parts.joined(separator: " ")
+                }
             }
         }
 
@@ -224,7 +248,7 @@ final class EPUBTimeline {
                            base.location >= runStart, NSMaxRange(base) <= runStart + runLength,
                            !element.trimmedText.isEmpty {
                             let range = NSRange(location: base.location - runStart, length: base.length)
-                            readings.append(Reading(range: range, pronunciation: element.trimmedText))
+                            readings.append(Reading(range: range, pronunciation: element.trimmedText, annotation: element))
                         }
                         continue
                     }

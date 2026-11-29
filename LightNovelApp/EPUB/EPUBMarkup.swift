@@ -8,7 +8,7 @@ enum EPUBContent {
 
 final class EPUBElement {
     let name: String
-    let attributes: [String: String]
+    var attributes: [String: String]
     let declaredEPUBType: String?
     var children: [EPUBContent] = []
     init(_ name: String, _ attributes: [String: String] = [:], declaredEPUBType: String? = nil) {
@@ -100,6 +100,8 @@ func parseEPUBXML(_ data: Data) throws -> EPUBElement {
 }
 
 func xmlEscape(_ value: String) -> String {
+    // A literal carriage return would be normalized on the next XHTML parse, shifting indexed offsets.
     value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "\r", with: "&#13;", options: .literal)
 }
