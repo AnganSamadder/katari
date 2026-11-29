@@ -17,6 +17,7 @@ struct EPUBReader: View {
     }
 
     @State private var showingIllustrations = false
+    @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
     @State private var contentsSelection: ReadiumShared.Link?
     @State private var passageList: PassageList?
@@ -107,7 +108,7 @@ struct EPUBReader: View {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
                     }
                 }
-                if book.returnPosition != nil {
+                if book.canJumpBack {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Jump back", systemImage: "arrow.uturn.backward") {
                             Task { await book.jumpBack(in: edition, store: store) }
@@ -225,8 +226,15 @@ struct EPUBReader: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingIllustrations) {
-                IllustrationsSheet(edition: edition, store: store)
+            .sheet(isPresented: $showingIllustrations, onDismiss: {
+                guard let plate = selectedFigure else { return }
+                selectedFigure = nil
+                Task { await book.openFigure(plate, in: edition, store: store) }
+            }) {
+                IllustrationsSheet(edition: edition, store: store) { plate in
+                    selectedFigure = plate
+                    showingIllustrations = false
+                }
             }
             .sheet(isPresented: $showingContents, onDismiss: {
                 guard let link = contentsSelection else { return }
@@ -574,6 +582,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
     private(set) var returnPosition: Int?
+    private var figureReturn: BrowsePosition?
+    var canJumpBack: Bool { figureReturn != nil || returnPosition != nil }
     private(set) var publisherContents: [ReadiumShared.Link] = []
     let follow = ReaderAudioFollow()
     private var automaticFollowEnabled = true
@@ -588,6 +598,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         player?.close()
         player = nil
         returnPosition = nil
+        figureReturn = nil
         savingPlace = false
         restoration?.cancel()
         restoration = nil
@@ -793,28 +804,69 @@ final class ReaderBook: EPUBNavigatorDelegate {
         let chapter = reader.publication.readingOrder[index]
         await browse(in: reader, failure: "This contents entry could not be opened.") {
             guard let id = url.fragment, !id.isEmpty else { return await reader.go(to: chapter) }
-            let script = """
-                if (window.readium?.link?.href !== href) return false;
-                const target = document.getElementById(id);
-                if (!target || !target.getClientRects().length) return false;
-                target.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
-                return true;
-                """
-            @MainActor func place() async -> Bool {
-                guard let page = VisiblePassage.settledPage(in: reader.view) else { return false }
-                let moved = try? await page.callAsyncJavaScript(script, arguments: ["href": chapter.href, "id": id],
-                                                                in: nil, contentWorld: .page)
-                return moved as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+            return await self.revealElement(id, figure: false, chapter: chapter, in: reader)
+        }?.value
+    }
+
+    func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore) async {
+        guard let reader = navigator else { return }
+        guard ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.contains(plate),
+              let figureHref = plate.figureHref, let href = AnyURL(string: figureHref),
+              let index = reader.publication.readingOrder.firstIndexWithHREF(href) else {
+            notice = "This illustration is unavailable at your current reading position."
+            return
+        }
+        let chapter = reader.publication.readingOrder[index]
+        let wasFollowing = follow.active
+        await browse(in: reader, failure: "This illustration could not be opened.") {
+            let attachment = self.follow.attachment
+            @MainActor func eligible() -> Bool {
+                self.navigator === reader && self.follow.attachment == attachment &&
+                    (store.artworkPosition(in: edition) ?? -1) >= plate.position
             }
-            if await place() { return true }
-            guard self.navigator === reader, await reader.go(to: chapter) else { return false }
-            for _ in 0..<80 {
-                guard self.navigator === reader, !Task.isCancelled else { return false }
-                if await place() { return true }
-                try? await Task.sleep(for: .milliseconds(50))
+            guard let previous = await self.captureBrowsePosition(in: reader), eligible() else {
+                if self.navigator === reader && self.follow.attachment == attachment && wasFollowing { self.followAudio() }
+                return false
+            }
+            if await self.revealElement(plate.id, figure: true, chapter: chapter, in: reader, allowed: eligible), eligible() {
+                self.figureReturn = previous
+                return true
+            }
+            if self.navigator === reader && self.follow.attachment == attachment {
+                let returned = await self.restoreBrowsePosition(previous, in: reader, attachment: attachment)
+                guard self.navigator === reader, self.follow.attachment == attachment else { return false }
+                if !returned { self.figureReturn = previous }
+                if wasFollowing { self.followAudio() }
             }
             return false
         }?.value
+    }
+
+    private func revealElement(_ target: String, figure: Bool, chapter: ReadiumShared.Link,
+                               in reader: EPUBNavigatorViewController, allowed: @MainActor () -> Bool = { true }) async -> Bool {
+        @MainActor func place() async -> Bool {
+            guard allowed(), let page = VisiblePassage.settledPage(in: reader.view) else { return false }
+            let moved = try? await page.callAsyncJavaScript("""
+                if (window.readium?.link?.href !== href) return false;
+                const element = figure ? document.querySelector('img[data-katari-artwork=' + CSS.escape(target) + ']')
+                                       : document.getElementById(target);
+                if (!element || !element.getClientRects().length) return false;
+                element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'});
+                if (!figure) return true;
+                const box = element.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth &&
+                       box.bottom > 0 && box.top < innerHeight;
+                """, arguments: ["href": chapter.href, "target": target, "figure": figure], in: nil, contentWorld: .page)
+            return moved as? Bool == true && VisiblePassage.settledPage(in: reader.view) === page
+        }
+        if await place() { return true }
+        guard navigator === reader, allowed(), await reader.go(to: chapter) else { return false }
+        for _ in 0..<80 {
+            guard navigator === reader, allowed(), !Task.isCancelled else { return false }
+            if await place() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
     }
 
     private func browse(in reader: EPUBNavigatorViewController, failure: String? = nil,
@@ -876,6 +928,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 notice = "Your reading position could not be saved."
                 return
             }
+            figureReturn = nil
             if previous != index { returnPosition = previous }
             // Invalidate the old utterance before handing the verified position to narration.
             player?.pause()
@@ -908,6 +961,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private enum Destination { case previous, selection(ReaderPlaceAction, failureMessage: String) }
 
     func jumpBack(in edition: Edition, store: LibraryStore) async {
+        if let previous = figureReturn, let reader = navigator {
+            await browse(in: reader, failure: "The reader couldn’t return to the previous page.") {
+                guard await self.restoreBrowsePosition(previous, in: reader, attachment: self.follow.attachment),
+                      self.navigator === reader else { return false }
+                self.figureReturn = nil
+                return true
+            }?.value
+            return
+        }
         guard let target = returnPosition else { return }
         await navigate(to: target, destination: .previous, in: edition, store: store)
     }
@@ -989,6 +1051,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             return false
         }
         restoreFollowOnFailure = false
+        figureReturn = nil
         player?.pause()
         player?.seek(to: target)
         switch destination {
@@ -1054,15 +1117,18 @@ final class ReaderBook: EPUBNavigatorDelegate {
         return BrowsePosition(locator: locator, restoreViewport: script)
     }
 
+    @discardableResult
     private func restoreBrowsePosition(_ position: BrowsePosition, in reader: EPUBNavigatorViewController,
-                                       attachment: Int) async {
-        guard await reader.go(to: position.locator), let script = position.restoreViewport else { return }
+                                       attachment: Int) async -> Bool {
+        guard await reader.go(to: position.locator) else { return false }
+        guard let script = position.restoreViewport else { return true }
         for _ in 0..<100 {
-            guard navigator === reader, follow.attachment == attachment, !Task.isCancelled else { return }
+            guard navigator === reader, follow.attachment == attachment, !Task.isCancelled else { return false }
             if let page = VisiblePassage.settledPage(in: reader.view),
-               (try? await page.evaluateJavaScript(script)) as? Bool == true { return }
+               (try? await page.evaluateJavaScript(script)) as? Bool == true { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        return false
     }
 
     private func showPassage(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController,

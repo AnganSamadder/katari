@@ -37,6 +37,8 @@ struct ArtOccurrence: Codable, Hashable, Sendable, Identifiable {
     var resourcePath: String
     var alt: String
     var narrative: Bool
+    /// The rendition document containing the marked image. Older indexes lack a visual destination.
+    var figureHref: String? = nil
 }
 
 struct Edition: Codable, Hashable, Sendable, Identifiable {

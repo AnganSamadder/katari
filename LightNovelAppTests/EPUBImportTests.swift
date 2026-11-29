@@ -1792,6 +1792,97 @@ extension EPUBImportTests {
     }
 
     @MainActor
+    func testVersionSevenArtworkRemainsInspectableUntilItsFigureDestinationsRefresh() async throws {
+        let source = try fixture("LanternFerry")
+        let root = try staging()
+        let oldStore = try LibraryStore(root: root) { url, directory in
+            var old = try await EPUBImporter().prepare(source: url, in: directory)
+            old.renditionVersion = 7
+            for i in old.artwork.indices { old.artwork[i].figureHref = nil }
+            return old
+        }
+        let legacy = try await oldStore.importBook(source).edition
+        let position = try XCTUnwrap(legacy.artwork.first?.reachedAt)
+        XCTAssertTrue(oldStore.setPosition(position, in: legacy))
+        oldStore.toggleBookmark(position, in: legacy)
+        let old = try XCTUnwrap(ReachedArtwork(edition: legacy, position: position).plates.first)
+        XCTAssertNil(old.figureHref)
+        let store = try LibraryStore(root: root, importer: EPUBImporter())
+        let refreshed = await store.editionForOpening(legacy)
+        let edition = try XCTUnwrap(refreshed)
+        let plate = try XCTUnwrap(ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.first)
+        XCTAssertEqual(plate.id, old.id)
+        XCTAssertEqual(plate.figureHref, edition.chapters.first?.href)
+        XCTAssertEqual(store.position(in: edition), position)
+        XCTAssertEqual(store.bookmarks(in: edition), [position])
+    }
+
+    @MainActor
+    func testOpenReachedFigureInAnImageOnlyInterludeAndReturnToPreviousPage() async throws {
+        let sourceBook = try await EPUBArchive(url: fixture("LanternFerry"))
+        let manifest = try await sourceBook.read("OEBPS/content.opf")
+        let opf = String(decoding: manifest, as: UTF8.self)
+            .replacingOccurrences(of: "</manifest>", with: #"<item id="map" href="Text/map.xhtml" media-type="application/xhtml+xml"/></manifest>"#)
+            .replacingOccurrences(of: #"<itemref idref="two"/>"#, with: #"<itemref idref="map"/><itemref idref="two"/>"#)
+        let interlude = """
+            <html><body><figure><img src="../Images/landing.jpg" alt="Inner harbor"/></figure>
+            <div style="height:2200px"></div><figure><img src="../Images/landing.jpg" alt="Outer harbor"/></figure></body></html>
+            """
+        let longSentence = "The ferry " + String(repeating: "crossed the water and ", count: 50) + "reached the shore."
+        let nextChapter = "<html><body><p>\(longSentence)</p><p>The boat landed.</p></body></html>"
+        let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/map.xhtml": Data(interlude.utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(nextChapter.utf8)])
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let edition = try await store.importBook(source).edition
+        let start = try XCTUnwrap(edition.spokenStart(for: edition.chapters[2]))
+        let plate = try XCTUnwrap(ReachedArtwork(edition: edition, position: start).plates.first { $0.alt == "Outer harbor" })
+        XCTAssertEqual(plate.figureHref, edition.chapters[1].href)
+        XCTAssertEqual(plate.position, start)
+        let book = ReaderBook()
+        let opened = await book.open(edition: edition, files: store.files(for: edition), position: 0)
+        XCTAssertTrue(opened)
+        let reader = try XCTUnwrap(book.navigator)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = reader
+        window.isHidden = false
+        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(book.ready)
+
+        // The sheet can dismiss after the cursor has moved back. Recheck before opening.
+        await book.openFigure(plate, in: edition, store: store)
+        XCTAssertFalse(book.canJumpBack)
+        XCTAssertNotNil(book.notice)
+        book.notice = nil
+        await book.openSearchResult(start, action: .listen, in: edition, store: store, privateLockScreen: true)
+        let player = try XCTUnwrap(book.player)
+        XCTAssertTrue(player.isPlaying)
+        await book.go(to: edition.chapters[0])
+        let before = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
+        XCTAssertEqual(before, edition.chapters[0].href)
+        await book.openFigure(plate, in: edition, store: store)
+        XCTAssertNil(book.notice)
+        XCTAssertTrue(book.canJumpBack)
+        let shown = try await reader.evaluateJavaScript("""
+            (() => { const img = [...document.images].find(item => item.alt === 'Outer harbor');
+                     const r = img?.getBoundingClientRect();
+                     return r && r.top < innerHeight && r.bottom > 0 ? window.readium.link.href : ''; })()
+            """).get() as? String
+        XCTAssertEqual(shown, plate.figureHref)
+        XCTAssertEqual(store.position(in: edition), start)
+        await book.jumpBack(in: edition, store: store)
+        XCTAssertNil(book.notice)
+        XCTAssertEqual(book.returnPosition, 0)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, start)
+        let returned = try await reader.evaluateJavaScript("window.readium.link.href").get() as? String
+        XCTAssertEqual(returned, before)
+        XCTAssertEqual(store.position(in: edition), start)
+    }
+
+    @MainActor
     func testLegacyCoverIndexRefreshPreservesReadingDataAcrossRelaunch() async throws {
         let chapter = """
             <html><body><p>The train stopped.</p><figure><img role="doc-cover"

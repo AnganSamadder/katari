@@ -930,9 +930,18 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertFalse(app.buttons["Zoom out"].isEnabled)
         app.buttons["Back"].tap()
         XCTAssertEqual(rows.count, 2)
-        sheet.buttons["Done"].tap()
+        rows.element(boundBy: 0).tap()
+        app.buttons["Go to figure"].tap()
+        let image = app.webViews.images["Harbor ropes"].firstMatch
+        XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let back = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        back.tap()
+        let sentence = app.webViews.staticTexts["The ferry departs."].firstMatch
+        XCTAssertTrue(sentence.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 15))
 
-        // Jump back still belongs to the search. Inspection must not write a new place.
+        // The earlier search still has its own return after the visual round trip.
         app.buttons["reader.jumpBack"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].waitForNonExistence(timeout: 15))
         openIllustrations()

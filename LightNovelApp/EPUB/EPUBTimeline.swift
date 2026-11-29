@@ -233,8 +233,10 @@ final class EPUBTimeline {
                 let narrative = isFigure && !omitArt && !coverFiles.contains(filename) && !alt.isEmpty
                     && (chapterHasProse || (!passages.isEmpty && spineIndex > 0))
                 guard artwork.count < 25_000 else { throw EPUBImportError.oversized }
-                artwork.append(ArtOccurrence(id: "\(editionID):\(spineIndex):\(artwork.count)", editionID: editionID,
-                                             reachedAt: nil, resourcePath: filename, alt: alt, narrative: narrative))
+                let id = "\(editionID):\(spineIndex):\(artwork.count)"
+                if narrative { node.attributes["data-katari-artwork"] = id }
+                artwork.append(ArtOccurrence(id: id, editionID: editionID, reachedAt: nil, resourcePath: filename,
+                                             alt: alt, narrative: narrative, figureHref: narrative ? href : nil))
                 if narrative { pendingArt.append((artwork.count - 1, chapterStart + position)) }
                 return
             }

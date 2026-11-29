@@ -28,6 +28,7 @@ struct IllustrationsSheet: View {
     let edition: Edition
     let store: LibraryStore
     @State var state = ArtPanelState()
+    let goToFigure: (ReachedArtwork.Plate) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -38,7 +39,8 @@ struct IllustrationsSheet: View {
                                            description: Text("Reopen this book to update its illustration index."))
                 } else {
                     let files = store.files(for: edition)
-                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition), state: state)
+                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
+                             state: state, goToFigure: goToFigure)
                         .id(files.directory)
                 }
             }
@@ -56,6 +58,7 @@ struct ArtPanel: View {
     let files: EditionFiles
     let position: Int?
     let state: ArtPanelState
+    let goToFigure: (ReachedArtwork.Plate) -> Void
 
     var body: some View {
         let reached = ReachedArtwork(edition: edition, position: position)
@@ -145,6 +148,9 @@ struct ArtPanel: View {
             HStack {
                 Button("Back", systemImage: "chevron.backward") { state.back() }
                 Spacer()
+                if plate.figureHref != nil {
+                    Button("Go to figure") { goToFigure(plate) }
+                }
             }
             .frame(minHeight: 44)
             .padding(.horizontal)
