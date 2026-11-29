@@ -19,6 +19,7 @@ struct ShelfView: View {
     @State private var listening: Edition?
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var details: Edition?
+    @State private var openAfterDetails: (edition: Edition, destination: ShelfDestination)?
     @FocusState private var searching: Bool
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
@@ -123,8 +124,17 @@ struct ShelfView: View {
                 }
             }
         }
-        .sheet(item: $details) { edition in
-            BookDetails(store: store, edition: edition, remove: {
+        .sheet(item: $details, onDismiss: {
+            guard let request = openAfterDetails else { return }
+            openAfterDetails = nil
+            open(request.edition, destination: request.destination)
+        }) { edition in
+            let resuming = store.shelfResumePosition(in: edition) != nil
+            let actions = bookActions(edition, resuming: resuming, prefix: "details") { destination in
+                openAfterDetails = (edition, destination)
+                details = nil
+            }
+            BookDetails(store: store, edition: edition, actions: actions, remove: {
                 try store.remove(edition)
                 if playback.player?.edition.id == edition.id { playback.close() }
                 details = nil
@@ -293,30 +303,17 @@ struct ShelfView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("shelf.savedPassage")
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { bookActions(edition, resuming: position != nil) }
-                VStack(alignment: .leading) { bookActions(edition, resuming: position != nil) }
+            bookActions(edition, resuming: position != nil, prefix: "shelf") { destination in
+                open(edition, destination: destination)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
         }
         .id(edition.id)
     }
 
-    @ViewBuilder
-    private func bookActions(_ edition: Edition, resuming: Bool) -> some View {
-        Button(resuming ? "Continue Reading" : "Read", systemImage: "book") {
-            open(edition, destination: .reader)
-        }
-        .frame(minHeight: 44)
-        .accessibilityIdentifier("shelf.read")
-        if !edition.passages.isEmpty {
-            Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones") {
-            open(edition, destination: .player)
-            }
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("shelf.listen")
-        }
+    private func bookActions(_ edition: Edition, resuming: Bool, prefix: String,
+                             perform: @escaping (ShelfDestination) -> Void) -> ShelfBookActions {
+        ShelfBookActions(resuming: resuming, canListen: !edition.passages.isEmpty, prefix: prefix,
+                         read: { perform(.reader) }, listen: { perform(.player) })
     }
 
     private func currentBookBar(_ edition: Edition) -> some View {
@@ -415,7 +412,7 @@ struct ShelfView: View {
 
     private var canPresentResults: Bool {
         resultsWaiting && preparation == nil && reading == nil && listening == nil && recovery == nil &&
-            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && collectionEditor == nil && !picking && !showingSettings
+            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && openAfterDetails == nil && collectionEditor == nil && !picking && !showingSettings
     }
 
     private var resultsSheet: some View {
