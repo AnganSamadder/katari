@@ -46,6 +46,7 @@ private struct ChapterEstimate: View {
     let position: Int
     @AppStorage("premium.voiceID") private var voice = ""
     @AppStorage("premium.model") private var model = PremiumModel.flash
+    @State private var budget: PremiumLocalBudget?
     @State private var loaded: PremiumEstimateSelection?
     @State private var result: Result<PremiumChapterQuote, PremiumQuoteError>?
 
@@ -65,7 +66,9 @@ private struct ChapterEstimate: View {
         .task(id: scope) {
             do {
                 let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model)
+                let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetFile)
                 try Task.checkCancellation()
+                budget = balance
                 result = .success(quote)
             } catch let error as PremiumQuoteError {
                 guard !Task.isCancelled else { return }
@@ -90,6 +93,17 @@ private struct ChapterEstimate: View {
         }
         Section("Estimated cost") {
             Text("USD \(usd(quote.microdollars)) at USD \(usd(quote.model.microdollarsPerCharacter * 1_000)) per 1,000 characters.")
+            if let budget {
+                switch budget {
+                case let .available(remaining):
+                    Text("Remaining local budget: USD \(usd(remaining))")
+                    if quote.microdollars > remaining {
+                        Text("The full chapter estimate exceeds the remaining local budget.")
+                    }
+                case .unavailable:
+                    Text("The local budget could not be read.")
+                }
+            }
             Text("This estimate is calculated on this device. Account rates and credits may differ.")
         }
     }

@@ -19,6 +19,15 @@ enum PremiumEnvironment {
         #endif
     }()
 
+    static let budgetFile: URL = {
+        let root = URL.applicationSupportDirectory.appending(path: "Premium-v1", directoryHint: .isDirectory)
+        #if READER_QA
+        return root.appending(path: "QA/authorization.json")
+        #else
+        return root.appending(path: "Live/authorization.json")
+        #endif
+    }()
+
     static let preferenceStore: UserDefaults? = {
         #if READER_QA
         let suite = "dev.local.lightnovel.reader.qa-premium-preferences"
