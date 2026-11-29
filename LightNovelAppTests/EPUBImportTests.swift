@@ -1594,7 +1594,9 @@ extension EPUBImportTests {
         let html = """
             <html><body><p id="line">🚢<ruby>海だ。空<rt> <span>マリ</span>ン。&#13;&#10;<em>スカ</em>イ </rt>色<rt>いろ</rt></ruby>だ。後。</p>
             <p id="joined"><ruby>夜だ。朝だ。<rt>よあけ。</rt><rt data-katari-reading-owner="0">余分</rt></ruby></p>
-            <p id="group"><ruby><rb>東。</rb><rb>京。</rb><rt>とう。</rt><rt>きょう。</rt><rp>(</rp></ruby></p></body></html>
+            <p id="group"><ruby><rb>東。</rb><rb>京。</rb><rt>とう。</rt><rt>きょう。</rt><rp>(</rp></ruby></p>
+            <p id="nested"><ruby>漢<rt><ruby>かん<rt>kan</rt></ruby></rt></ruby>。</p>
+            <p id="silent"><ruby>橋<rt aria-hidden="TRUE">はし</rt></ruby>。</p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: "LanternFerryJA")
         let root = try staging()
@@ -1610,10 +1612,24 @@ extension EPUBImportTests {
         XCTAssertTrue(opened)
         let reader = try XCTUnwrap(book.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.keyWindow
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = reader
-        window.isHidden = false
-        defer { book.close(); window.isHidden = true; window.rootViewController = nil }
+        let controller = ReaderPageController(navigator: reader, book: book)
+        let listened = expectation(description: "Native edit action handled")
+        controller.onListenFromSelection = {
+            Task {
+                await book.listenFromSelection(in: reader, edition: edition, store: store)
+                listened.fulfill()
+            }
+        }
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            book.close()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         let deadline = ContinuousClock.now + .seconds(12)
         while !book.ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
         XCTAssertTrue(book.ready)
@@ -1639,8 +1655,12 @@ extension EPUBImportTests {
         try await check("all('#joined rt:last-of-type')", nil)
         try await check("all('#group rt:last-of-type')", capital)
         try await check("all('#group rp')", nil)
+        try await check("all('#silent rt')", nil)
+        try await check("all('#nested rt rt')", try index("かんkan。"))
         try await check("pick(second,2,second,0)", sky)
-        await book.listenFromSelection(in: reader, edition: edition, store: store)
+        XCTAssertTrue(UIApplication.shared.sendAction(#selector(ReaderPageController.listenFromSelection),
+                                                      to: nil, from: nil, for: nil))
+        await fulfillment(of: [listened], timeout: 10)
         let player = try XCTUnwrap(book.player)
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, sky)

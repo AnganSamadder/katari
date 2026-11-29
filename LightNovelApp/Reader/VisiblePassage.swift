@@ -170,12 +170,17 @@ struct VisiblePassage: Decodable {
       }
       function record(node) {
         const parent = node.parentElement;
-        if (!parent || parent.closest("rp,rtc,[aria-hidden=true]")) return;
+        if (!parent || parent.closest("rp,rtc,[aria-hidden=true i]")) return;
         const start = node === range.startContainer ? range.startOffset : 0;
         const end = node === range.endContainer ? range.endOffset : node.length;
         if (start >= end) return;
         const rt = parent.closest("rt");
-        if (rt) return recordReading(rt, node, start, end);
+        if (rt) {
+          // Nested ruby text contributes to the outer indexed pronunciation.
+          const owner = rt.closest("rt[data-katari-reading-owner],rt[data-katari-reading-parts]");
+          if (owner) recordReading(owner, node, start, end);
+          return;
+        }
         const block = parent.closest(blockNames);
         if (!block) return;
         const base = baseOffset(block, node);
@@ -189,7 +194,7 @@ struct VisiblePassage: Decodable {
       else {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
           acceptNode(node) {
-            if (!range.intersectsNode(node) || node.matches?.("rp,rtc,[aria-hidden=true]")) return NodeFilter.FILTER_REJECT;
+            if (!range.intersectsNode(node) || node.matches?.("rp,rtc,[aria-hidden=true i]")) return NodeFilter.FILTER_REJECT;
             return node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
           }
         });
