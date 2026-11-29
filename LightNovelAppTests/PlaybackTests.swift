@@ -41,7 +41,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
-                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0); return true })
         player.play()
         XCTAssertEqual(output.spoken, ["きょう。"])
         let interrupted = try XCTUnwrap(output.finished)
@@ -74,7 +74,7 @@ final class PlaybackTests: XCTestCase {
         var preferred = "book"
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
-                                         selectVoice: { preferred }, savePosition: { saved.append($0) })
+                                         selectVoice: { preferred }, savePosition: { saved.append($0); return true })
         player.play()
         player.sleepAtChapterEnd()
         let story = try XCTUnwrap(output.finished)
@@ -122,7 +122,7 @@ final class PlaybackTests: XCTestCase {
             book.passages[1].spokenText = passage
             let output = Output()
             let player = PlaybackCoordinator(edition: book, position: 1, output: output,
-                                             selectVoice: { "book" }, savePosition: { _ in XCTFail("Preview moved the cursor") })
+                                             selectVoice: { "book" }, savePosition: { _ in XCTFail("Preview moved the cursor"); return false })
             player.previewVoice("sample")
             XCTAssertEqual(output.spoken, [String(passage.prefix(120))])
             XCTAssertEqual(output.voices, ["sample"])
@@ -136,7 +136,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var now = ContinuousClock.now
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output, now: { now },
-                                         selectVoice: { "book" }, savePosition: { _ in })
+                                         selectVoice: { "book" }, savePosition: { _ in true })
         player.connectSystem(title: "Book", privateLockScreen: true)
         let system = try XCTUnwrap(player.system)
         player.play()
@@ -173,7 +173,7 @@ final class PlaybackTests: XCTestCase {
         book.language = "en"
         let output = Output()
         let player = PlaybackCoordinator(edition: book, position: 0, output: output,
-                                         selectVoice: { "book" }, savePosition: { _ in })
+                                         selectVoice: { "book" }, savePosition: { _ in true })
         player.play()
         player.previewVoice("removed")
         XCTAssertEqual(output.spoken.last, "On a quiet morning, soft light came through the window.")
@@ -195,7 +195,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var preferred = "first"
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
-                                         selectVoice: { preferred }, savePosition: { _ in })
+                                         selectVoice: { preferred }, savePosition: { _ in true })
         player.play()
         player.sleepAtChapterEnd()
         let stale = try XCTUnwrap(output.finished)
@@ -229,7 +229,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
-                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0); return true })
         player.connectSystem(title: "Book", privateLockScreen: true)
         defer { player.close() }
         let info = MPNowPlayingInfoCenter.default()
@@ -275,7 +275,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: book, position: 0, output: output,
-                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0); return true })
         player.play()
         player.setSleep(minutes: 15)
         player.sleepAtChapterEnd()
@@ -310,7 +310,7 @@ final class PlaybackTests: XCTestCase {
         var instant = ContinuousClock.now
         let output = Output()
         let player = PlaybackCoordinator(edition: edition, position: 0, output: output, now: { instant },
-                                         selectVoice: { "test-voice" }, savePosition: { _ in })
+                                         selectVoice: { "test-voice" }, savePosition: { _ in true })
         player.setSleep(minutes: 5)
         player.play()
         player.setSleep(minutes: 15)
@@ -350,7 +350,7 @@ final class PlaybackTests: XCTestCase {
         var instant = realNow.advanced(by: .seconds(-301))
         let output = Output()
         let player = PlaybackCoordinator(edition: edition, position: 1, output: output, now: { instant },
-                                         selectVoice: { "test-voice" }, savePosition: { _ in })
+                                         selectVoice: { "test-voice" }, savePosition: { _ in true })
         player.play()
         let old = try XCTUnwrap(output.finished)
         player.setSleep(minutes: 5)
@@ -372,7 +372,7 @@ final class PlaybackTests: XCTestCase {
         let output = Output()
         var saved: [Int] = []
         let player = PlaybackCoordinator(edition: edition, position: 0, output: output,
-                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0) })
+                                         selectVoice: { "test-voice" }, savePosition: { saved.append($0); return true })
         player.connectSystem(title: "Edited title", privateLockScreen: true)
         defer { player.close() }
         let system = try XCTUnwrap(player.system)
@@ -412,12 +412,52 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.position, 1)
     }
 
+    func testFailedChapterStopAndRemoteSeekKeepTheLastSavedSentence() throws {
+        var book = edition
+        book.chapters = [BookChapter(href: "one.xhtml", title: "One", firstPassage: 0),
+                         BookChapter(href: "two.xhtml", title: "Two", firstPassage: 2)]
+        book.passages[2].anchor.href = "two.xhtml"
+        book.passages[2].anchor.spineIndex = 1
+        let output = Output()
+        var canSave = false
+        let player = PlaybackCoordinator(edition: book, position: 1, output: output,
+                                         selectVoice: { "fixture" }, savePosition: { _ in canSave })
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        defer { player.close() }
+        let remote = try XCTUnwrap(player.system)
+        player.play()
+        player.sleepAtChapterEnd()
+        let completion = try XCTUnwrap(output.finished)
+        completion(.completed)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(output.active)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertNotNil(player.message)
+        XCTAssertEqual(output.spoken, ["きょう。"])
+
+        player.play()
+        player.sleepAtChapterEnd()
+        XCTAssertEqual(remote.perform(.next), .commandFailed)
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(2))
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertNotNil(player.message)
+        canSave = true
+        XCTAssertEqual(remote.perform(.next), .success)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.position, 2)
+        XCTAssertNil(player.message)
+        completion(.completed)
+        XCTAssertEqual(output.spoken, ["きょう。", "きょう。"])
+    }
+
     func testUnavailableVoiceOrOutputKeepsSelectedPassageForRetry() {
         var voice: String?
         var saved: [Int] = []
         let output = Output()
         let player = PlaybackCoordinator(edition: edition, position: 99, output: output,
-                                         selectVoice: { voice }, savePosition: { saved.append($0) })
+                                         selectVoice: { voice }, savePosition: { saved.append($0); return true })
         player.play()
         XCTAssertEqual(player.position, 2)
         XCTAssertTrue(player.message?.contains("ja") == true)

@@ -36,7 +36,7 @@ final class PlaybackCoordinator {
     let edition: Edition
     private let output: any PlaybackOutput
     private let selectVoice: @MainActor () -> String?
-    private let savePosition: (Int) -> Void
+    private let savePosition: (Int) -> Bool
     private let now: () -> ContinuousClock.Instant
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private(set) var system: PlaybackSystem?
@@ -44,7 +44,7 @@ final class PlaybackCoordinator {
     @ObservationIgnored private var activeVoiceID: String?
 
     init(edition: Edition, position: Int, output: any PlaybackOutput, now: @escaping () -> ContinuousClock.Instant = { .now },
-         selectVoice: @escaping @MainActor () -> String?, savePosition: @escaping (Int) -> Void) {
+         selectVoice: @escaping @MainActor () -> String?, savePosition: @escaping (Int) -> Bool) {
         self.edition = edition
         self.position = min(max(0, position), max(0, edition.passages.count - 1))
         self.output = output
@@ -182,11 +182,12 @@ final class PlaybackCoordinator {
             if success, self.sleepTimer == .chapterEnd(next) {
                 self.clearSleep()
                 self.pause()
-                self.position = min(next, self.edition.passages.count - 1)
-                self.savePosition(self.position)
+                self.commitPosition(min(next, self.edition.passages.count - 1))
             } else if success, self.edition.passages.indices.contains(next) {
-                self.position = next
-                self.savePosition(next)
+                guard self.commitPosition(next) else {
+                    self.pause()
+                    return
+                }
                 self.speak(voiceID: voiceID)
             } else {
                 if success { self.clearSleep() }
@@ -209,19 +210,30 @@ final class PlaybackCoordinator {
         if deactivate { output.deactivate() }
     }
 
-    func seek(to index: Int) {
-        guard edition.passages.indices.contains(index) else { return }
-        if case .chapterEnd = sleepTimer { clearSleep() }
-        guard index != position else {
-            if preview != nil { pause() }
-            return
+    @discardableResult
+    private func commitPosition(_ index: Int) -> Bool {
+        guard savePosition(index) else {
+            message = "Your reading position could not be saved. Please try again."
+            return false
         }
-        let resume = isPlaying
-        pause()
         position = index
-        savePosition(index)
         message = nil
+        return true
+    }
+
+    @discardableResult
+    func seek(to index: Int) -> Bool {
+        guard edition.passages.indices.contains(index) else { return false }
+        let resume = isPlaying && index != position
+        if index != position {
+            pause()
+            guard commitPosition(index) else { return false }
+        } else if preview != nil {
+            pause()
+        }
+        if case .chapterEnd = sleepTimer { clearSleep() }
         if resume { play() }
+        return true
     }
 
     func setRate(_ value: Double) {
