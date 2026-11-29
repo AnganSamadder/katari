@@ -23,6 +23,7 @@ protocol PremiumKeyVault {
 
 @MainActor @Observable
 final class PremiumConnection {
+    let sessionAudio = PremiumSessionAudio()
     enum Status { case disconnected, connected, storageUnavailable }
     private(set) var status = Status.disconnected
     private(set) var validating = false

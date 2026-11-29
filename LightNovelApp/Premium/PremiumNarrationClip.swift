@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 
 enum PremiumAudioError: Error {
@@ -14,6 +15,18 @@ struct PremiumNarrationClip: Sendable {
     let url: URL
     let duration: Double
     let timings: [Timing]
+    let byteCount: Int
+    private let digest: SHA256.Digest
+
+    fileprivate func canReplay(for chunk: PremiumChapterQuote.Chunk) -> Bool {
+        guard timings.map(\.passage) == Array(chunk.passages),
+              let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let bytes = try? file.read(upToCount: byteCount + 1), bytes.count == byteCount,
+              SHA256.hash(data: bytes) == digest, let player = try? AVAudioPlayer(data: bytes),
+              abs(player.duration - duration) < 0.05, player.prepareToPlay() else { return false }
+        return true
+    }
 
     private struct Alignment: Decodable {
         let characters: [String]
@@ -84,11 +97,11 @@ struct PremiumNarrationClip: Sendable {
         try Task.checkCancellation()
         let url = directory.appending(path: UUID().uuidString)
         try result.audio.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return Self(url: url, duration: duration, timings: timings)
+        return Self(url: url, duration: duration, timings: timings, byteCount: result.audio.count, digest: SHA256.hash(data: result.audio))
     }
 }
 
-/// The app owns one workspace per process. On first use, clear audio left by an interrupted session.
+/// The app owns one workspace per process. Clear previous session audio at launch.
 actor PremiumAudioWorkspace {
     static let shared = PremiumAudioWorkspace(temporaryRoot: FileManager.default.temporaryDirectory)
     private let root: URL
@@ -98,14 +111,16 @@ actor PremiumAudioWorkspace {
         root = temporaryRoot.appending(path: "KatariGeneratedChapters-v1", directoryHint: .isDirectory)
     }
 
+    func prepareSession() throws {
+        guard !prepared else { return }
+        do { try FileManager.default.removeItem(at: root) }
+        catch CocoaError.fileNoSuchFile {}
+        prepared = true
+    }
+
     func makeDirectory() throws -> URL {
+        try prepareSession()
         let manager = FileManager.default
-        if !prepared {
-            do { try manager.removeItem(at: root) }
-            catch CocoaError.fileNoSuchFile {}
-            try manager.createDirectory(at: root, withIntermediateDirectories: true)
-            prepared = true
-        }
         let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
@@ -116,12 +131,23 @@ actor PremiumAudioWorkspace {
 final class PremiumGeneratedChapter: Sendable {
     let editionID: String
     let clips: [PremiumNarrationClip]
+    let requestIDs: [String]
     private let directory: URL
 
-    private init(editionID: String, clips: [PremiumNarrationClip], directory: URL) {
-        self.editionID = editionID
+    private init(approved: PremiumChapterQuote, clips: [PremiumNarrationClip], directory: URL) {
+        self.editionID = approved.editionID
+        requestIDs = approved.requestIDs
         self.clips = clips
         self.directory = directory
+    }
+
+    @concurrent func canReplay(_ quote: PremiumChapterQuote) async throws -> Bool {
+        guard requestIDs == quote.requestIDs, clips.count == quote.chunks.count else { return false }
+        for (clip, chunk) in zip(clips, quote.chunks) {
+            try Task.checkCancellation()
+            guard clip.canReplay(for: chunk) else { return false }
+        }
+        return true
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -154,7 +180,7 @@ final class PremiumGeneratedChapter: Sendable {
                 }
             }
             try Task.checkCancellation()
-            return PremiumGeneratedChapter(editionID: approved.editionID, clips: clips, directory: directory)
+            return PremiumGeneratedChapter(approved: approved, clips: clips, directory: directory)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error

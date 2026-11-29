@@ -28,6 +28,7 @@ private struct LibraryRoot: View {
             }
         }
         .task { if store == nil && !openFailed { load() } }
+        .task { try? await PremiumAudioWorkspace.shared.prepareSession() }
         .onOpenURL(perform: openDocument)
         .alert("Import EPUB", isPresented: Binding(
             get: { !incomingMessages.isEmpty },
