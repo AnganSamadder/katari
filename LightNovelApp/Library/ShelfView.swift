@@ -416,7 +416,9 @@ struct ShelfView: View {
             List(batch) { result in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(result.url.lastPathComponent).font(.headline)
-                    Text(result.message).foregroundStyle(.secondary)
+                    Text(result.message)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("import.outcome." + result.id.uuidString)
                     if let edition = result.edition, result.duplicate {
                         Button("View Existing Book") {
                             pendingDetails = edition
