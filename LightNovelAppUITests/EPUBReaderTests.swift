@@ -980,6 +980,13 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testPannedIllustrationKeepsTheSameDetailAfterRotation() async throws {
+        let device = XCUIDevice.shared
+        let initialOrientation = device.orientation
+        defer {
+            let restore = initialOrientation.isValidInterfaceOrientation ? initialOrientation : .portrait
+            if device.orientation != restore { device.orientation = restore }
+        }
+        device.orientation = .portrait
         // The central pixel's red channel identifies its horizontal position within the image.
         let size = CGSize(width: 1024, height: 128)
         let format = UIGraphicsImageRendererFormat()
@@ -1031,13 +1038,22 @@ final class EPUBReaderTests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         let panned = try redAtCenter()
         XCTAssertGreaterThan(panned, initial + 15)
-        let originalOrientation = XCUIDevice.shared.orientation
-        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = originalOrientation } }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        let portraitSize = canvas.frame.size
+        func rotate(to orientation: UIDeviceOrientation) async {
+            device.orientation = orientation
+            let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = app.frame
+                guard canvas.exists else { return false }
+                return orientation == .portrait
+                    ? frame.height > frame.width && canvas.frame.size == portraitSize
+                    : frame.width > frame.height && canvas.frame.size != portraitSize
+            }, object: nil)
+            await fulfillment(of: [resized], timeout: 10)
+        }
+        continueAfterFailure = true
+        await rotate(to: .landscapeLeft)
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
-        XCUIDevice.shared.orientation = .portrait
+        await rotate(to: .portrait)
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
         app.buttons["Fit"].tap()
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
