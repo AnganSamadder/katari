@@ -143,6 +143,20 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: ledger), record)
     }
 
+    func testCorruptSavedCandidateDoesNotRequireTemporarySpaceToReachSessionSample() async throws {
+        let root = try directory().resolvingSymlinksInPath()
+        let ledger = root.appending(path: "authorization.json")
+        try Data(#"{"retain":true,"consent":false,"spent":0,"attempts":[]}"#.utf8).write(to: ledger)
+        let edition = book([String(repeating: "X", count: 1_200), "Two"])
+        let plan = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        _ = try writeSavedClip(plan, index: 0, root: root, audio: Data([0, 1, 2]))
+        let store = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        // A regular file cannot contain the playback workspace.
+        let pinned = try await store.pinnedClips(for: plan, excluding: [plan.requestIDs[1]], firstOnly: true,
+                                                 workspace: PremiumAudioWorkspace(temporaryRoot: ledger))
+        XCTAssertTrue(pinned.isEmpty)
+    }
+
     @MainActor func testSavedHitsRequireRecordedPermissionAndMatchingPlayableAudio() async throws {
         let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
         let edition = book(["One"])

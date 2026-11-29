@@ -93,20 +93,18 @@ actor PremiumDownloads {
                 if firstOnly { break }
                 continue
             }
-            let metadataURL = directory.appending(path: key).appending(path: "alignment.json")
-            guard FileManager.default.fileExists(atPath: metadataURL.path) else { continue }
+            guard let saved = savedAudio(key: key, chunk: chunk, editionID: quote.editionID) else { continue }
             let temporary = try await workspace.makeDirectory()
             do {
                 try Task.checkCancellation()
                 // The workspace hop can let a deletion or a storage preference change finish.
-                guard started == change, permitsPlayback,
-                      let saved = savedAudio(key: key, chunk: chunk, editionID: quote.editionID) else {
+                guard started == change, permitsPlayback else {
                     try? FileManager.default.removeItem(at: temporary)
-                    continue
+                    return [:]
                 }
                 files[key] = try PremiumStoredClip.pin(saved.audio, requestID: key, editionID: quote.editionID, directory: temporary)
                 if !firstOnly, let metadata = saved.unnamedMetadata {
-                    identify(metadata, at: metadataURL, for: quote)
+                    identify(metadata, audio: saved.audio.bytes, in: directory.appending(path: key), for: quote)
                 }
             } catch {
                 try? FileManager.default.removeItem(at: temporary)
@@ -119,8 +117,13 @@ actor PremiumDownloads {
     }
 
     /// Preserve older alignment fields. A label is optional, including on a read-only volume.
-    private func identify(_ metadata: Data, at url: URL, for quote: PremiumChapterQuote) {
-        guard var fields = try? JSONSerialization.jsonObject(with: metadata) as? [String: Any] else { return }
+    private func identify(_ metadata: Data, audio: Data, in folder: URL, for quote: PremiumChapterQuote) {
+        let url = folder.appending(path: "alignment.json")
+        // Only label the same durable clip we verified before awaiting the temporary workspace.
+        guard folder.resolvingSymlinksInPath().path == folder.path,
+              Self.bytes(at: url, limit: 1_000_000) == metadata,
+              Self.bytes(at: folder.appending(path: "audio"), limit: audio.count) == audio,
+              var fields = try? JSONSerialization.jsonObject(with: metadata) as? [String: Any] else { return }
         var identity: [String: Any] = ["editionID": quote.editionID, "bookTitle": quote.bookTitle, "chapter": quote.chapter]
         identity["chapterTitle"] = quote.title
         fields["identity"] = identity
