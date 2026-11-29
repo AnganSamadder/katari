@@ -17,6 +17,9 @@ struct EPUBReader: View {
     }
 
     @State private var showingIllustrations = false
+    @State private var artState = ArtPanelState()
+    @State private var fitsCompanion = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
     @State private var contentsSelection: ReadiumShared.Link?
@@ -40,7 +43,7 @@ struct EPUBReader: View {
     @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    private var reader: some View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
@@ -169,7 +172,11 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
-                        Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
+                        if fitsCompanion && showingIllustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closeArtwork)
+                        } else {
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
+                        }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
@@ -226,14 +233,14 @@ struct EPUBReader: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingIllustrations, onDismiss: {
+            .sheet(isPresented: compactArtSheet, onDismiss: {
                 guard let plate = selectedFigure else { return }
                 selectedFigure = nil
                 Task { await book.openFigure(plate, in: edition, store: store) }
             }) {
-                IllustrationsSheet(edition: edition, store: store) { plate in
+                IllustrationsView(edition: edition, store: store, state: artState) { plate in
                     selectedFigure = plate
-                    showingIllustrations = false
+                    closeArtwork()
                 }
             }
             .sheet(isPresented: $showingContents, onDismiss: {
@@ -257,6 +264,25 @@ struct EPUBReader: View {
             .alert("Reader", isPresented: Binding(
                 get: { book.notice != nil }, set: { if !$0 { book.notice = nil } }
             )) { Button("OK") {} } message: { Text(book.notice ?? "") }
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let beside = IllustrationLayout.fitsBesideReader(
+                size: geometry.size, typeSize: typeSize,
+                hasDivision: geometry.reservedRegions(kind: .division).contains(where: \.isActive))
+            HStack(spacing: 0) {
+                reader.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if fitsCompanion && showingIllustrations {
+                    Divider()
+                    IllustrationsView(edition: edition, store: store, state: artState, closeCompanion: closeArtwork) { plate in
+                        Task { await book.openFigure(plate, in: edition, store: store) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .onChange(of: beside, initial: true) { fitsCompanion = beside }
         }
         .task(id: attempt) {
             guard book.navigator == nil else { return }
@@ -289,6 +315,21 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private var otherReaderModal: Bool {
+        editingText != nil || showingContents || passageList != nil || book.notice != nil
+    }
+
+    private var compactArtSheet: Binding<Bool> {
+        Binding(get: { showingIllustrations && !fitsCompanion && !otherReaderModal }, set: { shown in
+            if !shown && !fitsCompanion && !otherReaderModal { closeArtwork() }
+        })
+    }
+
+    private func closeArtwork() {
+        showingIllustrations = false
+        artState = ArtPanelState()
     }
 
     private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {

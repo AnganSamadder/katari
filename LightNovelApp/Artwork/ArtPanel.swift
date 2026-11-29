@@ -29,10 +29,19 @@ import SwiftUI
     }
 }
 
-struct IllustrationsSheet: View {
+enum IllustrationLayout {
+    static func fitsBesideReader(size: CGSize, typeSize: DynamicTypeSize, hasDivision: Bool) -> Bool {
+        let paneWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
+        return !hasDivision && !typeSize.isAccessibilitySize && size.width > size.height &&
+            size.width >= 2 * paneWidth + 1 && size.height >= 320
+    }
+}
+
+struct IllustrationsView: View {
     let edition: Edition
     let store: LibraryStore
-    @State var state = ArtPanelState()
+    let state: ArtPanelState
+    var closeCompanion: (() -> Void)? = nil
     let goToFigure: (ReachedArtwork.Plate) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -52,7 +61,13 @@ struct IllustrationsSheet: View {
             .navigationTitle("Illustrations")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if let closeCompanion {
+                        Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                    } else {
+                        Button("Done") { dismiss() }
+                    }
+                }
             }
         }
     }
