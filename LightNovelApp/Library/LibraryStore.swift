@@ -271,6 +271,18 @@ final class LibraryStore {
         state.bookmarks = next
     }
 
+    #if READER_QA && targetEnvironment(simulator)
+    func seedUnresolvedBookmarkForTesting() throws {
+        guard editions.count == 1, let edition = editions.first, let state = locations[edition.id] else {
+            throw LibraryError.missingBook
+        }
+        let missing = SavedBookLocation(index: edition.passages.count, in: edition)
+        if !state.bookmarks.contains(missing) {
+            try saveBookmarks(state.bookmarks + [missing], in: state)
+        }
+    }
+    #endif
+
     /// Revalidates the selected chapter and the unresolved item at commit time.
     /// Confirming a bookmark repairs that bookmark independently of progress.
     @discardableResult

@@ -86,7 +86,13 @@ private struct LibraryRoot: View {
                 if CommandLine.arguments.contains("--qa-reset-library"), FileManager.default.fileExists(atPath: root.path) {
                     try FileManager.default.removeItem(at: root)
                 }
-                store = try LibraryStore(root: root, importer: EPUBImporter())
+                let library = try LibraryStore(root: root, importer: EPUBImporter())
+                #if targetEnvironment(simulator)
+                if CommandLine.arguments.contains("--qa-unresolved-bookmark") {
+                    try library.seedUnresolvedBookmarkForTesting()
+                }
+                #endif
+                store = library
             } else {
                 store = try LibraryStore()
             }

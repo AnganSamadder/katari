@@ -6,6 +6,7 @@ struct PassageBookmarks: View {
     let book: ReaderBook
     let select: (Int, ReaderPlaceAction) -> Void
     @State private var recovery: AnchorRecovery?
+    @State private var recoveredIndex: Int?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -62,9 +63,16 @@ struct PassageBookmarks: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .sheet(item: $recovery) { item in
+            .sheet(item: $recovery, onDismiss: {
+                guard let index = recoveredIndex else { return }
+                recoveredIndex = nil
+                select(index, .read)
+            }) { item in
                 NavigationStack {
-                    RecoverySheet(store: store, edition: edition, recovery: item) { _ in recovery = nil }
+                    RecoverySheet(store: store, edition: edition, recovery: item) { index in
+                        recoveredIndex = index
+                        recovery = nil
+                    }
                 }
             }
             .alert("Bookmarks", isPresented: Binding(
