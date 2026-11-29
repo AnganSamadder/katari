@@ -1372,15 +1372,17 @@ extension EPUBImportTests {
 extension EPUBImportTests {
     @MainActor private func glyphImages(in web: WKWebView, boxes script: String) async throws -> [Data] {
         let boxes = try await web.evaluateJavaScript(script)
-        var images: [Data] = []
-        for box in try XCTUnwrap(boxes as? [[CGFloat]]) {
-            let config = WKSnapshotConfiguration()
-            // Stay inside the glyph box; adjacent base and reading boxes can share a fractional edge.
-            config.rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1).integral
-            let image = try await web.takeSnapshot(configuration: config)
-            images.append(try XCTUnwrap(image.pngData()))
+        // Compare both readings in the same rendered frame.
+        let frame = try await web.takeSnapshot(configuration: nil)
+        let bitmap = try XCTUnwrap(frame.cgImage)
+        let scale = CGFloat(bitmap.width) / web.bounds.width
+        return try XCTUnwrap(boxes as? [[CGFloat]]).map { box in
+            // Neighboring base and reading boxes can share a fractional edge.
+            let rect = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).insetBy(dx: 1, dy: 1)
+            let pixels = rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            let crop = try XCTUnwrap(bitmap.cropping(to: pixels))
+            return try XCTUnwrap(UIImage(cgImage: crop).pngData())
         }
-        return images
     }
 
     @MainActor func testRubyHighlightPaintsTheSelectedGlyphsAndPreservesSelection() async throws {
@@ -1477,28 +1479,6 @@ extension EPUBImportTests {
         XCTAssertEqual(annotations.first?.text, "  マリン。\r\nスカイ  ")
         XCTAssertEqual(annotations.compactMap { $0.attributes["data-katari-reading-parts"] }, ["0:5:2:4 5:4:8:3"])
 
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
-        let navigation = EPUBTestNavigation()
-        web.navigationDelegate = navigation
-        web.loadHTMLString(String(decoding: document, as: UTF8.self), baseURL: nil)
-        await fulfillment(of: [navigation.ready], timeout: 10)
-        _ = try await web.callAsyncJavaScript("""
-            document.head.insertAdjacentHTML('beforeend','<meta name="viewport" content="width=device-width,initial-scale=1">');
-            const style = document.createElement('style');
-            style.textContent = css + '#line { margin: 30px; width: 300px; height: 360px; font: 30px serif; } rt {font-size: 18px;}';
-            document.head.appendChild(style);
-            window.readium = {link:{href}};
-            window.line = document.querySelector('#line');
-            const reading = line.querySelector('rt');
-            window.labels = [...reading.querySelectorAll('span,em')];
-            window.markup = line.innerHTML;
-            getSelection().setBaseAndExtent(labels[1].firstChild, 1, labels[0].firstChild, 0);
-            return true;
-            """, arguments: ["href": edition.chapters[0].href, "css": SavedPassage.stylesheet], in: nil, contentWorld: .page)
-        func mark(_ index: Int) async throws {
-            let visible = try await web.evaluateJavaScript(SavedPassage.script(for: indexed[index].anchor))
-            XCTAssertEqual(visible as? Bool, true)
-        }
         let boxes = """
             labels.map(e => {
               const range = new Range(); range.selectNodeContents(e);
@@ -1506,12 +1486,37 @@ extension EPUBImportTests {
             })
             """
         for (mode, indent) in [("vertical-rl", 0), ("horizontal-tb", 0), ("vertical-rl", 130), ("horizontal-tb", 130)] {
-            // A hanging first line can put visible ruby outside its paragraph’s background.
-            _ = try await web.evaluateJavaScript("""
-                line.style.writingMode = '\(mode)';
-                line.style.marginInlineStart = '\(indent + 10)px';
-                line.style.textIndent = '\(-indent)px';
-                """)
+            // Establish the chapter viewport and publisher layout before taking the first snapshot.
+            let head = """
+                <head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+                \(SavedPassage.stylesheet)
+                #line { writing-mode: \(mode); margin: 30px; margin-inline-start: \(indent + 10)px;
+                    text-indent: \(-indent)px; width: 300px; height: 360px; font: 30px serif; }
+                rt { font-size: 18px; }
+                </style>
+                """
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+            let navigation = EPUBTestNavigation()
+            web.navigationDelegate = navigation
+            let html = String(decoding: document, as: UTF8.self).replacingOccurrences(of: "<head>", with: head)
+            web.loadHTMLString(html, baseURL: nil)
+            await fulfillment(of: [navigation.ready], timeout: 10)
+            _ = try await web.callAsyncJavaScript("""
+                window.readium = {link:{href}};
+                window.line = document.querySelector('#line');
+                window.labels = [...line.querySelector('rt').querySelectorAll('span,em')];
+                window.markup = line.innerHTML;
+                return true;
+                """, arguments: ["href": edition.chapters[0].href], in: nil, contentWorld: .page)
+            // Compare all three paint states at one viewport. Seeking each anchor would scroll to a different glyph.
+            let raw = try await web.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]")
+            let frame = try XCTUnwrap(raw as? [Double])
+            let viewport = VisiblePassage.Viewport(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+            func mark(_ index: Int) async throws {
+                let script = try SavedPassage.script(for: indexed[index].anchor, visibleIn: viewport)
+                let visible = try await web.evaluateJavaScript(script)
+                XCTAssertEqual(visible as? Bool, true)
+            }
             try await mark(2)
             let inactive = try await glyphImages(in: web, boxes: boxes)
             guard inactive.count == 2 else { return XCTFail("Expected both parts of the publisher reading") }
@@ -1523,6 +1528,8 @@ extension EPUBImportTests {
             let second = try await glyphImages(in: web, boxes: boxes)
             XCTAssertEqual(second[0], inactive[0], mode)
             XCTAssertNotEqual(second[1], inactive[1], mode)
+            _ = try await web.evaluateJavaScript("getSelection().setBaseAndExtent(labels[1].firstChild, 1, labels[0].firstChild, 0)")
+            try await mark(0)
             try await mark(2)
             let preserved = try await web.evaluateJavaScript("""
                 line.innerHTML === markup && getSelection().anchorNode === labels[1].firstChild &&
