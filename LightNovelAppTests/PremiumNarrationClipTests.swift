@@ -168,10 +168,32 @@ final class PremiumNarrationClipTests: XCTestCase {
         try setDate(old, for: firstID)
         let replay = try await session.replay(first)
         XCTAssertNotNil(replay)
+        let afterReplay = try await store.clips()
+        let lastUse = try XCTUnwrap(afterReplay.first { $0.id == firstID }?.date)
+        XCTAssertGreaterThan(lastUse, newer)
         try await save(third)
         let kept = try await store.clips()
         XCTAssertEqual(Set(kept.map(\.id)), [firstID, third.requestIDs[0]])
+        XCTAssertEqual(kept.first { $0.id == firstID }?.date, lastUse)
         XCTAssertEqual(try Data(contentsOf: ledger), record)
+    }
+
+    func testPlayingPinnedAudioDoesNotPromoteADamagedReplacement() async throws {
+        let root = try directory().resolvingSymlinksInPath(), folder = root.appending(path: "Downloads")
+        let store = PremiumDownloads(directory: folder)
+        try await store.setRetention(true)
+        let quote = try await PremiumChapterQuote.estimate(edition: book(["One"]), position: 0, voice: "V", model: .flash)
+        let url = try writeSavedClip(quote, index: 0, root: root, audio: NarrationFixtureAudio.wave())
+        let pinned = try await store.pinnedClips(for: quote, excluding: [], firstOnly: true)
+        XCTAssertEqual(Set(pinned.files.keys), Set(quote.requestIDs))
+        let listed = try await store.clips()
+        try await store.remove(listed)
+        _ = try writeSavedClip(quote, index: 0, root: root, audio: Data([0, 1, 2]))
+        let original = Date(timeIntervalSince1970: 1000)
+        try FileManager.default.setAttributes([.modificationDate: original], ofItemAtPath: url.deletingLastPathComponent().path)
+        try await store.recordPlayback(for: quote, requests: Set(quote.requestIDs), pinned: pinned)
+        let after = try await store.clips()
+        XCTAssertEqual(after.map(\.date), [original])
     }
 
     @MainActor func testSavedChapterReopensWithoutSubmissionAndDeletionKeepsActivePlayback() async throws {
@@ -265,7 +287,7 @@ final class PremiumNarrationClipTests: XCTestCase {
         // A regular file cannot contain the playback workspace.
         let pinned = try await store.pinnedClips(for: plan, excluding: [plan.requestIDs[1]], firstOnly: true,
                                                  workspace: PremiumAudioWorkspace(temporaryRoot: ledger))
-        XCTAssertTrue(pinned.isEmpty)
+        XCTAssertTrue(pinned.files.isEmpty)
     }
 
     @MainActor func testSavedHitsRequireRecordedPermissionAndMatchingPlayableAudio() async throws {
@@ -334,9 +356,9 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertTrue(afterReplay.allSatisfy { $0.date > old })
         let workspace = PremiumAudioWorkspace(temporaryRoot: root)
         let first = try await downloads.pinnedClips(for: quote, excluding: [], firstOnly: true, workspace: workspace)
-        XCTAssertEqual(Set(first.keys), [keys[0]])
+        XCTAssertEqual(Set(first.files.keys), [keys[0]])
         let sessionFirst = try await downloads.pinnedClips(for: quote, excluding: [keys[0]], firstOnly: true, workspace: workspace)
-        XCTAssertTrue(sessionFirst.isEmpty)
+        XCTAssertTrue(sessionFirst.files.isEmpty)
         do {
             let overlap = PremiumAttemptHistory(attempts: [keys[1], key(2...2)], excerptAttempts: [keys[1], key(2...2)])
             _ = try await session.estimate(edition: edition, position: 1, voice: "V", model: .flash, history: overlap)

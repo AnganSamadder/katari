@@ -45,12 +45,18 @@ final class PremiumSessionAudio {
         return Dictionary(uniqueKeysWithValues: current.map { ($0.requestID, $0) })
     }
 
-    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false, firstOnly: Bool = false) async throws -> [String: PremiumStoredClip] {
+    private func lookup(for quote: PremiumChapterQuote, promote: Bool, firstOnly: Bool) async throws
+        -> (hits: [String: PremiumStoredClip], pinned: PremiumDownloads.Pinned?) {
         let session = try await sessionClips(for: quote, promote: promote)
-        let saved = try await downloads?.pinnedClips(for: quote, excluding: Set(session.keys), firstOnly: firstOnly) ?? [:]
+        let pinned = try await downloads?.pinnedClips(for: quote, excluding: Set(session.keys), firstOnly: firstOnly)
         try Task.checkCancellation()
         let current = files.filter { session[$0.requestID] === $0 }
-        return saved.merging(current.map { ($0.requestID, $0) }) { _, temporary in temporary }
+        let hits = (pinned?.files ?? [:]).merging(current.map { ($0.requestID, $0) }) { _, temporary in temporary }
+        return (hits, pinned)
+    }
+
+    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false) async throws -> [String: PremiumStoredClip] {
+        try await lookup(for: quote, promote: promote, firstOnly: false).hits
     }
 
     func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
@@ -79,17 +85,17 @@ final class PremiumSessionAudio {
     }
 
     func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
-        let hits = try await verifiedClips(for: quote, promote: true, firstOnly: true)
+        let (hits, pinned) = try await lookup(for: quote, promote: true, firstOnly: true)
         guard let first = quote.requestIDs.lazy.compactMap({ hits[$0] }).first else { return nil }
-        try await downloads?.recordPlayback(for: quote, requests: [first.requestID])
+        try await downloads?.recordPlayback(for: quote, requests: [first.requestID], pinned: pinned)
         return first
     }
 
     func replay(_ quote: PremiumChapterQuote) async throws -> PremiumGeneratedChapter? {
-        let hits = try await verifiedClips(for: quote, promote: true)
+        let (hits, pinned) = try await lookup(for: quote, promote: true, firstOnly: false)
         let ordered = quote.requestIDs.compactMap { hits[$0] }
         guard ordered.count == quote.chunks.count else { return nil }
-        try await downloads?.recordPlayback(for: quote, requests: Set(hits.keys))
+        try await downloads?.recordPlayback(for: quote, requests: Set(hits.keys), pinned: pinned)
         return PremiumGeneratedChapter(editionID: quote.editionID, files: ordered)
     }
 }
