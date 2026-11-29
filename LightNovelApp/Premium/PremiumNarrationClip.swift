@@ -18,7 +18,7 @@ struct PremiumNarrationClip: Sendable {
     let byteCount: Int
     private let digest: SHA256.Digest
 
-    fileprivate func canReplay(for chunk: PremiumChapterQuote.Chunk) -> Bool {
+    @concurrent func canReplay(for chunk: PremiumChapterQuote.Chunk) async -> Bool {
         guard timings.map(\.passage) == Array(chunk.passages),
               let file = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? file.close() }
@@ -127,63 +127,74 @@ actor PremiumAudioWorkspace {
     }
 }
 
-/// Owns the temporary audio files for one completed generation. Keep this object alive during playback.
-final class PremiumGeneratedChapter: Sendable {
+/// The session cache and any active chapter share ownership of this immutable file.
+final class PremiumStoredClip: Sendable {
+    let requestID: String
     let editionID: String
-    let clips: [PremiumNarrationClip]
-    let requestIDs: [String]
-    private let directory: URL
+    let clip: PremiumNarrationClip
 
-    private init(approved: PremiumChapterQuote, clips: [PremiumNarrationClip], directory: URL) {
-        self.editionID = approved.editionID
-        requestIDs = approved.requestIDs
-        self.clips = clips
-        self.directory = directory
+    private init(requestID: String, editionID: String, clip: PremiumNarrationClip) {
+        self.requestID = requestID
+        self.editionID = editionID
+        self.clip = clip
     }
 
-    @concurrent func canReplay(_ quote: PremiumChapterQuote) async throws -> Bool {
-        guard requestIDs == quote.requestIDs, clips.count == quote.chunks.count else { return false }
-        for (clip, chunk) in zip(clips, quote.chunks) {
-            try Task.checkCancellation()
-            guard clip.canReplay(for: chunk) else { return false }
-        }
-        return true
-    }
+    deinit { try? FileManager.default.removeItem(at: clip.url.deletingLastPathComponent()) }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
-
-    @concurrent static func generate(
-        approved: PremiumChapterQuote, edition: Edition, ledger: URL,
-        workspace: PremiumAudioWorkspace = .shared,
-        checkAuthorization: @MainActor @Sendable () throws -> Void,
-        startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
-    ) async throws -> PremiumGeneratedChapter {
-        try Task.checkCancellation()
+    @concurrent static func prepare(_ bytes: Data, for chunk: PremiumChapterQuote.Chunk, quote: PremiumChapterQuote,
+                                    workspace: PremiumAudioWorkspace) async throws -> PremiumStoredClip {
         let directory = try await workspace.makeDirectory()
         do {
-            let clips = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
-                                                                          checkAuthorization: checkAuthorization) { chunk in
-                let request = try startRequest(chunk)
-                return Task {
-                    try await withTaskCancellationHandler {
-                        let bytes: Data
-                        do { bytes = try await request.value }
-                        catch {
-                            if request.isCancelled { throw CancellationError() }
-                            throw error
-                        }
-                        guard !request.isCancelled else { throw CancellationError() }
-                        return try await PremiumNarrationClip.prepare(bytes, for: chunk, in: directory)
-                    } onCancel: {
-                        request.cancel()
-                    }
-                }
-            }
-            try Task.checkCancellation()
-            return PremiumGeneratedChapter(approved: approved, clips: clips, directory: directory)
+            let clip = try await PremiumNarrationClip.prepare(bytes, for: chunk, in: directory)
+            let id = chunk.requestID(editionID: quote.editionID, language: quote.language, voice: quote.voice, model: quote.model)
+            return PremiumStoredClip(requestID: id, editionID: quote.editionID, clip: clip)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+}
+
+final class PremiumGeneratedChapter: Sendable {
+    let editionID: String
+    let clips: [PremiumNarrationClip]
+    private let files: [PremiumStoredClip]
+
+    init(editionID: String, files: [PremiumStoredClip]) {
+        self.editionID = editionID
+        self.files = files
+        clips = files.map(\.clip)
+    }
+
+    @concurrent static func generate(
+        approved: PremiumChapterQuote, edition: Edition, ledger: URL,
+        workspace: PremiumAudioWorkspace = .shared, cache: PremiumSessionAudio? = nil,
+        checkAuthorization: @MainActor @Sendable () throws -> Void,
+        startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
+    ) async throws -> PremiumGeneratedChapter {
+        try Task.checkCancellation()
+        let pinned = try await cache?.verifiedClips(for: approved, promote: true) ?? [:]
+        let files = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
+                                                                       pinned: pinned, checkAuthorization: checkAuthorization) { chunk in
+            let request = try startRequest(chunk)
+            return Task {
+                try await withTaskCancellationHandler {
+                    let bytes: Data
+                    do { bytes = try await request.value }
+                    catch {
+                        if request.isCancelled { throw CancellationError() }
+                        throw error
+                    }
+                    guard !request.isCancelled else { throw CancellationError() }
+                    let file = try await PremiumStoredClip.prepare(bytes, for: chunk, quote: approved, workspace: workspace)
+                    cache?.remember(file)
+                    return file
+                } onCancel: {
+                    request.cancel()
+                }
+            }
+        }
+        try Task.checkCancellation()
+        return PremiumGeneratedChapter(editionID: edition.id, files: files)
     }
 }

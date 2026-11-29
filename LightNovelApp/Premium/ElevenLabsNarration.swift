@@ -105,7 +105,7 @@ struct ElevenLabsNarration {
         do {
             return try await connection.duringNarration { [self] in
                 return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
-                                                              checkAuthorization: {
+                                                              cache: connection.sessionAudio, checkAuthorization: {
                     try checkSelection()
                     guard connection.authorizationRevision == revision, connection.status == .connected,
                           connection.allowsCloudText else { throw PremiumConnectionError.unavailable }

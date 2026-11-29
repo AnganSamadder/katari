@@ -47,7 +47,12 @@ struct PremiumChapterQuote: Equatable, Sendable {
     let chunks: [Chunk]
     let voice: String
     let model: PremiumModel
-    var characters: Int { chunks.reduce(0) { $0 + $1.characters } }
+    private(set) var cachedRequestIDs: Set<String> = []
+    var missingIndices: [Int] {
+        if cachedRequestIDs.isEmpty { return Array(chunks.indices) }
+        return requestIDs.enumerated().compactMap { cachedRequestIDs.contains($0.element) ? nil : $0.offset }
+    }
+    var characters: Int { missingIndices.reduce(0) { $0 + chunks[$1].characters } }
     var requestIDs: [String] {
         chunks.map { $0.requestID(editionID: editionID, language: language, voice: voice, model: model) }
     }
@@ -60,7 +65,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
     }
 
     @concurrent static func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
-                                     history: PremiumAttemptHistory = .init()) async throws -> Self {
+                                     history: PremiumAttemptHistory = .init(), cachedRequestIDs: Set<String> = []) async throws -> Self {
         try Task.checkCancellation()
         guard isValidVoice(voice) else { throw PremiumQuoteError.invalidVoice }
 
@@ -70,10 +75,14 @@ struct PremiumChapterQuote: Equatable, Sendable {
         }
 
         let chunks = try makeChunks(in: range, edition: edition)
+        var missingHistory = history
+        missingHistory.attempts.subtract(cachedRequestIDs)
         let attempted = try hasAttempt(in: range, chunks: chunks, edition: edition, chapter: chapter,
-                                       voice: voice, model: model, history: history)
-        return Self(editionID: edition.id, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
-                    passages: range, chunks: chunks, voice: voice, model: model)
+                                       voice: voice, model: model, history: missingHistory)
+        let quote = Self(editionID: edition.id, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
+                    passages: range, chunks: chunks, voice: voice, model: model, cachedRequestIDs: cachedRequestIDs)
+        guard cachedRequestIDs.isSubset(of: quote.requestIDs) else { throw PremiumReservationError.stale }
+        return quote
     }
 
     private static func makeChunks(in range: Range<Int>, edition: Edition) throws -> [Chunk] {

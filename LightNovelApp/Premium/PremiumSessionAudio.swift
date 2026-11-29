@@ -1,9 +1,9 @@
 import Observation
 
-/// Holds completed chapters for this app session. Each active player also owns its files.
+/// Verified clips remain available for the session, including after a later request fails.
 @MainActor @Observable
 final class PremiumSessionAudio {
-    private var chapters: [PremiumGeneratedChapter] = []
+    private var files: [PremiumStoredClip] = []
     private let byteLimit: Int
     private(set) var revision = 0
 
@@ -12,30 +12,59 @@ final class PremiumSessionAudio {
     }
 
     func containsEdition(_ editionID: String) -> Bool {
-        chapters.contains { $0.editionID == editionID }
+        files.contains { $0.editionID == editionID }
     }
 
-    func remember(_ chapter: PremiumGeneratedChapter) {
-        func size(_ item: PremiumGeneratedChapter) -> Int { item.clips.reduce(0) { $0 + $1.byteCount } }
-        guard size(chapter) <= byteLimit else { return }
-        chapters.removeAll { $0.requestIDs == chapter.requestIDs }
-        chapters.append(chapter)
-        var total = chapters.reduce(0) { $0 + size($1) }
-        while total > byteLimit { total -= size(chapters.removeFirst()) }
+    func remember(_ file: PremiumStoredClip) {
+        guard file.clip.byteCount <= byteLimit else { return }
+        files.removeAll { $0.requestID == file.requestID }
+        files.append(file)
+        var total = files.reduce(0) { $0 + $1.clip.byteCount }
+        while total > byteLimit { total -= files.removeFirst().clip.byteCount }
         revision += 1
     }
 
-    func replay(_ quote: PremiumChapterQuote) async throws -> PremiumGeneratedChapter? {
-        let keys = quote.requestIDs
-        guard let chapter = chapters.first(where: { $0.requestIDs == keys }) else { return nil }
-        let valid = try await chapter.canReplay(quote)
-        try Task.checkCancellation()
-        guard let index = chapters.firstIndex(where: { $0 === chapter }) else { return nil }
-        guard valid else {
-            chapters.remove(at: index)
-            revision += 1
-            return nil
+    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false) async throws -> [String: PremiumStoredClip] {
+        var hits: [String: PremiumStoredClip] = [:]
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) {
+            guard let file = files.first(where: { $0.requestID == key }) else { continue }
+            let valid = await file.clip.canReplay(for: chunk)
+            try Task.checkCancellation()
+            guard let index = files.firstIndex(where: { $0 === file }) else { continue }
+            if valid { hits[key] = file }
+            else {
+                files.remove(at: index)
+                revision += 1
+            }
         }
-        return chapter
+        // Other lookups or inserts may have evicted earlier hits while later files were validated.
+        let current = files.filter { hits[$0.requestID] === $0 }
+        if promote && !current.isEmpty {
+            let keys = Set(current.map(\.requestID))
+            files.removeAll { keys.contains($0.requestID) }
+            files.append(contentsOf: current)
+        }
+        return Dictionary(uniqueKeysWithValues: current.map { ($0.requestID, $0) })
+    }
+
+    func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
+                  history: PremiumAttemptHistory) async throws -> PremiumChapterQuote {
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model, history: history)
+        let hits = try await verifiedClips(for: quote)
+        guard !hits.isEmpty else { return quote }
+        return try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model,
+                                                     history: history, cachedRequestIDs: Set(hits.keys))
+    }
+
+    func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
+        let hits = try await verifiedClips(for: quote, promote: true)
+        return quote.requestIDs.lazy.compactMap { hits[$0] }.first
+    }
+
+    func replay(_ quote: PremiumChapterQuote) async throws -> PremiumGeneratedChapter? {
+        let hits = try await verifiedClips(for: quote, promote: true)
+        let ordered = quote.requestIDs.compactMap { hits[$0] }
+        guard ordered.count == quote.chunks.count else { return nil }
+        return PremiumGeneratedChapter(editionID: quote.editionID, files: ordered)
     }
 }

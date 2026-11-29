@@ -1,4 +1,5 @@
 #if READER_QA
+import ReadiumZIPFoundation
 import XCTest
 
 final class PremiumChapterQuoteScreenTests: XCTestCase {
@@ -73,6 +74,67 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         voice.typeText("FixtureVoice")
         app.navigationBars["Premium voice"].buttons.element(boundBy: 0).tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
+    }
+
+    @MainActor func testApproveOnlyRemainingRequestAfterPartialRejection() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library", "--premium-qa"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
+        app.terminate()
+        let source = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let demo = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LanternFerry", withExtension: "epub"))
+        try FileManager.default.copyItem(at: demo, to: source)
+        let archive = try await Archive(url: source, accessMode: .update)
+        let path = "OEBPS/Text/ch1.xhtml"
+        let entries = try await archive.entries()
+        try await archive.remove(XCTUnwrap(entries.first { $0.path == path }))
+        let sentence = String(repeating: "a", count: 1_199) + "."
+        let html = Data("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Two requests</title></head><body><p>\(sentence)</p><p>Two.</p></body></html>".utf8)
+        try await archive.addEntry(with: path, type: .file, uncompressedSize: Int64(html.count)) { start, length in
+            html.subdata(in: Int(start)..<(Int(start) + length))
+        }
+        app.launchArguments = ["--qa-library", "--premium-qa", "--qa-reject-second-narration"]
+        app.open(source)
+        let receipt = app.alerts["Import EPUB"].buttons["OK"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
+        receipt.tap()
+        configureVoice(in: app)
+        app.buttons["shelf.read"].tap()
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        options.tap()
+        app.buttons["Premium voice"].tap()
+        let list = app.collectionViews["premium.chapterEstimate"]
+        let approve = app.buttons["premium.approve"]
+        func tapApproval(_ label: String) {
+            for _ in 0..<3 where !approve.exists || !approve.isHittable { list.swipeUp() }
+            XCTAssertEqual(approve.label, label)
+            approve.tap()
+        }
+        let characters = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Characters to send:")).firstMatch
+        XCTAssertTrue(characters.waitForExistence(timeout: 15))
+        XCTAssertEqual(characters.label.filter(\.isNumber), "1204", characters.label)
+        tapApproval("Approve and play chapter")
+        let remaining = app.staticTexts["Characters to send: 4"]
+        for _ in 0..<3 where !remaining.isHittable { list.swipeDown() }
+        XCTAssertTrue(remaining.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Audio already available for 1 of 2 requests."].exists)
+        let preview = app.buttons["premium.preview"]
+        for _ in 0..<3 where !preview.exists || !preview.isHittable { list.swipeUp() }
+        XCTAssertEqual(app.staticTexts["premium.status"].label,
+                       "The provider reported a quota limit. Review the estimate before retrying.")
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
+        XCTAssertFalse(app.buttons["Stop generation"].exists)
+        preview.tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Preview cached sample", timeout: 10))
+        if !approve.isHittable { list.swipeDown() }
+        tapApproval("Approve remaining requests and play")
+        XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 15))
     }
 
     @MainActor func testApproveChapterFromReader() { approveChapter(fromReader: true) }

@@ -81,17 +81,20 @@ final class PlaybackTests: XCTestCase {
         let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "V", model: .flash)
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
+        let cache = PremiumSessionAudio()
         let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: book,
                                                                 ledger: root.appending(path: "ledger"),
-                                                                workspace: .init(temporaryRoot: root), checkAuthorization: {}) { chunk in
+                                                                workspace: .init(temporaryRoot: root), cache: cache, checkAuthorization: {}) { chunk in
             Task { try await PremiumTestNarration.response(for: chunk) }
         }
+        let cached = try await cache.sample(quote)
+        let sample = try XCTUnwrap(cached)
         var instant = ContinuousClock.Instant.now
         var saves: [Int] = []
         let output = Output()
         let player = PlaybackCoordinator(edition: book, position: 1, output: output, now: { instant },
                                          selectVoice: { "device" }, savePosition: { saves.append($0); return true })
-        player.previewCachedSample(chapter)
+        player.previewCachedSample(sample)
         XCTAssertEqual(output.sampleURL, chapter.clips.first?.url)
         XCTAssertTrue(player.isPreviewingSample)
         output.sampleFinished?(.completed)
@@ -99,19 +102,19 @@ final class PlaybackTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertTrue(player.playPremiumChapter(chapter))
         output.clipTime = 7.25
-        player.previewCachedSample(chapter)
+        player.previewCachedSample(sample)
         let stale = try XCTUnwrap(output.sampleFinished)
         player.stopCachedPreview()
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(output.clipStarts.last, 7.25)
-        player.previewCachedSample(chapter)
+        player.previewCachedSample(sample)
         stale(.completed)
         XCTAssertTrue(player.isPreviewingSample)
         output.sampleFinished?(.cancelled)
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(player.hasPreview)
         player.play()
-        player.previewCachedSample(chapter)
+        player.previewCachedSample(sample)
         player.setSleep(minutes: 1)
         instant = instant.advanced(by: .seconds(61))
         output.sampleFinished?(.completed)
