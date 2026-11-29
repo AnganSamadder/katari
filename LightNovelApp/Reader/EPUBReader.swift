@@ -43,6 +43,8 @@ struct EPUBReader: View {
     @State private var followingBeforeEditing = false
     @Environment(\.dismiss) private var dismiss
 
+    private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
+
     private var reader: some View {
         NavigationStack {
             Group {
@@ -117,7 +119,7 @@ struct EPUBReader: View {
                             Task { await book.jumpBack(in: edition, store: store) }
                         }
                         .accessibilityIdentifier("reader.jumpBack")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                        .disabled(!canBrowse)
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -188,7 +190,7 @@ struct EPUBReader: View {
                             Button(chapter.title) { Task { await book.go(to: chapter) } }
                         }
                     }
-                    .disabled(!book.ready || book.changingChapter || book.savingPlace)
+                    .disabled(!canBrowse)
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
@@ -238,7 +240,7 @@ struct EPUBReader: View {
                 selectedFigure = nil
                 Task { await book.openFigure(plate, in: edition, store: store) }
             }) {
-                IllustrationsView(edition: edition, store: store, state: artState) { plate in
+                IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
                     selectedFigure = plate
                     closeArtwork()
                 }
@@ -276,7 +278,8 @@ struct EPUBReader: View {
                 reader.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if fitsCompanion && showingIllustrations {
                     Divider()
-                    IllustrationsView(edition: edition, store: store, state: artState, closeCompanion: closeArtwork) { plate in
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
                         Task { await book.openFigure(plate, in: edition, store: store) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

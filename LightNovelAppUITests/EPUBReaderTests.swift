@@ -1067,6 +1067,14 @@ final class EPUBReaderTests: XCTestCase {
         zoom.tap()
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
         await rotate(to: .landscapeLeft)
+        let figure = app.buttons["Go to figure"]
+        XCTAssertTrue(figure.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        figure.tap()
+        let jumpBack = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(jumpBack.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertTrue(reader.images["Harbor map"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        jumpBack.tap()
+        XCTAssertTrue(reader.staticTexts["The ferry departs."].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
         closeCompanion.tap()
         XCTAssertTrue(canvas.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["reader.jumpBack"].isEnabled)
@@ -1082,9 +1090,14 @@ final class EPUBReaderTests: XCTestCase {
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         device.orientation = .portrait
-        XCTAssertTrue(cancel.isHittable)
+        let portraitEditor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.height > app.frame.width && cancel.isHittable
+        }, object: nil)
+        await fulfillment(of: [portraitEditor], timeout: 10)
+        let done = app.navigationBars["Illustrations"].buttons["Done"]
+        XCTAssertFalse(done.exists && done.isHittable)
         cancel.tap()
-        XCTAssertTrue(app.navigationBars["Illustrations"].buttons["Done"].waitForExistence(timeout: 10))
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Fit"].isHittable)
     }
 

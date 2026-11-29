@@ -41,6 +41,7 @@ struct IllustrationsView: View {
     let edition: Edition
     let store: LibraryStore
     let state: ArtPanelState
+    let canGoToFigure: Bool
     var closeCompanion: (() -> Void)? = nil
     let goToFigure: (ReachedArtwork.Plate) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -54,7 +55,7 @@ struct IllustrationsView: View {
                 } else {
                     let files = store.files(for: edition)
                     ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
-                             state: state, goToFigure: goToFigure)
+                             state: state, canGoToFigure: canGoToFigure, goToFigure: goToFigure)
                         .id(files.directory)
                 }
             }
@@ -78,6 +79,7 @@ struct ArtPanel: View {
     let files: EditionFiles
     let position: Int?
     let state: ArtPanelState
+    let canGoToFigure: Bool
     let goToFigure: (ReachedArtwork.Plate) -> Void
 
     var body: some View {
@@ -170,6 +172,7 @@ struct ArtPanel: View {
                 Spacer()
                 if plate.figureHref != nil {
                     Button("Go to figure") { goToFigure(plate) }
+                        .disabled(!canGoToFigure)
                 }
             }
             .frame(minHeight: 44)
