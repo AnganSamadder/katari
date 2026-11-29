@@ -134,6 +134,20 @@ struct ArtworkTests {
         #expect(panel.selected(in: .single) == .audio)
     }
 
+    @Test func closingDuringResizeUsesTheVisiblePane() {
+        var panel = ReaderCompanionSelection()
+        #expect(panel.inline(in: .beside, settled: .tabletop) == nil)
+        panel.requested = .audio
+        #expect(panel.inline(in: .tabletop, settled: .beside) == .audio)
+        panel.close(in: .tabletop)
+        #expect(panel.inline(in: .tabletop, settled: .tabletop) == nil)
+        var leaving = ReaderCompanionSelection()
+        leaving.requested = .audio
+        #expect(leaving.inline(in: .beside, settled: .tabletop) == .audio)
+        leaving.close(in: .beside)
+        #expect(leaving.selected(in: .tabletop) == .audio)
+    }
+
     @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {
         let wide = PlateViewport(canvas: CGSize(width: 400, height: 200), extent: CGSize(width: 800, height: 400))
         let folded = PlateViewport(canvas: CGSize(width: 200, height: 300), extent: CGSize(width: 600, height: 300))

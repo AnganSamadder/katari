@@ -103,6 +103,12 @@ struct ReaderCompanionSelection {
         requested ?? (placement == .tabletop && offersTabletopAudio ? .audio : nil)
     }
 
+    func inline(in live: ReaderCompanionLayout.Placement, settled: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
+        guard settled.showsInline(selected(in: settled)) else { return nil }
+        let selection = selected(in: live)
+        return live.showsInline(selection) ? selection : nil
+    }
+
     mutating func close(in placement: ReaderCompanionLayout.Placement) {
         if placement == .tabletop && selected(in: placement) == .audio { offersTabletopAudio = false }
         requested = nil

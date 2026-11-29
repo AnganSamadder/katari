@@ -19,10 +19,7 @@ struct EPUBReader: View {
     @State private var companion = ReaderCompanionSelection()
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
-    private var selectedCompanion: ReaderCompanion? {
-        companion.selected(in: placement)
-    }
-    private var fitsCompanion: Bool { placement.showsInline(selectedCompanion) }
+    private var fitsCompanion: Bool { placement.showsInline(companion.selected(in: placement)) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -49,7 +46,7 @@ struct EPUBReader: View {
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
 
-    private var reader: some View {
+    private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
@@ -158,13 +155,13 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
-                        if fitsCompanion && selectedCompanion == .illustrations {
-                            Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                        if inline == .illustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closePanel)
                         } else {
                             Button("Illustrations", systemImage: "photo.on.rectangle") { companion.requested = .illustrations }
                         }
-                        if fitsCompanion && selectedCompanion == .audio {
-                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                        if inline == .audio {
+                            Button("Close audio controls", systemImage: "xmark", action: closePanel)
                         } else {
                             Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
                         }
@@ -226,16 +223,17 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize)
-            let inline = fitsCompanion ? companion.selected(in: layout.placement) : nil
+            let inline = companion.inline(in: layout.placement, settled: placement)
+            let closePanel = { closeCompanion(in: layout.placement) }
             ReaderCompanionPanes(layout: layout, selection: inline) {
-                reader
+                reader(inline: inline, closePanel: closePanel)
             } companion: {
                 if inline == .audio {
                     VStack(spacing: 0) {
                         HStack {
                             Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
                             Spacer()
-                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                            Button("Close audio controls", systemImage: "xmark", action: closePanel)
                                 .labelStyle(.iconOnly)
                                 .frame(minWidth: 44, minHeight: 44)
                         }
@@ -244,7 +242,7 @@ struct EPUBReader: View {
                     }
                 } else {
                     IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, closeCompanion: closeCompanion) { plate in
+                                      canGoToFigure: canBrowse, closeCompanion: closePanel) { plate in
                         Task { await book.openFigure(plate, in: edition, store: store) }
                     }
                 }
@@ -290,12 +288,12 @@ struct EPUBReader: View {
                     audioControls
                         .navigationTitle("Audio controls")
                         .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: closeCompanion) } }
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { closeCompanion(in: placement) } } }
                 }
             } else {
                 IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
                     selectedFigure = plate
-                    closeCompanion()
+                    closeCompanion(in: placement)
                 }
             }
         }
@@ -387,12 +385,12 @@ struct EPUBReader: View {
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
         Binding(get: { fitsCompanion || otherReaderModal ? nil : companion.requested }, set: { shown in
-            if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion() }
+            if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion(in: placement) }
         })
     }
 
-    private func closeCompanion() {
-        companion.close(in: placement)
+    private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
+        companion.close(in: displayedPlacement)
         artState = ArtPanelState()
     }
 
