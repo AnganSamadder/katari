@@ -33,8 +33,10 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(transport.value as? String, sentence)
         XCTAssertTrue((app.staticTexts["reader.narrationPassage"].value as? String)?.hasPrefix("Passage 4 of ") == true)
         transport.tap()
-        app.buttons["reader.jumpBack"].tap()
-        XCTAssertTrue(transport.wait(for: \.value, toEqual: "First landing.", timeout: 10))
+        let back = app.buttons["reader.jumpBack"]
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(transport.value as? String, "First landing.")
     }
 
     @MainActor func testHideAndShowControlsPreservesPlaybackAndBrowsing() async throws {
