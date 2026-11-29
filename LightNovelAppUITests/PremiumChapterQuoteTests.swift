@@ -100,8 +100,14 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         menu.tap()
         app.buttons["Premium voice"].tap()
         let approve = app.buttons["premium.approve"]
-        XCTAssertTrue(approve.waitForExistence(timeout: 15))
-        if !approve.isHittable { app.swipeUp() }
+        let quoteTitle = app.staticTexts["The last crossing"]
+        XCTAssertTrue(quoteTitle.waitForExistence(timeout: 15))
+        let estimate = app.collectionViews.containing(.staticText, identifier: "The last crossing").firstMatch
+        // A short sheet creates lower list rows only as the user scrolls them into view.
+        for _ in 0..<3 where !approve.exists || !approve.isHittable {
+            estimate.swipeUp()
+        }
+        XCTAssertTrue(approve.isHittable)
         approve.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
         if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }
