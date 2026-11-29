@@ -58,7 +58,7 @@ actor PremiumDownloads {
         return (try? hasDirectory()) == true && PremiumLocalBudget.permitsSavedPlayback(at: ledger)
     }
 
-    private func savedAudio(key: String, chunk: PremiumChapterQuote.Chunk, editionID: String) -> PremiumStoredClip.SavedAudio? {
+    private func savedAudio(key: String, chunk: PremiumChapterQuote.Chunk, editionID: String) -> (audio: PremiumStoredClip.SavedAudio, unnamedMetadata: Data?)? {
         let folder = directory.appending(path: key)
         guard let flags = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               flags.isDirectory == true, flags.isSymbolicLink != true,
@@ -67,8 +67,9 @@ actor PremiumDownloads {
               saved.identity?.editionID == nil || saved.identity?.editionID == editionID,
               (1...8_000_000).contains(saved.bytes),
               let audio = Self.bytes(at: folder.appending(path: "audio"), limit: saved.bytes),
-              audio.count == saved.bytes else { return nil }
-        return PremiumStoredClip.SavedAudio(audio, duration: saved.duration, timings: saved.indices, chunk: chunk)
+              audio.count == saved.bytes,
+              let verified = PremiumStoredClip.SavedAudio(audio, duration: saved.duration, timings: saved.indices, chunk: chunk) else { return nil }
+        return (verified, saved.identity == nil ? metadata : nil)
     }
 
     func verifiedSizes(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>) throws -> [String: Int] {
@@ -76,7 +77,7 @@ actor PremiumDownloads {
         var sizes: [String: Int] = [:]
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) where !sessionKeys.contains(key) {
             try Task.checkCancellation()
-            sizes[key] = savedAudio(key: key, chunk: chunk, editionID: quote.editionID)?.bytes.count
+            sizes[key] = savedAudio(key: key, chunk: chunk, editionID: quote.editionID)?.audio.bytes.count
         }
         return sizes
     }
@@ -96,7 +97,15 @@ actor PremiumDownloads {
             let temporary = try await workspace.makeDirectory()
             do {
                 try Task.checkCancellation()
-                files[key] = try PremiumStoredClip.pin(saved, requestID: key, editionID: quote.editionID, directory: temporary)
+                // The workspace hop can let a deletion or a storage preference change finish.
+                guard started == change, permitsPlayback else {
+                    try? FileManager.default.removeItem(at: temporary)
+                    return [:]
+                }
+                files[key] = try PremiumStoredClip.pin(saved.audio, requestID: key, editionID: quote.editionID, directory: temporary)
+                if !firstOnly, let metadata = saved.unnamedMetadata {
+                    identify(metadata, audio: saved.audio.bytes, in: directory.appending(path: key), for: quote)
+                }
             } catch {
                 try? FileManager.default.removeItem(at: temporary)
                 throw error
@@ -105,6 +114,21 @@ actor PremiumDownloads {
         }
         guard started == change, permitsPlayback else { return [:] }
         return files
+    }
+
+    /// Preserve older alignment fields. A label is optional, including on a read-only volume.
+    private func identify(_ metadata: Data, audio: Data, in folder: URL, for quote: PremiumChapterQuote) {
+        let url = folder.appending(path: "alignment.json")
+        // Only label the same durable clip we verified before awaiting the temporary workspace.
+        guard folder.resolvingSymlinksInPath().path == folder.path,
+              Self.bytes(at: url, limit: 1_000_000) == metadata,
+              Self.bytes(at: folder.appending(path: "audio"), limit: audio.count) == audio,
+              var fields = try? JSONSerialization.jsonObject(with: metadata) as? [String: Any] else { return }
+        var identity: [String: Any] = ["editionID": quote.editionID, "bookTitle": quote.bookTitle, "chapter": quote.chapter]
+        identity["chapterTitle"] = quote.title
+        fields["identity"] = identity
+        guard let updated = try? JSONSerialization.data(withJSONObject: fields), updated.count <= 1_000_000 else { return }
+        try? updated.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func hasDirectory() throws -> Bool {
