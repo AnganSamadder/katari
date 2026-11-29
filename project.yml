@@ -94,6 +94,24 @@ targets:
       - target: LightNovelApp
       - package: ReadiumZIP
         product: ReadiumZIPFoundation
+  ReaderPerformanceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [ReaderPerformanceTests]
+    postBuildScripts:
+      - name: Generate illustrated performance EPUB
+        script: |
+          /usr/bin/python3 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+        inputFiles:
+          - $(SRCROOT)/Fixtures/performance/make_epub.py
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HarborPerformance.epub
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.performancetests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LightNovelApp
 schemes:
   LightNovelApp:
     build:
@@ -106,3 +124,12 @@ schemes:
           defaultPlan: true
         - path: TestPlans/Duo.xctestplan
         - path: TestPlans/Release.xctestplan
+  ReaderPerformance:
+    build:
+      targets:
+        LightNovelApp: all
+    test:
+      config: ReleaseQA
+      commandLineArguments:
+        "--qa-library": true
+      targets: [ReaderPerformanceTests]

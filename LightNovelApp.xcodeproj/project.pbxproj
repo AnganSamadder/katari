@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		00D6D0657BD3D13E9561B5FD /* PlateImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9A35597932A897989F10F8 /* PlateImage.swift */; };
+		0F231186C6937AE5FE4698A1 /* ReaderPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC07802C85E391BCD88E6CD /* ReaderPerformanceTests.swift */; };
 		104762EA66288646F656F618 /* BrandTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */; };
 		15A2D7E05D3F2646FA653822 /* EPUBTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07747B13FF9A4C802D4C2A7E /* EPUBTimeline.swift */; };
 		166B4F1907D3900762D44076 /* ArtPanelRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2809BF83612FCC78991D25B /* ArtPanelRenderTests.swift */; };
@@ -90,6 +91,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		616D87597C336A365289B7FF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 32D4797B24EB35C4A3FC0960 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DF898F996A15BA818C705FE4;
+			remoteInfo = LightNovelApp;
+		};
 		72C1E52640362C084ADD850E /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 32D4797B24EB35C4A3FC0960 /* Project object */;
@@ -118,6 +126,7 @@
 		1ADFFFD59DBF37999CC13B1F /* ArtImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtImageLoader.swift; sourceTree = "<group>"; };
 		1B1AC835D0DA02531796E3C2 /* ArtworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkTests.swift; sourceTree = "<group>"; };
 		1CFA1665610ACEBB3919D4A3 /* BrandConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandConfig.swift; sourceTree = "<group>"; };
+		1D830340E9DD16DC094687E1 /* ReaderPerformanceTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ReaderPerformanceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F20499C75CB74A88D2E577F /* PremiumDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumDownloads.swift; sourceTree = "<group>"; };
 		1FD8B8788FF2A78145D8F718 /* AnchorRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorRecoveryTests.swift; sourceTree = "<group>"; };
 		27799283A594F31480DFEBEE /* PremiumChapterQuoteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumChapterQuoteTests.swift; sourceTree = "<group>"; };
@@ -145,6 +154,7 @@
 		7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSystem.swift; sourceTree = "<group>"; };
 		8A7050DC6AF1075C390933F1 /* PremiumConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumConnection.swift; sourceTree = "<group>"; };
 		92665DECC4EA957658E0C900 /* LightNovelApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightNovelApp.swift; sourceTree = "<group>"; };
+		9AC07802C85E391BCD88E6CD /* ReaderPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPerformanceTests.swift; sourceTree = "<group>"; };
 		9E544A2AEFBD42247BBF4437 /* BrandTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandTheme.swift; sourceTree = "<group>"; };
 		A139C13BF80FF1CF7063BFAB /* EPUBStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBStyles.swift; sourceTree = "<group>"; };
 		AB5530FE15AFF9AE3D5BCDCB /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -267,6 +277,7 @@
 				DCE00583536393E8F1688265 /* LightNovelApp.app */,
 				BF91B1A6F5DBAC23EDC356DD /* LightNovelAppTests.xctest */,
 				E063A2943494B19C22AC181C /* LightNovelAppUITests.xctest */,
+				1D830340E9DD16DC094687E1 /* ReaderPerformanceTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -307,6 +318,14 @@
 				C383DBFBE834F0827ACC29EC /* KatariTestWide.ttf */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		4DEE5D7A4CDDE96B274D895B /* ReaderPerformanceTests */ = {
+			isa = PBXGroup;
+			children = (
+				9AC07802C85E391BCD88E6CD /* ReaderPerformanceTests.swift */,
+			);
+			path = ReaderPerformanceTests;
 			sourceTree = "<group>";
 		};
 		50CAB33B529D7869E25EE30B /* Premium */ = {
@@ -399,6 +418,7 @@
 				AE5FF030C986D6058756BC0F /* LightNovelApp */,
 				0A243E81ABF21631D5961D9E /* LightNovelAppTests */,
 				28F2F3F1B7D27ACD66BEFE7A /* LightNovelAppUITests */,
+				4DEE5D7A4CDDE96B274D895B /* ReaderPerformanceTests */,
 				26C3F29A965AC2E64EDE3345 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -436,6 +456,25 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0C595D957B611CA1E116C4D4 /* ReaderPerformanceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 54A64C5FEF796FD8AE3C3E10 /* Build configuration list for PBXNativeTarget "ReaderPerformanceTests" */;
+			buildPhases = (
+				20A1E1E1DCD879B422361393 /* Sources */,
+				7B668C330B11A2ABF33E15C6 /* Generate illustrated performance EPUB */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D1C0A8A6DD3EE407B6AD1BDD /* PBXTargetDependency */,
+			);
+			name = ReaderPerformanceTests;
+			packageProductDependencies = (
+			);
+			productName = ReaderPerformanceTests;
+			productReference = 1D830340E9DD16DC094687E1 /* ReaderPerformanceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		572AE9FAAB890158C65BCF87 /* LightNovelAppUITests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3F1F0E99CB09AAE2D0C94F9E /* Build configuration list for PBXNativeTarget "LightNovelAppUITests" */;
@@ -536,6 +575,7 @@
 				DF898F996A15BA818C705FE4 /* LightNovelApp */,
 				A653243E27178D39080DA017 /* LightNovelAppTests */,
 				572AE9FAAB890158C65BCF87 /* LightNovelAppUITests */,
+				0C595D957B611CA1E116C4D4 /* ReaderPerformanceTests */,
 			);
 		};
 /* End PBXProject section */
@@ -562,6 +602,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		7B668C330B11A2ABF33E15C6 /* Generate illustrated performance EPUB */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Fixtures/performance/make_epub.py",
+			);
+			name = "Generate illustrated performance EPUB";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HarborPerformance.epub",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
 		9B49F644B3F172AB96A25B48 /* Bundle original demo books */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -609,6 +669,14 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		20A1E1E1DCD879B422361393 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0F231186C6937AE5FE4698A1 /* ReaderPerformanceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5448D7421EE9E9AAEF10631B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -713,6 +781,11 @@
 			target = DF898F996A15BA818C705FE4 /* LightNovelApp */;
 			targetProxy = 72C1E52640362C084ADD850E /* PBXContainerItemProxy */;
 		};
+		D1C0A8A6DD3EE407B6AD1BDD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DF898F996A15BA818C705FE4 /* LightNovelApp */;
+			targetProxy = 616D87597C336A365289B7FF /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -758,6 +831,23 @@
 					"@loader_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = ReleaseQA;
+		};
+		40086060DDADAFDB4BEC5CDD /* ReleaseQA */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.performancetests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
@@ -932,6 +1022,23 @@
 			};
 			name = Debug;
 		};
+		C890007B217510DB01FFA07C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.performancetests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = Debug;
+		};
 		CB94AF724CE34B3A0C343293 /* ReleaseQA */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1023,6 +1130,23 @@
 			};
 			name = Release;
 		};
+		DAD9B8D22A5DC0A70DF4DCBB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.local.lightnovel.reader.performancetests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LightNovelApp.app/LightNovelApp";
+			};
+			name = Release;
+		};
 		DF5DCE9CC07134D2F4ECD705 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1059,6 +1183,16 @@
 				182DF2E4E2CCC94BA3108899 /* Debug */,
 				632DC8EE34541BE90C0C24B9 /* Release */,
 				CB94AF724CE34B3A0C343293 /* ReleaseQA */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		54A64C5FEF796FD8AE3C3E10 /* Build configuration list for PBXNativeTarget "ReaderPerformanceTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C890007B217510DB01FFA07C /* Debug */,
+				DAD9B8D22A5DC0A70DF4DCBB /* Release */,
+				40086060DDADAFDB4BEC5CDD /* ReleaseQA */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
