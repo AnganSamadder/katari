@@ -1,0 +1,111 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import LightNovelApp
+
+struct ArtworkTests {
+    private func occurrence(_ id: String, _ position: Int?, edition: String = "book",
+                            narrative: Bool = true, path: String = "art/shared.png") -> ArtOccurrence {
+        ArtOccurrence(id: id, editionID: edition, reachedAt: position, resourcePath: path,
+                      alt: "Caption \(id)", narrative: narrative)
+    }
+
+    private func edition(_ occurrences: [ArtOccurrence]) -> Edition {
+        let passages = (0..<4).map { index in
+            Passage(anchor: BookAnchor(editionID: "book", href: "ch.xhtml", spineIndex: 0,
+                                       selector: "#p\(index)", offset: 0, length: 4, quote: "Text"),
+                    spokenText: "Text")
+        }
+        return Edition(id: "book", title: "Demo", author: "", language: "en", chapters: [],
+                       passages: passages, artwork: occurrences)
+    }
+
+    @MainActor @Test func allRoutesUseOnlyReachedNarrativeOccurrences() throws {
+        let book = edition([occurrence("second use", 2), occurrence("first use", 1),
+                            occurrence("unknown", nil), occurrence("cover", 0, narrative: false),
+                            occurrence("other edition", 0, edition: "ja"), occurrence("negative", -1),
+                            occurrence("invalid index", 99)])
+        for position: Int? in [nil, -1, 0, 4, 99] {
+            #expect(ReachedArtwork(edition: book, position: position).plates.isEmpty)
+        }
+        var damaged = book
+        damaged.passages[2].anchor.editionID = "another book"
+        #expect(ReachedArtwork(edition: damaged, position: 2).plates.isEmpty)
+        #expect(ReachedArtwork(edition: damaged, position: 3).plates.map(\.id) == ["first use"])
+        let reached = ReachedArtwork(edition: book, position: 2)
+        #expect(reached.plates.map(\.id) == ["first use", "second use"])
+        let second = try #require(reached.plates.last)
+        let state = ArtPanelState()
+        state.route = .list
+        state.inspect(second)
+        #expect(state.route.inspected(in: reached)?.position == 2)
+        let rewound = ReachedArtwork(edition: book, position: 1)
+        #expect(rewound.plates.map(\.alt) == ["Caption first use"])
+        #expect(state.route.inspected(in: rewound) == nil)
+        #expect(ArtRoute.inspect(editionID: "ja", id: second.id).inspected(in: reached) == nil)
+        state.zoom = 3
+        state.back()
+        #expect(state.route == .list)
+        #expect(state.zoom == 1)
+        state.back()
+        #expect(state.route == .latest)
+    }
+
+    @Test func loaderDownsamplesLocalRasterAndKeepsSizeSpecificCache() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let files = EditionFiles(directory: directory)
+        try FileManager.default.createDirectory(at: files.resources.appending(path: "art"),
+                                                withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let context = try #require(CGContext(data: nil, width: 800, height: 400, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let input = try #require(context.makeImage())
+        let file = files.resources.appending(path: "art/shared.png")
+        let output = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, input, nil)
+        try #require(CGImageDestinationFinalize(output))
+        let plate = try #require(ReachedArtwork(edition: edition([occurrence("first", 0)]), position: 0).plates.first)
+        let loader = ArtImageLoader()
+        let small = try await loader.image(for: plate, files: files, maxPixelSize: 100)
+        #expect(small.width == 100)
+        #expect(small.height == 50)
+        let cached = try await loader.image(for: plate, files: files, maxPixelSize: 100)
+        #expect(small === cached)
+        let detail = try await loader.image(for: plate, files: files, maxPixelSize: 600)
+        #expect(detail.width == 600)
+
+        // A valid raster outside Resources would decode successfully if an
+        // importer ever left a symlink here and the loader followed it.
+        let outside = directory.appending(path: "outside.png")
+        try FileManager.default.copyItem(at: file, to: outside)
+        try FileManager.default.createSymbolicLink(at: files.resources.appending(path: "linked.png"),
+                                                  withDestinationURL: outside)
+        let linked = try #require(ReachedArtwork(edition: edition([occurrence("link", 0, path: "linked.png")]),
+                                                 position: 0).plates.first)
+        await #expect(throws: ArtImageLoader.Failure.self) {
+            try await loader.image(for: linked, files: files, maxPixelSize: 100)
+        }
+    }
+
+    @Test func loaderRejectsUnreadableOrEscapingResources() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let files = EditionFiles(directory: directory)
+        try FileManager.default.createDirectory(at: files.resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("not a picture".utf8).write(to: files.resources.appending(path: "broken.png"))
+        let link = files.resources.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory)
+        let loader = ArtImageLoader()
+        for path in ["../outside.png", "link/original.epub", "/tmp/plate.png", "https://invalid.test/a",
+                     "", "broken.png", "missing.png"] {
+            let plate = try #require(ReachedArtwork(edition: edition([occurrence("first", 0, path: path)]),
+                                                    position: 0).plates.first)
+            await #expect(throws: (any Error).self) {
+                try await loader.image(for: plate, files: files, maxPixelSize: 128)
+            }
+        }
+    }
+}

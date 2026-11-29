@@ -16,6 +16,7 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
+    @State private var showingIllustrations = false
     @State private var showingContents = false
     @State private var contentsSelection: ReadiumShared.Link?
     @State private var passageList: PassageList?
@@ -167,6 +168,7 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
+                        Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
@@ -222,6 +224,10 @@ struct EPUBReader: View {
                         await book.applyPublisherFont(choice, in: edition)
                     }
                 }
+            }
+            .sheet(isPresented: $showingIllustrations) {
+                IllustrationsSheet(edition: edition, files: store.files(for: edition),
+                                   position: store.artworkPosition(in: edition))
             }
             .sheet(isPresented: $showingContents, onDismiss: {
                 guard let link = contentsSelection else { return }
