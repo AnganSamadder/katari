@@ -998,22 +998,35 @@ final class EPUBReaderTests: XCTestCase {
         play.tap()
         let toggle = app.buttons["player.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        toggle.tap()
-        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
-        app.buttons["Next passage"].tap()
-        let position = app.staticTexts["reader.audio.position"]
-        XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
         device.orientation = .landscapeLeft
         let close = app.buttons["Close audio controls"]
         XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertFalse(sheet.exists)
         XCTAssertTrue(app.webViews.firstMatch.isHittable)
         let readerToggle = app.buttons["reader.toggle"]
-        XCTAssertEqual(readerToggle.label, "Resume")
-        XCTAssertEqual(app.staticTexts["reader.narrationPassage"].value as? String, position.label)
-        app.buttons["Previous passage"].tap()
+        XCTAssertEqual(readerToggle.label, "Pause")
+        XCTAssertEqual(toggle.label, "Pause")
+        readerToggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
+        let follow = app.buttons["reader.follow"]
+        XCTAssertEqual(follow.label, "Following audio")
+        let previous = app.buttons["Previous passage"]
+        while previous.isEnabled { previous.tap() }
+        let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
-        XCTAssertFalse(app.buttons["Previous passage"].isEnabled)
+        app.buttons["Next passage"].tap()
+        XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
+        XCTAssertEqual(app.staticTexts["reader.narrationPassage"].value as? String, position.label)
+        options.tap()
+        let preference = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Automatically follow audio")).firstMatch
+        preference.tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
+        previous.tap()
+        XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
+        XCTAssertFalse(previous.isEnabled)
+        XCTAssertEqual(follow.label, "Follow audio")
+        options.tap()
+        preference.tap()
         options.tap()
         app.buttons["Illustrations"].tap()
         XCTAssertTrue(app.buttons["Close illustrations"].waitForExistence(timeout: 10))

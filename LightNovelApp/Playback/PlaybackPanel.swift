@@ -166,11 +166,17 @@ struct PlaybackPanel: View {
 
 private struct PlaybackToggle: View {
     let player: PlaybackCoordinator
+    var onNavigate: () -> Void = {}
 
     var body: some View {
         Button(player.isPlaying ? "Pause" : "Play",
                systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
-            if player.isPlaying { player.pause() } else { player.play() }
+            if player.isPlaying {
+                player.pause()
+            } else {
+                player.play()
+                if player.isPlaying { onNavigate() }
+            }
         }
         .accessibilityIdentifier("player.toggle")
     }
@@ -178,17 +184,18 @@ private struct PlaybackToggle: View {
 
 struct PlaybackTransport: View {
     let player: PlaybackCoordinator
+    var onNavigate: () -> Void = {}
 
     var body: some View {
         HStack {
             Button("Previous passage", systemImage: "backward.end.fill") {
-                player.seek(to: player.position - 1)
+                if player.seek(to: player.position - 1) { onNavigate() }
             }
             .labelStyle(.iconOnly)
             .disabled(player.position == 0)
-            PlaybackToggle(player: player)
+            PlaybackToggle(player: player, onNavigate: onNavigate)
             Button("Next passage", systemImage: "forward.end.fill") {
-                player.seek(to: player.position + 1)
+                if player.seek(to: player.position + 1) { onNavigate() }
             }
             .labelStyle(.iconOnly)
             .disabled(player.position == player.edition.passages.count - 1)

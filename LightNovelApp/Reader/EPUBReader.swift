@@ -16,7 +16,10 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
-    private enum Companion { case illustrations, audio }
+    private enum Companion: Identifiable {
+        case illustrations, audio
+        var id: Self { self }
+    }
     @State private var companion: Companion?
     @State private var artState = ArtPanelState()
     @State private var fitsCompanion = false
@@ -276,12 +279,12 @@ struct EPUBReader: View {
                 }
             }
         }
-        .sheet(isPresented: compactCompanionSheet, onDismiss: {
+        .sheet(item: compactCompanionSheet, onDismiss: {
             guard let plate = selectedFigure else { return }
             selectedFigure = nil
             Task { await book.openFigure(plate, in: edition, store: store) }
-        }) {
-            if companion == .audio {
+        }) { presented in
+            if presented == .audio {
                 NavigationStack {
                     audioControls
                         .navigationTitle("Audio controls")
@@ -359,12 +362,12 @@ struct EPUBReader: View {
                         .accessibilityIdentifier("reader.audio.position")
                     if let player = book.player {
                         if let message = player.message { Text(message) }
-                        PlaybackTransport(player: player)
+                        PlaybackTransport(player: player, onNavigate: book.followAudio)
                         NarrationSpeedMenu(player: player)
                         SleepTimerMenu(player: player)
                     } else {
                         Button("Play from saved passage", systemImage: "play.fill") {
-                            book.startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
+                            book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen)
                         }
                         .buttonStyle(.bordered)
                     }
@@ -381,9 +384,9 @@ struct EPUBReader: View {
         editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
-    private var compactCompanionSheet: Binding<Bool> {
-        Binding(get: { companion != nil && !fitsCompanion && !otherReaderModal }, set: { shown in
-            if !shown && !fitsCompanion && !otherReaderModal { closeCompanion() }
+    private var compactCompanionSheet: Binding<Companion?> {
+        Binding(get: { fitsCompanion || otherReaderModal ? nil : companion }, set: { shown in
+            if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion() }
         })
     }
 
@@ -1064,7 +1067,12 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+    func playSavedPassage(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+        startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
+        if player?.isPlaying == true { followAudio() }
+    }
+
+    private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
         if player == nil {
             let session = PlaybackCoordinator(edition: edition, store: store)
             session.connectSystem(title: store.title(for: edition), privateLockScreen: privateLockScreen)
