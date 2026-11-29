@@ -1065,7 +1065,8 @@ final class EPUBReaderTests: XCTestCase {
         let second = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 2 stands")).firstMatch
         XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 15))
         layout("Art only")
-        layout("Illustrated")
+        layout("Text only")
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
     }
 

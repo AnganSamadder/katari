@@ -480,6 +480,8 @@ struct EPUBReader: View {
         guard next != mode, canBrowse else { return }
         let leavingArt = mode == .artOnly
         if next == .artOnly { book.suspendPageFollow() }
+        // Text reflow samples the live page before hiding publisher images.
+        if leavingArt && next == .textOnly { mode = .illustrated }
         func update() {
             if next == .artOnly || companion.requested == .illustrations { companion.requested = nil }
             if next != .artOnly { artState = ArtPanelState() }
@@ -494,8 +496,11 @@ struct EPUBReader: View {
     }
 
     private func showFigure(_ plate: ReachedArtwork.Plate) async {
-        if mode == .artOnly { returnToPage() }
-        else if textOnly { await changeMode(to: .illustrated) }
+        if mode == .artOnly {
+            returnToPage()
+        } else if textOnly {
+            await changeMode(to: .illustrated)
+        }
         await book.openFigure(plate, in: edition, store: store)
     }
 
