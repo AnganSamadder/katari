@@ -13,6 +13,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var pending: Request?
+    @ObservationIgnored private weak var narratedPage: WKWebView?
     @ObservationIgnored private weak var lastPage: WKWebView?
     @ObservationIgnored private var lastViewport: [Double]?
     @ObservationIgnored private var movementCheck: Task<Void, Never>?
@@ -22,6 +23,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         let player: PlaybackCoordinator
         let index: Int
         let recenter: Bool
+        let narrating: Bool
         let attachment: Int
         let revision: Int
     }
@@ -48,6 +50,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     }
 
     @discardableResult func detach() -> Task<Void, Never>? {
+        clearNarrationMark()
         active = false
         message = nil
         revision += 1
@@ -58,6 +61,22 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         lastPage = nil
         lastViewport = nil
         return rendering
+    }
+
+    func clearNarrationMark() {
+        // A later Read Here or bookmark action may already own this page's highlight.
+        narratedPage?.evaluateJavaScript("""
+            (() => {
+                const mark = window.katariNarrationMark;
+                if (mark && CSS.highlights.get("katari-current") === mark) {
+                    mark.clear();
+                    CSS.highlights.delete("katari-current");
+                    window.katariClearRubyPaint?.();
+                }
+                delete window.katariNarrationMark;
+            })()
+            """, completionHandler: nil)
+        narratedPage = nil
     }
 
     // WebKit can round the offset by one CSS pixel after a programmatic scroll settles.
@@ -102,7 +121,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         }
         revision += 1
         pending = Request(reader: reader, player: player, index: player.position,
-                          recenter: lastViewport == nil, attachment: attachment, revision: revision)
+                          recenter: lastViewport == nil, narrating: player.isPlaying, attachment: attachment, revision: revision)
         if let rendering { return rendering }
         rendering = Task {
             // Readium chapter jumps can suspend. Finish one before starting the newest request.
@@ -123,7 +142,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
         let anchor = edition.passages[request.index].anchor
         var jumped = false
         for _ in 0..<80 {
-            guard request.revision == revision, request.player.position == request.index else { return }
+            guard request.revision == revision, request.player.position == request.index,
+                  request.player.isPlaying == request.narrating else { return }
             if let page = VisiblePassage.settledPage(in: reader.view) {
                 let viewportJS = "[scrollX, scrollY, innerWidth, innerHeight]"
                 // A keyboard or accessibility scroll can move the page without starting a pan.
@@ -136,7 +156,8 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                     }
                 }
                 let href = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String
-                guard request.revision == revision, request.player.position == request.index else { return }
+                guard request.revision == revision, request.player.position == request.index,
+                      request.player.isPlaying == request.narrating else { return }
                 if href == anchor.href {
                     if let script = try? SavedPassage.script(for: anchor, keepingInBand: !request.recenter) {
                         // Check the viewport in the same WebKit turn that may move it.
@@ -146,9 +167,14 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                           const expected = \(expected), now = \(viewportJS);
                           if (expected && expected[2] === now[2] && expected[3] === now[3] &&
                               (Math.abs(expected[0] - now[0]) > \(Self.offsetTolerance) || Math.abs(expected[1] - now[1]) > \(Self.offsetTolerance))) return "browsing";
-                          return (\(script)) ? \(viewportJS) : null;
+                          if (!(\(script))) return null;
+                          if (\(request.narrating)) window.katariNarrationMark = CSS.highlights.get("katari-current");
+                          return \(viewportJS);
                         })()
                         """
+                        if narratedPage !== page { clearNarrationMark() }
+                        // Record before submitting paint: a pan can arrive while WebKit is replying.
+                        if request.narrating { narratedPage = page }
                         let result = try? await page.evaluateJavaScript(move)
                         guard request.attachment == attachment else { return }
                         if result as? String == "browsing" { detach(); return }
@@ -160,6 +186,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                         }
                     }
                 } else if href != nil, !jumped {
+                    clearNarrationMark()
                     lastPage = nil
                     lastViewport = nil
                     jumpingChapter = true

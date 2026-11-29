@@ -1250,6 +1250,76 @@ extension EPUBImportTests {
 
 extension EPUBImportTests {
     @MainActor
+    func testNarrationMarkClearsOnPauseAndBrowseAndReturnsOnResume() async throws {
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let words = String(repeating: " and watched the tide", count: 28)
+        let html = "<html><body><p>First landing.</p><p><ruby>Harbor<rt>Harbor</rt></ruby> lights glowed\(words).</p></body></html>"
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)])
+        let edition = try await store.importBook(source).edition
+        let target = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.quote.hasPrefix("Harbor lights") })
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "reading.follow")
+        defaults.set(true, forKey: "reading.follow")
+        defer { defaults.set(previous, forKey: "reading.follow") }
+        let playback = BookPlaybackSession()
+        let player = playback.prepare(edition, store: store, privateLockScreen: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0,
+                                                            mode: .constant(.illustrated), playback: playback))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { playback.close(); window.isHidden = true; window.rootViewController = nil }
+
+        let marks = """
+            [Array.from(CSS.highlights.get('katari-current') ?? [], String).join(''),
+             String(!!document.querySelector('[data-katari-ruby-current],[data-katari-ruby-bands]'))]
+            """
+        func expectMark(_ quote: String, ruby: Bool, line: UInt = #line) async throws {
+            var seen: [String]?
+            let deadline = ContinuousClock.now + .seconds(10)
+            repeat {
+                if let pane = readerPane(in: host), let page = VisiblePassage.settledPage(in: pane) {
+                    seen = try? await page.evaluateJavaScript(marks) as? [String]
+                    if seen == [quote, String(ruby)] { return }
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected the passage and ruby marks to match playback; observed \(String(describing: seen))", line: line)
+        }
+
+        try await expectMark("First landing.", ruby: false)
+        player.seek(to: target)
+        player.play()
+        let spoken = edition.passages[target].anchor.quote
+        try await expectMark(spoken, ruby: true)
+        player.pause()
+        try await expectMark("", ruby: false)
+        XCTAssertEqual(player.position, target)
+        player.play()
+        try await expectMark(spoken, ruby: true)
+        defaults.set(false, forKey: "reading.follow")
+        try await expectMark("", ruby: false)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, target)
+
+        defaults.set(true, forKey: "reading.follow")
+        try await expectMark(spoken, ruby: true)
+        let pane = try XCTUnwrap(readerPane(in: host))
+        let page = try XCTUnwrap(VisiblePassage.settledPage(in: pane))
+        // A normal reader command can mark the very same passage before a follow cleanup arrives.
+        let viewport = try await VisiblePassage.sample(in: page).viewport
+        let explicitMark = try SavedPassage.script(for: edition.passages[target].anchor, visibleIn: viewport)
+        let replaced = try await page.evaluateJavaScript(explicitMark) as? Bool
+        XCTAssertEqual(replaced, true)
+        XCTAssertTrue(pane.accessibilityScroll(.next))
+        let remaining = try await page.evaluateJavaScript(marks) as? [String]
+        XCTAssertEqual(remaining, [spoken, "true"])
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, target)
+    }
+
+    @MainActor
     func testFollowRestoresTheRepeatedSentenceAndYieldsToManualChapterNavigation() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let shortChapter = Data("<html><body><p>The ferry arrived.</p></body></html>".utf8)

@@ -451,6 +451,13 @@ struct EPUBReader: View {
         .onChange(of: book.ready) { _, ready in
             if ready { book.followAudio() }
         }
+        .onChange(of: book.player?.isPlaying) { _, playing in
+            if playing == true, let reader = book.navigator, let player = book.player {
+                book.follow.update(in: reader, player: player)
+            } else {
+                book.follow.clearNarrationMark()
+            }
+        }
         .onChange(of: book.player?.position) { _, _ in
             if let reader = book.navigator, let player = book.player {
                 book.follow.update(in: reader, player: player)
@@ -1414,9 +1421,10 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
             }
             let mark = try SavedPassage.script(for: anchor, visibleIn: place.viewport)
-            if action == .listen, player?.isPlaying == true { followAudio() }
             _ = try? await page.evaluateJavaScript(mark)
-            if action == .read && navigator === reader {
+            guard navigator === reader else { return }
+            if action == .listen, player?.isPlaying == true { followAudio() }
+            if action == .read {
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
         } catch {
