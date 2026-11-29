@@ -101,7 +101,7 @@ struct PremiumNarrationClip: Sendable {
     }
 }
 
-/// The app owns one workspace per process. On first use, clear audio left by an interrupted session.
+/// The app owns one workspace per process. Clear previous session audio at launch.
 actor PremiumAudioWorkspace {
     static let shared = PremiumAudioWorkspace(temporaryRoot: FileManager.default.temporaryDirectory)
     private let root: URL
@@ -111,14 +111,16 @@ actor PremiumAudioWorkspace {
         root = temporaryRoot.appending(path: "KatariGeneratedChapters-v1", directoryHint: .isDirectory)
     }
 
+    func prepareSession() throws {
+        guard !prepared else { return }
+        do { try FileManager.default.removeItem(at: root) }
+        catch CocoaError.fileNoSuchFile {}
+        prepared = true
+    }
+
     func makeDirectory() throws -> URL {
+        try prepareSession()
         let manager = FileManager.default
-        if !prepared {
-            do { try manager.removeItem(at: root) }
-            catch CocoaError.fileNoSuchFile {}
-            try manager.createDirectory(at: root, withIntermediateDirectories: true)
-            prepared = true
-        }
         let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory

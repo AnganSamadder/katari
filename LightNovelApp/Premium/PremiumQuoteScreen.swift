@@ -12,12 +12,8 @@ struct PremiumQuoteScreen: View {
         NavigationStack {
             Group {
                 if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
-                    if (connection.status == .connected && connection.allowsCloudText) || connection.sessionAudio.containsEdition(edition.id) {
-                        ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
-                            .defaultAppStorage(store)
-                    } else {
-                        PremiumSetupPrompt(connection: connection)
-                    }
+                    ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
+                        .defaultAppStorage(store)
                 } else {
                     Text("Premium voice connection is unavailable in this build.").padding()
                 }
@@ -79,6 +75,7 @@ private struct ChapterEstimate: View {
         let scope: PremiumEstimateSelection
         let revision: Int
         let audioRevision: Int
+        let authorized: Bool
     }
 
     @AppStorage("premium.voiceID") private var voice = ""
@@ -90,8 +87,12 @@ private struct ChapterEstimate: View {
     var body: some View {
         let current = PremiumEstimateSelection(editionID: edition.id, position: position, voice: voice, model: model)
         let scope = current.taskSelection(using: loaded, quote: try? result?.get())
+        let authorized = connection.status == .connected && connection.allowsCloudText
+        let canEstimate = authorized || connection.sessionAudio.containsEdition(edition.id)
         List {
-            if loaded == scope, let result {
+            if !canEstimate {
+                setupPrompt
+            } else if loaded == scope, let result {
                 if case let .success(quote) = result, replayAvailable, let player {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
@@ -101,13 +102,13 @@ private struct ChapterEstimate: View {
                             .disabled(job != nil)
                         if let status { Text(status) }
                     }
-                } else if connection.status == .connected && connection.allowsCloudText {
+                } else if authorized {
                     switch result {
                     case let .success(quote): details(quote)
                     case let .failure(error): Text(error.localizedDescription)
                     }
                 } else {
-                    PremiumSetupPrompt(connection: connection)
+                    setupPrompt
                 }
             } else {
                 ProgressView("Calculating chapter estimate")
@@ -119,7 +120,8 @@ private struct ChapterEstimate: View {
             status = nil
         }
         .onDisappear { job?.cancel() }
-        .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision)) {
+        .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision, authorized: authorized)) {
+            guard canEstimate else { return }
             do {
                 let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetURL)
                 let history: PremiumAttemptHistory
@@ -141,6 +143,11 @@ private struct ChapterEstimate: View {
             refreshedRevision = revision
             loaded = scope
         }
+    }
+
+    @ViewBuilder private var setupPrompt: some View {
+        PremiumSetupPrompt(connection: connection)
+        if let status { Text(status) }
     }
 
     @ViewBuilder private func details(_ quote: PremiumChapterQuote) -> some View {

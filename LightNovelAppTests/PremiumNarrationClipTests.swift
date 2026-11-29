@@ -211,9 +211,11 @@ final class PremiumNarrationClipTests: XCTestCase {
         let another = try await firstSession.makeDirectory()
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
         let nextSession = PremiumAudioWorkspace(temporaryRoot: root)
-        let current = try await nextSession.makeDirectory()
+        try await nextSession.prepareSession()
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: another.path))
+        let current = try await nextSession.makeDirectory()
+        try await nextSession.prepareSession()
         XCTAssertTrue(FileManager.default.fileExists(atPath: current.path))
         XCTAssertEqual(try Data(contentsOf: unrelated), Data([1]))
     }
