@@ -1042,6 +1042,33 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["The ferry departs."].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
     }
 
+    @MainActor func testArtOnlyRestoresAutomaticFollowOnSwitchingToIllustrated() async throws {
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: true)
+        let options = app.buttons["reader.chapters"]
+        func layout(_ mode: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons["reader.layout"].tap()
+            app.buttons[mode].tap()
+        }
+        layout("Art only")
+        app.buttons["Audio controls"].tap()
+        app.buttons["Play from saved passage"].tap()
+        let transport = app.buttons["player.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        transport.tap()
+        app.buttons["Next passage"].tap()
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        layout("Illustrated")
+        let follow = app.buttons["reader.follow"]
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        let second = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 2 stands")).firstMatch
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        layout("Art only")
+        layout("Illustrated")
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+    }
+
     @MainActor func testReturnFromArtOnlyPausesAtTheSpokenPassageWhenFollowIsOff() async throws {
         let refrain = String(repeating: " and watch the tide", count: 35)
         let app = try await openMarkerReader(firstChapter: """
