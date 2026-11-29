@@ -95,6 +95,20 @@ struct ReaderCompanionLayout {
     }
 }
 
+struct ReaderCompanionSelection {
+    var requested: ReaderCompanion?
+    private var offersTabletopAudio = true
+
+    func selected(in placement: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
+        requested ?? (placement == .tabletop && offersTabletopAudio ? .audio : nil)
+    }
+
+    mutating func close(in placement: ReaderCompanionLayout.Placement) {
+        if placement == .tabletop && selected(in: placement) == .audio { offersTabletopAudio = false }
+        requested = nil
+    }
+}
+
 struct ReaderCompanionPanes<Reader: View, Companion: View>: View {
     let layout: ReaderCompanionLayout
     let selection: ReaderCompanion?

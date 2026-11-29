@@ -16,12 +16,11 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
-    @State private var companion: ReaderCompanion?
-    @State private var showsTabletopAudio = true
+    @State private var companion = ReaderCompanionSelection()
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
     private var selectedCompanion: ReaderCompanion? {
-        companion ?? (placement == .tabletop && showsTabletopAudio ? .audio : nil)
+        companion.selected(in: placement)
     }
     private var fitsCompanion: Bool { placement.showsInline(selectedCompanion) }
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -162,12 +161,12 @@ struct EPUBReader: View {
                         if fitsCompanion && selectedCompanion == .illustrations {
                             Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
                         } else {
-                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion.requested = .illustrations }
                         }
                         if fitsCompanion && selectedCompanion == .audio {
                             Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
                         } else {
-                            Button("Audio controls", systemImage: "headphones") { companion = .audio }
+                            Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
                         }
                         Menu {
                             Picker("Theme", selection: $theme) {
@@ -227,10 +226,11 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize)
-            ReaderCompanionPanes(layout: layout, selection: fitsCompanion ? selectedCompanion : nil) {
+            let inline = fitsCompanion ? companion.selected(in: layout.placement) : nil
+            ReaderCompanionPanes(layout: layout, selection: inline) {
                 reader
             } companion: {
-                if selectedCompanion == .audio {
+                if inline == .audio {
                     VStack(spacing: 0) {
                         HStack {
                             Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
@@ -386,14 +386,13 @@ struct EPUBReader: View {
     }
 
     private var compactCompanionSheet: Binding<ReaderCompanion?> {
-        Binding(get: { fitsCompanion || otherReaderModal ? nil : companion }, set: { shown in
+        Binding(get: { fitsCompanion || otherReaderModal ? nil : companion.requested }, set: { shown in
             if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion() }
         })
     }
 
     private func closeCompanion() {
-        if placement == .tabletop && selectedCompanion == .audio { showsTabletopAudio = false }
-        companion = nil
+        companion.close(in: placement)
         artState = ArtPanelState()
     }
 

@@ -117,6 +117,23 @@ struct ArtworkTests {
         #expect(layout(top: 360, bottom: 360, width: 500, type: .accessibility1).placement == .single)
     }
 
+    @Test func onlyExplicitCompanionsTravelOutOfTabletop() {
+        var panel = ReaderCompanionSelection()
+        #expect(panel.selected(in: .tabletop) == .audio)
+        #expect(panel.selected(in: .beside) == nil)
+        #expect(panel.selected(in: .single) == nil)
+        panel.requested = .illustrations
+        #expect(panel.selected(in: .tabletop) == .illustrations)
+        panel.close(in: .tabletop)
+        #expect(panel.selected(in: .tabletop) == .audio)
+        panel.close(in: .tabletop)
+        #expect(panel.selected(in: .tabletop) == nil)
+        panel.requested = .audio
+        #expect(panel.selected(in: .tabletop) == .audio)
+        #expect(panel.selected(in: .beside) == .audio)
+        #expect(panel.selected(in: .single) == .audio)
+    }
+
     @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {
         let wide = PlateViewport(canvas: CGSize(width: 400, height: 200), extent: CGSize(width: 800, height: 400))
         let folded = PlateViewport(canvas: CGSize(width: 200, height: 300), extent: CGSize(width: 600, height: 300))
