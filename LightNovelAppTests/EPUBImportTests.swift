@@ -1304,7 +1304,22 @@ extension EPUBImportTests {
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, target)
 
+        // Sleep commits the next chapter's opening position at the same time playback pauses.
+        player.seek(to: target + 1)
+        player.sleepAtChapterEnd()
         defaults.set(true, forKey: "reading.follow")
+        try await expectMark(edition.passages[target + 1].anchor.quote, ruby: false)
+        let stopDeadline = ContinuousClock.now + .seconds(15)
+        while player.isPlaying && ContinuousClock.now < stopDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.position, target + 2)
+        try await expectMark("", ruby: false, href: edition.passages[target + 2].anchor.href)
+
+        player.seek(to: target)
+        player.play()
         try await expectMark(spoken, ruby: true)
         let pane = try XCTUnwrap(readerPane(in: host))
         let page = try XCTUnwrap(VisiblePassage.settledPage(in: pane))
@@ -1318,21 +1333,6 @@ extension EPUBImportTests {
         XCTAssertEqual(remaining, [spoken, "true"])
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, target)
-
-        // Sleep commits the next chapter's opening position at the same time playback pauses.
-        defaults.set(false, forKey: "reading.follow")
-        player.seek(to: target + 1)
-        player.sleepAtChapterEnd()
-        defaults.set(true, forKey: "reading.follow")
-        try await expectMark(edition.passages[target + 1].anchor.quote, ruby: false)
-        let stopDeadline = ContinuousClock.now + .seconds(15)
-        while player.isPlaying && ContinuousClock.now < stopDeadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertFalse(player.isPlaying)
-        XCTAssertNil(player.sleepTimer)
-        XCTAssertEqual(player.position, target + 2)
-        try await expectMark("", ruby: false, href: edition.passages[target + 2].anchor.href)
     }
 
     @MainActor
