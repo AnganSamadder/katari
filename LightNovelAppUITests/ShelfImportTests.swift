@@ -84,6 +84,9 @@ final class ShelfImportTests: XCTestCase {
 
     @MainActor func testCancelingRemovalInLandscapeKeepsTheBookmarkedPassage() {
         continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
         app.launch()
@@ -122,9 +125,6 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(savedPassage.wait(for: \.label, toEqual: quote, timeout: 10))
         app.buttons["shelf.book-details"].tap()
 
-        let device = XCUIDevice.shared
-        let originalOrientation = device.orientation
-        defer { device.orientation = originalOrientation.isValidInterfaceOrientation ? originalOrientation : .portrait }
         device.orientation = .landscapeRight
         let remove = app.buttons["Remove Book"]
         for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
