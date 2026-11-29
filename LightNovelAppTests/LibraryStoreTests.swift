@@ -59,6 +59,39 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testShelfPreviewUsesTheCurrentBookOrCommittedProgress() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var failSave = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if failSave { throw CocoaError(.fileWriteOutOfSpace) }
+            try context.save()
+        }, prepare: Self.prepare)
+        let first = try await store.importBook(source("Ferry")).edition
+        let second = try await store.importBook(source("Harbor")).edition
+        XCTAssertNil(store.shelfResumePosition(in: first))
+        XCTAssertNil(store.shelfResumePosition(in: second))
+        store.markOpened(first)
+        XCTAssertEqual(store.shelfResumePosition(in: first), 0)
+        failSave = true
+        store.markOpened(second)
+        XCTAssertNil(store.shelfResumePosition(in: second))
+        XCTAssertEqual(store.shelfResumePosition(in: first), 0)
+        XCTAssertFalse(store.setPosition(1, in: first))
+        XCTAssertEqual(store.shelfResumePosition(in: first), 0)
+        failSave = false
+        store.markOpened(second)
+        XCTAssertNil(store.shelfResumePosition(in: first))
+        XCTAssertTrue(store.setPosition(1, in: first))
+        XCTAssertEqual(store.shelfResumePosition(in: first), 1)
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.shelfResumePosition(in: first), 1)
+        try store.remove(second)
+        let reimported = try await store.importBook(source("Harbor")).edition
+        XCTAssertNil(store.shelfResumePosition(in: reimported))
+    }
+
+    @MainActor
     func testDuplicateAndRelaunchPreserveReaderDataAndOrder() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }
