@@ -1,0 +1,97 @@
+import XCTest
+@testable import LightNovelApp
+
+@MainActor
+final class PremiumConnectionTests: XCTestCase {
+    private final class Vault: PremiumKeyVault {
+        var saved: String?
+        var fails = false
+
+        func read() throws -> String? {
+            if fails { throw PremiumConnectionError.storage }
+            return saved
+        }
+
+        func save(_ key: String) throws {
+            if fails { throw PremiumConnectionError.storage }
+            saved = key
+        }
+
+        func remove() throws {
+            if fails { throw PremiumConnectionError.storage }
+            saved = nil
+        }
+    }
+
+    func testSavesOnlyValidatedKeysAndRestoresDisconnection() async throws {
+        let vault = Vault()
+        var attempts: [String] = []
+        let connection = PremiumConnection(vault: vault) { key in
+            attempts.append(key)
+            guard key == "fixture" else { throw PremiumConnectionError.denied }
+        }
+        for key in [" ", "line\nbreak", String(repeating: "a", count: 513), "rejected"] {
+            do { try await connection.connect(key); XCTFail("Unexpected connection") }
+            catch PremiumConnectionError.denied {}
+            XCTAssertNil(vault.saved)
+        }
+        XCTAssertEqual(attempts, ["rejected"])
+        try await connection.connect("  fixture\n")
+        XCTAssertEqual(vault.saved, "fixture")
+        let reopened = PremiumConnection(vault: vault) { _ in XCTFail("Unexpected revalidation") }
+        XCTAssertEqual(reopened.status, .connected)
+        try reopened.disconnect()
+        XCTAssertNil(vault.saved)
+        connection.refresh()
+        XCTAssertEqual(connection.status, .disconnected)
+    }
+
+    func testVaultErrorsKeepTheDisplayedConnectionConsistent() async throws {
+        let vault = Vault()
+        let connection = PremiumConnection(vault: vault) { _ in }
+        vault.fails = true
+        do { try await connection.connect("fixture"); XCTFail("Unexpected save") }
+        catch PremiumConnectionError.storage {}
+        XCTAssertNil(vault.saved)
+        XCTAssertEqual(connection.status, .disconnected)
+        connection.refresh()
+        XCTAssertEqual(connection.status, .storageUnavailable)
+        vault.fails = false
+        connection.refresh()
+        try await connection.connect("fixture")
+        vault.fails = true
+        XCTAssertThrowsError(try connection.disconnect())
+        XCTAssertEqual(connection.status, .connected)
+        XCTAssertEqual(vault.saved, "fixture")
+    }
+
+    func testAlreadyCanceledTaskDoesNotStartValidation() async throws {
+        let vault = Vault()
+        let connection = PremiumConnection(vault: vault) { _ in XCTFail("Canceled before validation") }
+        let attempt = Task { @MainActor in try await connection.connect("fixture") }
+        attempt.cancel()
+        do { try await attempt.value; XCTFail("Unexpected connection") }
+        catch is CancellationError {}
+        XCTAssertNil(vault.saved)
+        XCTAssertFalse(connection.validating)
+    }
+
+    func testCancellationAndDuplicateSubmissionWhileValidating() async throws {
+        let vault = Vault()
+        var finish: CheckedContinuation<Void, Never>?
+        let connection = PremiumConnection(vault: vault) { _ in
+            await withCheckedContinuation { finish = $0 }
+        }
+        let first = Task { try await connection.connect("fixture") }
+        while finish == nil { await Task.yield() }
+        do { try await connection.connect("second"); XCTFail("Unexpected duplicate validation") }
+        catch PremiumConnectionError.unavailable {}
+        first.cancel()
+        finish?.resume()
+        do { try await first.value; XCTFail("Unexpected save after cancellation") }
+        catch is CancellationError {}
+        XCTAssertNil(vault.saved)
+        XCTAssertFalse(connection.validating)
+        XCTAssertEqual(connection.status, .disconnected)
+    }
+}

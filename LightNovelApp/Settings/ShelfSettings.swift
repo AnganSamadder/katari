@@ -25,6 +25,7 @@ struct ShelfSettings: View {
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.speech-rate")
+                    NavigationLink("Premium voice") { PremiumConnectionSettings() }
                 }
                 Section("Library") {
                     NavigationLink("On-device storage") {
