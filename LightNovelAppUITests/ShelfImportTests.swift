@@ -231,6 +231,83 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "shelf.book-details").count, 1)
     }
 
+    @MainActor func testCollectionEditingKeepsShelfSearchAndMembership() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let results = app.navigationBars["Import Results"]
+        XCTAssertTrue(results.waitForExistence(timeout: 15))
+        results.buttons["Done"].tap()
+
+        let search = app.textFields["Search your Shelf"]
+        let keyboard = app.keyboards.firstMatch
+        let all = app.buttons["All Books"]
+        let book = app.buttons["shelf.book-details"]
+        let name = app.textFields["Name"]
+        let collection = app.buttons["Crossings"]
+        search.tap()
+        search.typeText("Lan")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Begin creating the collection with the search keyboard visible")
+        all.tap()
+        app.buttons["New Collection"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap()
+        name.typeText("Crossings")
+        app.navigationBars["New Collection"].buttons["Save"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(search.value as? String, "Lan")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        all.tap()
+        collection.tap()
+        let noMatches = app.staticTexts["No matching books"]
+        XCTAssertTrue(noMatches.waitForExistence(timeout: 8))
+        XCTAssertFalse(book.exists)
+        collection.tap()
+        all.tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        func toggleMembership(_ collectionName: String, from oldValue: String, to newValue: String) {
+            book.tap()
+            let member = app.switches[collectionName]
+            if !member.isHittable { app.swipeUp() }
+            XCTAssertEqual(member.value as? String, oldValue)
+            member.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            XCTAssertEqual(member.value as? String, newValue)
+            app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+        }
+        toggleMembership("Crossings", from: "0", to: "1")
+        all.tap()
+        collection.tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+
+        search.tap()
+        search.typeText("tern")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Begin renaming the collection with the search keyboard visible")
+        XCTAssertEqual(search.value as? String, "Lantern")
+        collection.tap()
+        app.buttons["Edit Collection"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        XCTAssertEqual(name.value as? String, "Crossings")
+        name.tap()
+        name.typeText(" East")
+        app.navigationBars["Edit Collection"].buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Crossings East"].waitForExistence(timeout: 8))
+        XCTAssertEqual(search.value as? String, "Lantern")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        toggleMembership("Crossings East", from: "1", to: "0")
+
+        XCTAssertTrue(noMatches.waitForExistence(timeout: 8))
+        XCTAssertFalse(book.exists)
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.staticTexts["Empty collection"].waitForExistence(timeout: 8))
+        app.buttons["Crossings East"].tap()
+        all.tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        XCTAssertTrue(book.label.contains("The Lantern Ferry"))
+    }
+
     @MainActor func testDemoImportDetailsAndRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

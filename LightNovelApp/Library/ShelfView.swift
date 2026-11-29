@@ -19,6 +19,7 @@ struct ShelfView: View {
     @State private var listening: Edition?
     @AppStorage("audio.private") private var privateLockScreen = true
     @State private var details: Edition?
+    @FocusState private var searching: Bool
     @State private var collectionEditor: CollectionEditor?
     @State private var batch: [ImportResult] = []
     @State private var showingResults = false
@@ -212,6 +213,7 @@ struct ShelfView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 TextField("Search your Shelf", text: $store.searchText)
+                    .focused($searching)
                     .textFieldStyle(.roundedBorder)
                 if !store.searchText.isEmpty {
                     Button("Clear search", systemImage: "xmark.circle.fill") { store.searchText = "" }
@@ -240,13 +242,18 @@ struct ShelfView: View {
                 Button(collection.name) { store.collectionID = collection.id }
             }
             if let current = store.collections.first(where: { $0.id == store.collectionID }) {
-                Button("Edit Collection") { collectionEditor = CollectionEditor(collection: current) }
+                Button("Edit Collection") { editCollection(current) }
             }
-            Button("New Collection") { collectionEditor = CollectionEditor(collection: nil) }
+            Button("New Collection") { editCollection(nil) }
         } label: {
             Label(store.collections.first(where: { $0.id == store.collectionID })?.name ?? "All Books",
                   systemImage: "books.vertical")
         }
+    }
+
+    private func editCollection(_ collection: ShelfCollection?) {
+        searching = false
+        collectionEditor = CollectionEditor(collection: collection)
     }
 
     private func bookRow(_ edition: Edition) -> some View {
