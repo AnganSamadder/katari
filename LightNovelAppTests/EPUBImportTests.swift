@@ -493,7 +493,7 @@ extension EPUBImportTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
-        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, textOnly: .constant(false)))
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, mode: .constant(.illustrated)))
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }

@@ -3,12 +3,19 @@ import ReadiumShared
 import SwiftUI
 import WebKit
 
+enum ReadingMode {
+    case illustrated, textOnly, artOnly
+}
+
 @MainActor
 struct EPUBReader: View {
     let edition: Edition
     let store: LibraryStore
     let openingPosition: Int
-    @Binding var textOnly: Bool
+    @Binding var mode: ReadingMode
+
+    private var textOnly: Bool { mode == .textOnly }
+    private var showsPrimaryArt: Bool { mode == .artOnly && book.ready }
 
     @State private var book = ReaderBook()
     @AppStorage("audio.private") private var privateLockScreen = true
@@ -22,7 +29,7 @@ struct EPUBReader: View {
     @State private var artState = ArtPanelState()
     @State private var placement = ReaderCompanionLayout.Placement.single
     private var presentedCompanion: ReaderCompanionSelection {
-        guard !textOnly, companion.requested == nil, case .inspect = artState.route else { return companion }
+        guard mode == .illustrated, companion.requested == nil, case .inspect = artState.route else { return companion }
         let reached = ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition))
         guard artState.route.inspected(in: reached) != nil else { return companion }
         var selection = companion
@@ -31,7 +38,7 @@ struct EPUBReader: View {
     }
 
     private var fitsCompanion: Bool {
-        presentedCompanion.inline(in: placement, settled: placement, preference: layoutPreference, textOnly: textOnly) != nil
+        mode != .artOnly && presentedCompanion.inline(in: placement, settled: placement, preference: layoutPreference, textOnly: textOnly) != nil
     }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
@@ -88,6 +95,17 @@ struct EPUBReader: View {
                     ProgressView("Opening book…")
                 }
             }
+            .opacity(showsPrimaryArt ? 0 : 1)
+            .accessibilityHidden(showsPrimaryArt)
+            .allowsHitTesting(!showsPrimaryArt)
+            .overlay {
+                if showsPrimaryArt {
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, presentation: .primary) { plate in
+                        Task { await showFigure(plate) }
+                    }
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !controlsHidden, let player = book.player {
                     HStack {
@@ -97,16 +115,18 @@ struct EPUBReader: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
                             .accessibilityIdentifier("reader.narrationPassage")
-                        Button(book.follow.active ? "Following audio" : "Follow audio") {
-                            if automaticallyFollowsAudio {
-                                book.followAudio()
-                            } else {
-                                automaticallyFollowsAudio = true
+                        if mode != .artOnly {
+                            Button(book.follow.active ? "Following audio" : "Follow audio") {
+                                if automaticallyFollowsAudio {
+                                    book.followAudio()
+                                } else {
+                                    automaticallyFollowsAudio = true
+                                }
                             }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityIdentifier("reader.follow")
+                                .disabled(book.follow.active || book.changingChapter || book.savingPlace)
                         }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityIdentifier("reader.follow")
-                            .disabled(book.follow.active || book.changingChapter || book.savingPlace)
                     }
                     .padding(.horizontal)
                     .frame(minHeight: 44)
@@ -130,6 +150,7 @@ struct EPUBReader: View {
                 if book.canJumpBack {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Jump back", systemImage: "arrow.uturn.backward") {
+                            returnToPage()
                             Task { await book.jumpBack(in: edition, store: store) }
                         }
                         .accessibilityIdentifier("reader.jumpBack")
@@ -137,10 +158,14 @@ struct EPUBReader: View {
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Read Here") { choose(.read) }
-                        .accessibilityHint("Pause and save a sentence near the center of the page.")
-                        .accessibilityIdentifier("reader.readHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+                    if mode == .artOnly {
+                        Button("Return to reading", action: returnToPage)
+                    } else {
+                        Button("Read Here") { choose(.read) }
+                            .accessibilityHint("Pause and save a sentence near the center of the page.")
+                            .accessibilityIdentifier("reader.readHere")
+                            .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+                    }
                     Spacer()
                     if let player = book.player {
                         Button {
@@ -158,10 +183,14 @@ struct EPUBReader: View {
                         .disabled(book.savingPlace)
                         Spacer()
                     }
-                    Button("Listen Here") { choose(.listen) }
-                        .accessibilityHint("Start narration from a sentence near the center of the page.")
-                        .accessibilityIdentifier("reader.listenHere")
-                        .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+                    if mode == .artOnly {
+                        Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
+                    } else {
+                        Button("Listen Here") { choose(.listen) }
+                            .accessibilityHint("Start narration from a sentence near the center of the page.")
+                            .accessibilityIdentifier("reader.listenHere")
+                            .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {
@@ -170,7 +199,7 @@ struct EPUBReader: View {
                         }
                         if inline == .illustrations {
                             Button("Close illustrations", systemImage: "xmark", action: closePanel)
-                        } else {
+                        } else if mode != .artOnly {
                             Button("Illustrations", systemImage: "photo.on.rectangle") { companion.requested = .illustrations }
                         }
                         if inline == .audio {
@@ -179,18 +208,23 @@ struct EPUBReader: View {
                             Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
                         }
                         Menu {
-                            Picker("Layout", selection: $layoutPreference) {
-                                ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
+                            if mode != .artOnly {
+                                Picker("Layout", selection: $layoutPreference) {
+                                    ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
+                                }
+                                .pickerStyle(.inline)
+                                Divider()
                             }
-                            .pickerStyle(.inline)
-                            Divider()
                             Button(textOnly ? "Show page illustrations" : "Text only",
                                    systemImage: textOnly ? "photo" : "text.alignleft") {
-                                Task { await changeTextOnly(!textOnly) }
+                                Task { await changeMode(to: textOnly ? .illustrated : .textOnly) }
                             }
                             .accessibilityIdentifier("reader.textOnly")
+                            Button(mode == .artOnly ? "Illustrated" : "Art only", systemImage: "photo.stack") {
+                                Task { await changeMode(to: mode == .artOnly ? .illustrated : .artOnly) }
+                            }
                         } label: {
-                            Label("Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
+                            Label(mode == .artOnly ? "Layout · Art only" : "Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
                         }
                         .accessibilityIdentifier("reader.layout")
                         Menu {
@@ -221,7 +255,10 @@ struct EPUBReader: View {
                         }
                         Divider()
                         ForEach(edition.chapters) { chapter in
-                            Button(chapter.title) { Task { await book.go(to: chapter) } }
+                            Button(chapter.title) {
+                                returnToPage()
+                                Task { await book.go(to: chapter) }
+                            }
                         }
                     }
                     .disabled(!canBrowse)
@@ -250,7 +287,7 @@ struct EPUBReader: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: layoutPreference)
+            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: mode == .artOnly ? .single : layoutPreference)
             let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference, textOnly: textOnly)
             let closePanel = { closeCompanion(in: layout.placement) }
             ReaderCompanionPanes(layout: layout, selection: inline) {
@@ -270,7 +307,7 @@ struct EPUBReader: View {
                     }
                 } else {
                     IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, closeCompanion: closePanel) { plate in
+                                      canGoToFigure: canBrowse, presentation: .companion(close: closePanel)) { plate in
                         Task { await showFigure(plate) }
                     }
                 }
@@ -332,6 +369,7 @@ struct EPUBReader: View {
         .sheet(isPresented: $showingContents, onDismiss: {
             guard let link = contentsSelection else { return }
             contentsSelection = nil
+            returnToPage()
             Task { await book.openContentsLink(link) }
         }) {
             PublisherContents(links: book.publisherContents) { link in
@@ -422,17 +460,29 @@ struct EPUBReader: View {
         })
     }
 
-    private func changeTextOnly(_ enabled: Bool) async {
-        guard textOnly != enabled, canBrowse else { return }
-        await book.applyTextOnly(enabled, in: edition) {
-            textOnly = enabled
-            if enabled, companion.requested == .illustrations { companion.requested = nil }
+    private func returnToPage() {
+        if mode == .artOnly {
+            mode = .illustrated
             artState = ArtPanelState()
         }
     }
 
+    private func changeMode(to next: ReadingMode) async {
+        guard next != mode, canBrowse else { return }
+        func update() {
+            if next == .artOnly || companion.requested == .illustrations { companion.requested = nil }
+            if next != .artOnly { artState = ArtPanelState() }
+            mode = next
+        }
+        if textOnly != (next == .textOnly) {
+            await book.applyTextOnly(next == .textOnly, in: edition, updateControls: update)
+        } else {
+            update()
+        }
+    }
+
     private func showFigure(_ plate: ReachedArtwork.Plate) async {
-        if textOnly { await changeTextOnly(false) }
+        if mode != .illustrated { await changeMode(to: .illustrated) }
         await book.openFigure(plate, in: edition, store: store)
     }
 
@@ -440,7 +490,7 @@ struct EPUBReader: View {
         var selection = presentedCompanion
         selection.close(in: displayedPlacement, preference: layoutPreference, textOnly: textOnly)
         companion = selection
-        artState = ArtPanelState()
+        if mode != .artOnly { artState = ArtPanelState() }
     }
 
     private func select(_ index: Int, _ action: ReaderPlaceAction, from list: PassageList) {
@@ -451,6 +501,7 @@ struct EPUBReader: View {
     private func openSelection() {
         guard let (list, index, action) = selection else { return }
         selection = nil
+        returnToPage()
         Task {
             switch list {
             case .bookmarks:

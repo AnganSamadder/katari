@@ -8,7 +8,8 @@ struct ShelfView: View {
     @State private var picking = false
     @State private var preparation: Task<Void, Never>?
     @State private var updateNotice: String?
-    @State private var textOnlyEdition: String?
+    @State private var modeEditionID: String?
+    @State private var readingMode = ReadingMode.illustrated
     @State private var reading: ReaderDestination?
     @State private var readingAfterPlayback: ReaderDestination?
     @State private var recovery: ResumeRecovery?
@@ -85,8 +86,7 @@ struct ShelfView: View {
         }
         .fullScreenCover(item: $reading) { destination in
             EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position,
-                       textOnly: Binding(get: { textOnlyEdition == destination.edition.id },
-                                         set: { textOnlyEdition = $0 ? destination.edition.id : nil }))
+                       mode: $readingMode)
         }
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
@@ -109,6 +109,7 @@ struct ShelfView: View {
             }
         }) { edition in
             PlaybackPanel(edition: edition, store: store, player: $listenPlayer) { position in
+                if readingMode == .artOnly { readingMode = .illustrated }
                 readingAfterPlayback = ReaderDestination(edition: edition, position: position)
                 listening = nil
             }
@@ -269,7 +270,10 @@ struct ShelfView: View {
             recovery = ResumeRecovery(edition: edition, location: location, listen: listen)
             return
         }
-        if textOnlyEdition != edition.id { textOnlyEdition = nil }
+        if modeEditionID != edition.id {
+            modeEditionID = edition.id
+            readingMode = .illustrated
+        }
         if listen { listening = edition }
         else { reading = ReaderDestination(edition: edition, position: store.position(in: edition)) }
     }
