@@ -63,11 +63,15 @@ actor PremiumDownloads {
         try remove(listedClips())
     }
 
-    func clips() throws -> [Clip] {
+    func recoverInterruptedChanges() throws {
         // After interruption the live directory is always a complete snapshot.
         // Discard the unpublished or replaced copy, and finish a confirmed opt-out.
         try discardStaging()
         if purgeRequested { try remove(listedClips()) }
+    }
+
+    func clips() throws -> [Clip] {
+        try recoverInterruptedChanges()
         return try listedClips()
     }
 

@@ -82,8 +82,13 @@ final class PremiumDownloadsTests: XCTestCase {
         try manager.removeItem(at: directory)
         try manager.moveItem(at: aside, to: directory)
         let reopened = PremiumDownloads(directory: directory)
-        try await reopened.setRetention(true)
+        let stage = directory.deletingLastPathComponent().appending(path: "OfflineSave-v1")
+        try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+        try Data([9]).write(to: stage.appending(path: "interrupted"))
+        try await reopened.recoverInterruptedChanges()
+        XCTAssertFalse(manager.fileExists(atPath: stage.path))
         XCTAssertFalse(manager.fileExists(atPath: prior.path))
+        try await reopened.setRetention(true)
         let enabled = await reopened.retentionAllowed
         XCTAssertTrue(enabled)
     }
