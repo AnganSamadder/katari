@@ -498,12 +498,20 @@ extension EPUBImportTests {
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
 
+        func readerPane(in controller: UIViewController) -> UIView? {
+            if let pane = controller as? ReaderPageController { return pane.viewIfLoaded }
+            for child in controller.children {
+                if let pane = readerPane(in: child) { return pane }
+            }
+            return nil
+        }
+
         func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
             let expected = [surface, ink, "underline", "130%", "32px", "32px", "serif"]
             var rendered: [String]?
             let deadline = ContinuousClock.now + .seconds(12)
             repeat {
-                if let page = VisiblePassage.settledPage(in: host.view) {
+                if let pane = readerPane(in: host), let page = VisiblePassage.settledPage(in: pane) {
                     rendered = try? await page.evaluateJavaScript("""
                         [getComputedStyle(document.documentElement).backgroundColor,
                          getComputedStyle(document.querySelector("p")).color,

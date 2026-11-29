@@ -18,13 +18,13 @@ struct EPUBReader: View {
     private var showsPrimaryArt: Bool { mode == .artOnly && book.ready }
 
     @State private var book = ReaderBook()
+    private var preferences = ReadingPreferences()
     @AppStorage("audio.private") private var privateLockScreen = true
     private enum PassageList: String, Identifiable {
         case bookmarks, find
         var id: Self { self }
     }
 
-    @AppStorage("reading.layout") private var layoutPreference = ReaderLayoutPreference.automatic
     @State private var companion = ReaderCompanionSelection()
     private enum AudioScreen { case nightstand, voice }
     @State private var audioScreen: AudioScreen?
@@ -42,7 +42,7 @@ struct EPUBReader: View {
     }
 
     private var fitsCompanion: Bool {
-        mode != .artOnly && presentedCompanion.inline(in: placement, settled: placement, preference: layoutPreference, textOnly: textOnly) != nil
+        mode != .artOnly && presentedCompanion.inline(in: placement, settled: placement, preference: preferences.layoutPreference, textOnly: textOnly) != nil
     }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
@@ -53,13 +53,7 @@ struct EPUBReader: View {
     @State private var attempt = 0
     @State private var dismissAfterSave = false
     @State private var controlsHidden = false
-    @AppStorage("reading.scale") private var fontScale = 1.0
-    @AppStorage("reading.theme") private var theme = ReaderTheme.system
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("reading.margin") private var pageMargins = 20.0
-    @AppStorage("reading.leading") private var lineSpacing = 1.5
-    @AppStorage("reading.publisherFont") private var publisherFont = true
-    @AppStorage("reading.follow") private var automaticallyFollowsAudio = true
     private enum TextEditor: Hashable, Identifiable {
         case measure(ReaderTextSetting), typeface
         var id: Self { self }
@@ -115,10 +109,10 @@ struct EPUBReader: View {
                             .accessibilityIdentifier("reader.narrationPassage")
                         if mode != .artOnly {
                             Button(book.follow.active ? "Following audio" : "Follow audio") {
-                                if automaticallyFollowsAudio {
+                                if preferences.automaticallyFollowsAudio {
                                     book.followAudio()
                                 } else {
-                                    automaticallyFollowsAudio = true
+                                    preferences.automaticallyFollowsAudio = true
                                 }
                             }
                                 .fixedSize(horizontal: true, vertical: false)
@@ -214,7 +208,7 @@ struct EPUBReader: View {
                         }
                         Menu {
                             if mode != .artOnly {
-                                Picker("Layout", selection: $layoutPreference) {
+                                Picker("Layout", selection: preferences.$layoutPreference) {
                                     ForEach(ReaderLayoutPreference.allCases) { Text($0.label).tag($0) }
                                 }
                                 .pickerStyle(.inline)
@@ -229,16 +223,16 @@ struct EPUBReader: View {
                                 Task { await changeMode(to: mode == .artOnly ? .illustrated : .artOnly) }
                             }
                         } label: {
-                            Label(mode == .artOnly ? "Layout · Art only" : "Layout · \(layoutPreference.label)", systemImage: "rectangle.split.2x1")
+                            Label(mode == .artOnly ? "Layout · Art only" : "Layout · \(preferences.layoutPreference.label)", systemImage: "rectangle.split.2x1")
                         }
                         .accessibilityIdentifier("reader.layout")
                         Menu {
-                            Picker("Theme", selection: $theme) {
+                            Picker("Theme", selection: preferences.$theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
                             }
                             .pickerStyle(.inline)
                         } label: {
-                            Label("Theme · \(theme.label)", systemImage: "circle.lefthalf.filled")
+                            Label("Theme · \(preferences.theme.label)", systemImage: "circle.lefthalf.filled")
                         }
                         ForEach(ReaderTextSetting.allCases) { setting in
                             Button(setting.title, systemImage: setting.symbol) {
@@ -250,7 +244,7 @@ struct EPUBReader: View {
                             followingBeforeEditing = book.follow.active
                             editingText = .typeface
                         }
-                        Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
+                        Toggle("Automatically follow audio", isOn: preferences.$automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
@@ -292,8 +286,8 @@ struct EPUBReader: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: mode == .artOnly ? .single : layoutPreference)
-            let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: layoutPreference, textOnly: textOnly)
+            let layout = ReaderCompanionLayout(geometry: geometry, typeSize: typeSize, preference: mode == .artOnly ? .single : preferences.layoutPreference)
+            let inline = presentedCompanion.inline(in: layout.placement, settled: placement, preference: preferences.layoutPreference, textOnly: textOnly)
             let closePanel = { closeCompanion(in: layout.placement) }
             Group {
                 if let audioScreen, let player = book.player {
@@ -350,20 +344,16 @@ struct EPUBReader: View {
         }) { editor in
             switch editor {
             case let .measure(setting):
-                let preference: Binding<Double> = switch setting {
-                case .size: $fontScale
-                case .lineSpacing: $lineSpacing
-                case .pageMargins: $pageMargins
-                }
+                let preference = preferences.measure(setting)
                 ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
                     guard value != preference.wrappedValue else { return }
                     preference.wrappedValue = value
                     await book.applyTextSetting(setting, value: value, in: edition)
                 }
             case .typeface:
-                ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
-                    guard choice != publisherFont else { return }
-                    publisherFont = choice
+                ReaderTypefaceSheet(publisherFont: preferences.publisherFont) { choice in
+                    guard choice != preferences.publisherFont else { return }
+                    preferences.publisherFont = choice
                     await book.applyPublisherFont(choice, in: edition)
                 }
             }
@@ -417,19 +407,19 @@ struct EPUBReader: View {
             guard book.navigator == nil else { return }
             if mode == .artOnly { book.suspendPageFollow() }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: openingPosition, fontScale: fontScale, lineSpacing: lineSpacing,
-                                         pageMargins: pageMargins, publisherFont: publisherFont, textOnly: textOnly)
+                                         position: openingPosition, fontScale: preferences.fontScale, lineSpacing: preferences.lineSpacing,
+                                         pageMargins: preferences.pageMargins, publisherFont: preferences.publisherFont, textOnly: textOnly)
             if opened { store.markOpened(edition) }
         }
-        .onChange(of: layoutPreference) { companion.restoreDefaults() }
-        .onChange(of: automaticallyFollowsAudio, initial: true) { _, enabled in
+        .onChange(of: preferences.layoutPreference) { companion.restoreDefaults() }
+        .onChange(of: preferences.automaticallyFollowsAudio, initial: true) { _, enabled in
             book.setAutomaticFollow(enabled)
         }
-        .onChange(of: theme, initial: true) { _, value in
+        .onChange(of: preferences.theme, initial: true) { _, value in
             book.applyTheme(value, darkSystem: colorScheme == .dark)
         }
         .onChange(of: colorScheme) { _, scheme in
-            book.applyTheme(theme, darkSystem: scheme == .dark)
+            book.applyTheme(preferences.theme, darkSystem: scheme == .dark)
         }
         .onPlaybackInterruption { book.player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -567,7 +557,7 @@ struct EPUBReader: View {
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
         var selection = presentedCompanion
-        selection.close(in: displayedPlacement, preference: layoutPreference, textOnly: textOnly)
+        selection.close(in: displayedPlacement, preference: preferences.layoutPreference, textOnly: textOnly)
         companion = selection
         if mode != .artOnly { artState = ArtPanelState() }
     }

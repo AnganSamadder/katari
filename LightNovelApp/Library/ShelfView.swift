@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ShelfView: View {
     @Bindable var store: LibraryStore
 
+    @State private var showingSettings = false
     @State private var picking = false
     @State private var preparation: Task<Void, Never>?
     @State private var updateNotice: String?
@@ -73,6 +74,14 @@ struct ShelfView: View {
             }
         }
         .navigationTitle("Shelf")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Reading settings", systemImage: "gearshape") { showingSettings = true }
+                    .accessibilityIdentifier("shelf.settings")
+                    .disabled(preparation != nil)
+            }
+        }
+        .sheet(isPresented: $showingSettings) { NavigationStack { ReadingSettings() } }
         .scrollPosition(id: $store.shelfPosition)
         .background(colorScheme == .dark
             ? Color(red: 0.09, green: 0.11, blue: 0.15)
@@ -280,7 +289,7 @@ struct ShelfView: View {
 
     private var canPresentResults: Bool {
         resultsWaiting && preparation == nil && reading == nil && listening == nil && recovery == nil &&
-            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && collectionEditor == nil && !picking
+            confirmedRecovery == nil && readingAfterPlayback == nil && details == nil && collectionEditor == nil && !picking && !showingSettings
     }
 
     private var resultsSheet: some View {

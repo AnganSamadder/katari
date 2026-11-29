@@ -1,6 +1,55 @@
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testShelfReadingPreferencesReachTheReaderAndReflectItsEdits() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        func openSettings() {
+            XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 15))
+            settings.tap()
+            XCTAssertTrue(app.navigationBars["Appearance and reading"].waitForExistence(timeout: 10))
+        }
+        openSettings()
+        let theme = app.buttons["appearance.theme"]
+        theme.tap()
+        app.buttons["Sepia"].tap()
+        app.buttons["Reset text size"].tap()
+        let size = app.steppers["reader.text-size"]
+        size.buttons["reader.text-size-Increment"].tap()
+        app.buttons["Done"].tap()
+
+        app.buttons["shelf.demo"].tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        let readerTheme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Theme")).firstMatch
+        XCTAssertTrue(readerTheme.label.contains("Sepia"))
+        readerTheme.tap()
+        app.buttons["Follow system"].tap()
+        options.tap()
+        app.buttons["Text size"].tap()
+        XCTAssertEqual(app.staticTexts["reader.text-size"].label, "110%")
+        app.buttons["Reset text size"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["Apply"].waitForNonExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        openSettings()
+        XCTAssertTrue(theme.label.contains("Follow system") || (theme.value as? String) == "Follow system")
+        XCTAssertTrue(size.label.contains("100%") || (size.value as? String)?.contains("100%") == true)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testOpeningAnEPUBFromAnotherApp() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
