@@ -280,7 +280,7 @@ struct VisiblePassage: Decodable {
         if (!getSelection()?.isCollapsed ||
             getComputedStyle(document.documentElement).getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
         const target = document.elementFromPoint(x, y);
-        const excluded = "a,button,input,select,textarea,label,summary,[contenteditable]:not([contenteditable=false]),audio,rp,rtc,[aria-hidden=true i],\#(pageMediaSelector)";
+        const excluded = "a[href],button,input,select,textarea,label,summary,[contenteditable]:not([contenteditable=false]),audio,rp,rtc,[aria-hidden=true i],\#(pageMediaSelector)";
         if (!target || target.closest(excluded)) return null;
         function glyph(node, offset) {
           if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node) || node.parentElement.closest(excluded) ||

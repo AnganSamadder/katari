@@ -1704,7 +1704,7 @@ extension EPUBImportTests {
                 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
                 <style>:root { --katari-passage-ready: 1; writing-mode: \(mode) } body {font-size: 24px}</style></head>
                 <body><p id="line">東。<em>船。</em><ruby>夜。朝。<rt data-katari-reading-parts="4:2:0:1 6:2:1:1"
-                data-katari-reading-block="#line">夜<span>朝</span></rt></ruby></p>
+                data-katari-reading-block="#line">夜<span>朝</span></rt></ruby><a id="arrival">着。</a></p>
                 <p><a href="#line">link</a><button>go</button><span aria-hidden="true">hidden</span>
                 <svg width="30" height="30"><rect width="30" height="30"/></svg></p></body></html>
                 """, baseURL: nil)
@@ -1730,7 +1730,10 @@ extension EPUBImportTests {
             let reading = try await hit("rt span")
             XCTAssertEqual(reading?["selector"] as? String, "#line", mode)
             XCTAssertEqual(reading?["offset"] as? Int, 6, mode)
-            for selector in ["a", "button", "[aria-hidden]", "rect"] {
+            let namedDestination = try await hit("#arrival")
+            XCTAssertEqual(namedDestination?["selector"] as? String, "#line", mode)
+            XCTAssertEqual(namedDestination?["offset"] as? Int, 8, mode)
+            for selector in ["a[href]", "button", "[aria-hidden]", "rect"] {
                 let ignored = try await hit(selector)
                 XCTAssertNil(ignored, selector)
             }
