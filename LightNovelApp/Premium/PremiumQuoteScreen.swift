@@ -100,12 +100,7 @@ private struct ChapterEstimate: View {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
                         Text("Temporary audio is available for this app session. Replaying sends no text and uses no additional budget.")
-                        Button(player.isPreviewingSample || loadingSample ? "Stop preview" : "Preview cached sample") {
-                            if player.isPreviewingSample || loadingSample { stopSample() }
-                            else { playCached(quote, player: player, sample: true) }
-                        }
-                        .accessibilityIdentifier("premium.preview")
-                        .disabled(job != nil && !loadingSample)
+                        previewButton(quote, player: player)
                         Button("Play cached chapter") { playCached(quote, player: player, sample: false) }
                             .accessibilityIdentifier("premium.replay")
                             .disabled(job != nil)
@@ -118,6 +113,10 @@ private struct ChapterEstimate: View {
                     }
                 } else {
                     setupPrompt
+                }
+                if case let .success(quote) = result, !quote.cachedRequestIDs.isEmpty,
+                   !quote.missingIndices.isEmpty, let player {
+                    previewButton(quote, player: player)
                 }
             } else {
                 ProgressView("Calculating chapter estimate")
@@ -224,6 +223,15 @@ private struct ChapterEstimate: View {
         }
     }
 
+    private func previewButton(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) -> some View {
+        Button(player.isPreviewingSample || loadingSample ? "Stop preview" : "Preview cached sample") {
+            if player.isPreviewingSample || loadingSample { stopSample() }
+            else { playCached(quote, player: player, sample: true) }
+        }
+        .accessibilityIdentifier("premium.preview")
+        .disabled(job != nil && !loadingSample)
+    }
+
     private func cancelPendingSample() {
         if loadingSample { job?.cancel() }
     }
@@ -241,26 +249,27 @@ private struct ChapterEstimate: View {
         job = Task { @MainActor in
             defer { loadingSample = false; job = nil }
             do {
-                let chapter = try await connection.sessionAudio.replay(quote)
+                let excerpt = sample ? try await connection.sessionAudio.sample(quote) : nil
+                let chapter = sample ? nil : try await connection.sessionAudio.replay(quote)
                 try Task.checkCancellation()
                 guard player.edition.id == quote.editionID, quote.passages.contains(player.position),
                       voice == quote.voice, model == quote.model else { return }
-                guard let chapter else {
-                    status = "Temporary audio is unavailable. Use device voice to continue."
-                    revision += 1
-                    return
-                }
-                if sample {
+                if let excerpt {
                     guard player.generation == generation else {
                         status = "Playback changed. Try the preview again."
                         return
                     }
-                    player.previewCachedSample(chapter)
-                } else if player.playPremiumChapter(chapter) {
-                    didStartPlayback()
-                    dismiss()
+                    player.previewCachedSample(excerpt)
+                } else if let chapter {
+                    if player.playPremiumChapter(chapter) {
+                        didStartPlayback()
+                        dismiss()
+                    } else {
+                        status = player.message ?? "Chapter audio could not start."
+                    }
                 } else {
-                    status = player.message ?? "Chapter audio could not start."
+                    status = "Temporary audio is unavailable. Use device voice to continue."
+                    revision += 1
                 }
             } catch { return }
         }
@@ -268,6 +277,7 @@ private struct ChapterEstimate: View {
 
     private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
         guard job == nil, refreshedRevision == revision else { return }
+        player.stopCachedPreview()
         generating = true
         requests = 0
         status = nil

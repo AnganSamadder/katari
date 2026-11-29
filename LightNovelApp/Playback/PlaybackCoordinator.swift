@@ -24,7 +24,7 @@ final class PlaybackCoordinator {
 
     private enum PreviewSource {
         case voice(String)
-        case cached(PremiumGeneratedChapter)
+        case cached(PremiumStoredClip)
     }
 
     private struct Preview {
@@ -254,10 +254,9 @@ final class PlaybackCoordinator {
         }
     }
 
-    func previewCachedSample(_ chapter: PremiumGeneratedChapter) {
-        guard chapter.editionID == edition.id, let first = chapter.clips.first,
-              !expireSleep(), let token = startPreview(.cached(chapter)) else { return }
-        output.previewClip(first.url) { [weak self] result in
+    func previewCachedSample(_ file: PremiumStoredClip) {
+        guard file.editionID == edition.id, !expireSleep(), let token = startPreview(.cached(file)) else { return }
+        output.previewClip(file.clip.url) { [weak self] result in
             guard let self, self.generation == token, !self.expireSleep() else { return }
             if result == .cancelled {
                 self.interrupt()

@@ -173,7 +173,7 @@ final class PremiumGeneratedChapter: Sendable {
         startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
     ) async throws -> PremiumGeneratedChapter {
         try Task.checkCancellation()
-        let pinned = try await cache?.verifiedClips(for: approved) ?? [:]
+        let pinned = try await cache?.verifiedClips(for: approved, promote: true) ?? [:]
         let files = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
                                                                        pinned: pinned, checkAuthorization: checkAuthorization) { chunk in
             let request = try startRequest(chunk)

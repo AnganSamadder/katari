@@ -24,7 +24,7 @@ final class PremiumSessionAudio {
         revision += 1
     }
 
-    func verifiedClips(for quote: PremiumChapterQuote) async throws -> [String: PremiumStoredClip] {
+    func verifiedClips(for quote: PremiumChapterQuote, promote: Bool = false) async throws -> [String: PremiumStoredClip] {
         var hits: [String: PremiumStoredClip] = [:]
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) {
             guard let file = files.first(where: { $0.requestID == key }) else { continue }
@@ -37,7 +37,14 @@ final class PremiumSessionAudio {
                 revision += 1
             }
         }
-        return hits
+        // Other lookups or inserts may have evicted earlier hits while later files were validated.
+        let current = files.filter { hits[$0.requestID] === $0 }
+        if promote && !current.isEmpty {
+            let keys = Set(current.map(\.requestID))
+            files.removeAll { keys.contains($0.requestID) }
+            files.append(contentsOf: current)
+        }
+        return Dictionary(uniqueKeysWithValues: current.map { ($0.requestID, $0) })
     }
 
     func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
@@ -49,8 +56,13 @@ final class PremiumSessionAudio {
                                                      history: history, cachedRequestIDs: Set(hits.keys))
     }
 
+    func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
+        let hits = try await verifiedClips(for: quote, promote: true)
+        return quote.requestIDs.lazy.compactMap { hits[$0] }.first
+    }
+
     func replay(_ quote: PremiumChapterQuote) async throws -> PremiumGeneratedChapter? {
-        let hits = try await verifiedClips(for: quote)
+        let hits = try await verifiedClips(for: quote, promote: true)
         let ordered = quote.requestIDs.compactMap { hits[$0] }
         guard ordered.count == quote.chunks.count else { return nil }
         return PremiumGeneratedChapter(editionID: quote.editionID, files: ordered)

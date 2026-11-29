@@ -157,6 +157,46 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(balance, .available(microdollars: remaining - 120, history: .init(attempts: Set(quote.requestIDs))))
     }
 
+    @MainActor func testSecondRejectionKeepsPreviouslyApprovedHitsUnderCachePressure() async throws {
+        let root = try directory(), ledger = root.appending(path: "ledger")
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root)
+        let bytes = NarrationFixtureAudio.wave(), payload = try response(bytes)
+        let cache = PremiumSessionAudio(byteLimit: 3 * bytes.count)
+        let edition = book([String(repeating: "A", count: 1_200), String(repeating: "B", count: 1_200), "End"])
+        func estimate() async throws -> PremiumChapterQuote {
+            guard case let .available(_, history) = await PremiumLocalBudget.read(from: ledger) else { throw PremiumReservationError.storage }
+            return try await cache.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: history)
+        }
+        func generateUntilRejected(at index: Int) async throws {
+            let quote = try await estimate()
+            XCTAssertFalse(quote.hasRecordedAttempt)
+            do {
+                _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, workspace: workspace,
+                                                              cache: cache, checkAuthorization: {}) { chunk in
+                    Task {
+                        if chunk.passages.lowerBound == index { throw PremiumDispatchError.notAccepted }
+                        return payload
+                    }
+                }
+                XCTFail("Expected a rejected request")
+            } catch PremiumDispatchError.notAccepted {}
+        }
+        try await generateUntilRejected(at: 1)
+        let other = book([String(repeating: "X", count: 1_200), "Y"])
+        let unrelated = try await PremiumChapterQuote.estimate(edition: other, position: 0, voice: "Other", model: .flash)
+        _ = try await PremiumGeneratedChapter.generate(approved: unrelated, edition: other, ledger: ledger,
+                                                      workspace: workspace, cache: cache, checkAuthorization: {}) { _ in Task { payload } }
+        try await generateUntilRejected(at: 2)
+        let final = try await estimate()
+        XCTAssertFalse(final.hasRecordedAttempt)
+        XCTAssertEqual(final.missingIndices, [2])
+        XCTAssertEqual(final.microdollars, 120)
+        let sample = try await cache.sample(final)
+        XCTAssertEqual(sample?.requestID, final.requestIDs.first)
+        let incomplete = try await cache.replay(final)
+        XCTAssertNil(incomplete)
+    }
+
     @MainActor func testUncertainMissingRequestAndLostApprovedHitBothPreventDispatch() async throws {
         let root = try directory(), ledger = root.appending(path: "ledger")
         let workspace = PremiumAudioWorkspace(temporaryRoot: root), cache = PremiumSessionAudio()
