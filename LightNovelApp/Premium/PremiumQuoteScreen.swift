@@ -90,6 +90,7 @@ private struct ChapterEstimate: View {
                 ProgressView("Calculating chapter estimate")
             }
         }
+        .accessibilityIdentifier("premium.chapterEstimate")
         .onChange(of: scope) { _, _ in
             job?.cancel()
             status = nil
