@@ -63,9 +63,11 @@ struct PremiumNarrationClip: Sendable {
         }
     }
 
+    static let maximumResponseBytes = 12_000_000
+
     @concurrent static func prepare(_ data: Data, for chunk: PremiumChapterQuote.Chunk, in directory: URL) async throws -> Self {
         try Task.checkCancellation()
-        guard data.count <= 12_000_000, let result = try? JSONDecoder().decode(Response.self, from: data),
+        guard data.count <= maximumResponseBytes, let result = try? JSONDecoder().decode(Response.self, from: data),
               !result.audio.isEmpty, result.audio.count <= 8_000_000,
               let player = try? AVAudioPlayer(data: result.audio), player.duration.isFinite,
               player.duration > 0, player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
@@ -126,14 +128,14 @@ final class PremiumGeneratedChapter: Sendable {
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
         workspace: PremiumAudioWorkspace = .shared,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
-        startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) -> Task<Data, Error>
+        startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
     ) async throws -> PremiumGeneratedChapter {
         try Task.checkCancellation()
         let directory = try await workspace.makeDirectory()
         do {
             let clips = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
                                                                           checkAuthorization: checkAuthorization) { chunk in
-                let request = startRequest(chunk)
+                let request = try startRequest(chunk)
                 return Task {
                     try await withTaskCancellationHandler {
                         let bytes: Data

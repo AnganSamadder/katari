@@ -6,7 +6,7 @@ enum PremiumReservationError: Error, Equatable {
 
 /// Only a definitive rejection before provider acceptance allows the reservation to be released.
 enum PremiumDispatchError: Error {
-    case notAccepted
+    case notAccepted, accessDenied, quotaLimited
 }
 
 actor PremiumRequestReservations {
@@ -15,12 +15,13 @@ actor PremiumRequestReservations {
     private init() {}
 
     /// The adapter must start the request synchronously on the main actor and return a task for its result.
+    /// Throw synchronously only if the request has not started.
     /// This keeps the last permission check and the start in one uninterrupted actor turn.
     /// A response or ambiguous failure keeps the attempt on disk, including after cancellation or relaunch.
     func submit<Response: Sendable>(
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
-        startDispatch: @MainActor @Sendable (PremiumChapterQuote.Chunk) -> Task<Response, Error>
+        startDispatch: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Response, Error>
     ) async throws -> [Response] {
         guard ledger.isFileURL else { throw PremiumReservationError.storage }
         let file = ledger.standardizedFileURL
@@ -52,7 +53,7 @@ actor PremiumRequestReservations {
                 operation = try await MainActor.run {
                     try checkAuthorization()
                     try Task.checkCancellation()
-                    return startDispatch(chunk)
+                    return try startDispatch(chunk)
                 }
             } catch {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
@@ -66,9 +67,9 @@ actor PremiumRequestReservations {
                 }
                 guard !operation.isCancelled else { throw CancellationError() }
                 responses.append(response)
-            } catch PremiumDispatchError.notAccepted where !Task.isCancelled && !operation.isCancelled {
+            } catch let rejection as PremiumDispatchError where !Task.isCancelled && !operation.isCancelled {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
-                throw PremiumDispatchError.notAccepted
+                throw rejection
             } catch {
                 if operation.isCancelled { throw CancellationError() }
                 try Task.checkCancellation()

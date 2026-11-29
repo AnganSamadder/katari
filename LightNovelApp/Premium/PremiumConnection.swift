@@ -27,6 +27,7 @@ final class PremiumConnection {
     private(set) var status = Status.disconnected
     private(set) var validating = false
     private(set) var allowsCloudText = false
+    private(set) var authorizationRevision = UUID()
     private let vault: any PremiumKeyVault
     private let validate: (String) async throws -> Void
 
@@ -37,6 +38,7 @@ final class PremiumConnection {
     }
 
     func refresh() {
+        authorizationRevision = UUID()
         do {
             let permission = try vault.storedCloudTextPermission()
             status = permission == nil ? .disconnected : .connected
@@ -59,6 +61,7 @@ final class PremiumConnection {
         try await validate(key)
         try Task.checkCancellation()
         try vault.save(key)
+        authorizationRevision = UUID()
         status = .connected
         allowsCloudText = false
     }
@@ -70,12 +73,14 @@ final class PremiumConnection {
             refresh()
             throw error
         }
+        if allowsCloudText != allowed { authorizationRevision = UUID() }
         allowsCloudText = allowed
     }
 
     func disconnect() throws {
         guard !validating else { throw PremiumConnectionError.unavailable }
         try vault.remove()
+        authorizationRevision = UUID()
         allowsCloudText = false
         status = .disconnected
     }

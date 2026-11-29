@@ -53,12 +53,16 @@ struct PremiumChapterQuote: Equatable, Sendable {
     }
     var microdollars: Int { characters * model.microdollarsPerCharacter }
 
+    static func isValidVoice(_ voice: String) -> Bool {
+        (1...64).contains(voice.utf8.count) && voice.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+        }
+    }
+
     @concurrent static func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
                                      history: PremiumAttemptHistory = .init()) async throws -> Self {
         try Task.checkCancellation()
-        guard (1...64).contains(voice.utf8.count), voice.utf8.allSatisfy({
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
-        }) else { throw PremiumQuoteError.invalidVoice }
+        guard isValidVoice(voice) else { throw PremiumQuoteError.invalidVoice }
 
         let chapter = edition.spokenChapterIndex(at: position)
         guard let range = edition.spokenRange(containing: position), chapter != nil || edition.chapters.isEmpty else {
