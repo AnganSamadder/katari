@@ -9,7 +9,7 @@ enum PremiumLocalBudget: Equatable, Sendable {
     case available(microdollars: Int, history: PremiumAttemptHistory = .init())
     case unavailable
 
-    private static let limit = 1_000_000
+    static let limit = 1_000_000
 
     // Decode the historical authorization record before presenting its balance.
     private struct Record: Decodable {
@@ -21,18 +21,22 @@ enum PremiumLocalBudget: Equatable, Sendable {
         let attempts: Set<String>
     }
 
+    static func decoded(_ bytes: Data?) throws -> Self {
+        guard let bytes else { return .available(microdollars: limit) }
+        let record = try JSONDecoder().decode(Record.self, from: bytes)
+        guard (0...limit).contains(record.spent) else { throw PremiumReservationError.storage }
+        let history = PremiumAttemptHistory(attempts: record.attempts,
+                                           excerptAttempts: record.excerptAttempts ?? record.attempts)
+        return .available(microdollars: limit - record.spent, history: history)
+    }
+
+    static func contents(at url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
     @concurrent static func read(from file: URL) async -> Self {
-        do {
-            let bytes = try Data(contentsOf: file)
-            let record = try JSONDecoder().decode(Record.self, from: bytes)
-            guard (0...limit).contains(record.spent) else { return .unavailable }
-            let history = PremiumAttemptHistory(attempts: record.attempts,
-                                                excerptAttempts: record.excerptAttempts ?? record.attempts)
-            return .available(microdollars: limit - record.spent, history: history)
-        } catch CocoaError.fileReadNoSuchFile {
-            return .available(microdollars: limit)
-        } catch {
-            return .unavailable
-        }
+        do { return try decoded(contents(at: file)) }
+        catch { return .unavailable }
     }
 }
