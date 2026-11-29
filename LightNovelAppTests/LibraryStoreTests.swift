@@ -158,6 +158,7 @@ final class LibraryStoreTests: XCTestCase {
         player.setSleep(minutes: 15)
         let timer = try XCTUnwrap(player.sleepTimer)
         let system = try XCTUnwrap(player.system)
+        let generation = player.generation
         store.toggleBookmark(1, in: ferry)
         store.setVoice("ferry-voice", in: ferry)
         try store.saveCollection(nil, name: "Favorites")
@@ -169,6 +170,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertThrowsError(try session.removeBook(ferry, from: store))
         XCTAssertTrue(session.player === player)
         XCTAssertTrue(player.system === system)
+        XCTAssertEqual(player.generation, generation, "Failed removal must leave the playback output untouched")
         XCTAssertEqual(player.sleepTimer, timer)
         XCTAssertEqual(player.position, 1)
         XCTAssertEqual(Set(collection.editionIDs), [ferry.id, harbor.id])
