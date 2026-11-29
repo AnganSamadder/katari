@@ -52,7 +52,7 @@ final class FilesBatchTests: XCTestCase {
         let remove = app.buttons["Remove Book"]
         if !remove.isHittable { app.swipeUp() }
         remove.tap()
-        let confirm = app.sheets["Remove The Lantern Ferry?"].buttons["Remove Book"]
+        let confirm = app.alerts["Remove The Lantern Ferry?"].buttons["Remove Book"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
         let englishRow = row("The Lantern Ferry", in: app)

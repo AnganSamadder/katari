@@ -18,6 +18,11 @@ final class BookPlaybackSession {
         existingPlayer(for: edition)?.didApplyVoice(preferenceChanged: true)
     }
 
+    func removeBook(_ edition: Edition, from store: LibraryStore) throws {
+        try store.remove(edition)
+        if player?.edition.id == edition.id { close() }
+    }
+
     func prepare(_ edition: Edition, store: LibraryStore, privateLockScreen: Bool) -> PlaybackCoordinator {
         if let existing = existingPlayer(for: edition) { return existing }
         close()
