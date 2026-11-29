@@ -15,10 +15,7 @@ struct EPUBReader: View {
     @Binding var mode: ReadingMode
 
     private var textOnly: Bool { mode == .textOnly }
-    private var pagePresentation: ReaderPageController.Presentation {
-        guard mode == .artOnly else { return .page }
-        return book.ready ? .gallery : .openingForGallery
-    }
+    private var showsPrimaryArt: Bool { mode == .artOnly && book.ready }
 
     @State private var book = ReaderBook()
     @AppStorage("audio.private") private var privateLockScreen = true
@@ -72,20 +69,19 @@ struct EPUBReader: View {
     private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
         NavigationStack {
             Group {
-                if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator, book: book, presentation: pagePresentation) {
+                if showsPrimaryArt {
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, presentation: .primary) { plate in
+                        Task { await showFigure(plate) }
+                    }
+                } else if let navigator = book.navigator {
+                    ReaderPage(navigator: navigator, book: book, concealChapter: mode == .artOnly) {
                         Task { await book.listenFromSelection(in: navigator, edition: edition, store: store,
                                                               privateLockScreen: privateLockScreen) }
                     }
-                        .accessibilityHidden(mode == .artOnly)
-                        .allowsHitTesting(book.ready && mode != .artOnly)
+                        .allowsHitTesting(book.ready)
                         .overlay {
-                            if pagePresentation == .gallery {
-                                IllustrationsView(edition: edition, store: store, state: artState,
-                                                  canGoToFigure: canBrowse, presentation: .primary) { plate in
-                                    Task { await showFigure(plate) }
-                                }
-                            } else if !book.ready {
+                            if !book.ready {
                                 VStack {
                                     ProgressView("Opening book…")
                                     Button("Try Again", action: retry)
@@ -735,14 +731,13 @@ private struct ReaderSettingForm<Content: View>: View {
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     let book: ReaderBook
-    let presentation: ReaderPageController.Presentation
+    let concealChapter: Bool
     let listenFromSelection: () -> Void
     func makeUIViewController(context: Context) -> ReaderPageController {
-        ReaderPageController(navigator: navigator, book: book, presentation: presentation)
+        ReaderPageController(navigator: navigator, book: book, concealChapter: concealChapter)
     }
     func updateUIViewController(_ controller: ReaderPageController, context: Context) {
-        controller.setPresentation(presentation)
-        controller.onListenFromSelection = presentation == .page ? listenFromSelection : nil
+        controller.onListenFromSelection = listenFromSelection
     }
     static func dismantleUIViewController(_ controller: ReaderPageController, coordinator: ()) {
         controller.unmountNavigator()
@@ -752,16 +747,15 @@ private struct ReaderPage: UIViewControllerRepresentable {
 final class ReaderPageController: UIViewController {
     private let navigator: EPUBNavigatorViewController
     private let book: ReaderBook
-    enum Presentation { case page, openingForGallery, gallery }
-    private var presentation: Presentation
+    private let concealChapter: Bool
     var onListenFromSelection: (() -> Void)?
 
     @objc func listenFromSelection() { onListenFromSelection?() }
 
-    init(navigator: EPUBNavigatorViewController, book: ReaderBook, presentation: Presentation = .page) {
+    init(navigator: EPUBNavigatorViewController, book: ReaderBook, concealChapter: Bool = false) {
         self.navigator = navigator
         self.book = book
-        self.presentation = presentation
+        self.concealChapter = concealChapter
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -788,32 +782,16 @@ final class ReaderPageController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         addChild(navigator)
+        // Art-only reopen still restores its reading position before the gallery is ready.
+        navigator.view.isHidden = concealChapter
+        navigator.view.accessibilityElementsHidden = concealChapter
+        navigator.view.frame = view.bounds
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        displayPage()
+        view.addSubview(navigator.view)
         navigator.didMove(toParent: self)
         // Keep WebKit's accessible content, but send page turns through Katari's navigation queue.
         navigator.view.accessibilityTraits.remove(.causesPageTurn)
         view.accessibilityTraits.insert(.causesPageTurn)
-    }
-
-    func setPresentation(_ next: Presentation) {
-        guard next != presentation else { return }
-        presentation = next
-        if isViewLoaded { displayPage() }
-    }
-
-    private func displayPage() {
-        // Keep the Readium controller and its page geometry while removing chapter content from the gallery.
-        if presentation == .gallery {
-            navigator.view.removeFromSuperview()
-        } else {
-            navigator.view.isHidden = presentation == .openingForGallery
-            navigator.view.accessibilityElementsHidden = presentation == .openingForGallery
-            if navigator.view.superview == nil {
-                navigator.view.frame = view.bounds
-                view.addSubview(navigator.view)
-            }
-        }
     }
 
     func unmountNavigator() {
@@ -824,7 +802,7 @@ final class ReaderPageController: UIViewController {
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        presentation == .page && book.turnPage(direction, in: navigator)
+        book.turnPage(direction, in: navigator)
     }
 
     private final class PageView: UIView {
@@ -892,6 +870,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private var automaticFollowEnabled = true
     // While art is primary, record follow intent without moving a hidden page.
     private var suspendedPageFollow: Bool?
+    private var restoringFollowAttachment: Int?
     var notice: String?
     private let pageMedia = ReaderPageMedia()
     private var rules: WKContentRuleList?
@@ -901,6 +880,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     func close() {
         sizeTransition = nil
         suspendedPageFollow = nil
+        restoringFollowAttachment = nil
         follow.detach()
         publisherContents = []
         player?.close()
@@ -1518,14 +1498,44 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func suspendPageFollow() {
         guard suspendedPageFollow == nil else { return }
-        suspendedPageFollow = follow.active
+        suspendedPageFollow = follow.active || restoringFollowAttachment == follow.attachment
+        restoringFollowAttachment = nil
         follow.detach()
     }
 
     func restorePageFollow(resume: Bool) {
         let requested = suspendedPageFollow == true
         suspendedPageFollow = nil
-        if requested && resume { followAudio() }
+        guard requested && resume, let navigator else { return }
+        let attachment = follow.attachment
+        restoringFollowAttachment = attachment
+        Task {
+            defer {
+                if restoringFollowAttachment == attachment { restoringFollowAttachment = nil }
+            }
+            // Readium reflows the chapter when its controller returns to the page. Attaching
+            // during that transition makes its final scroll look like manual browsing.
+            weak var previousPage: WKWebView?
+            var previous: [Double]?
+            var settledSince = ContinuousClock.now
+            let deadline = settledSince + .seconds(2)
+            repeat {
+                guard self.navigator === navigator, follow.attachment == attachment else { return }
+                if let page = VisiblePassage.settledPage(in: navigator.view),
+                   let viewport = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double] {
+                    if previousPage !== page || previous != viewport {
+                        previousPage = page
+                        previous = viewport
+                        settledSince = .now
+                    } else if settledSince.duration(to: .now) >= .milliseconds(450) { break }
+                } else {
+                    previous = nil
+                }
+                try? await Task.sleep(for: .milliseconds(60))
+            } while ContinuousClock.now < deadline
+            guard self.navigator === navigator, follow.attachment == attachment else { return }
+            followAudio()
+        }
     }
 
     func setAutomaticFollow(_ enabled: Bool) {

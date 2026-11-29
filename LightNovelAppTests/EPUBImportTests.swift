@@ -540,7 +540,7 @@ extension EPUBImportTests {
         let reader = try XCTUnwrap(book.navigator)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let host = ReaderPageController(navigator: reader, book: book, presentation: .openingForGallery)
+        let host = ReaderPageController(navigator: reader, book: book, concealChapter: true)
         window.rootViewController = host
         window.isHidden = false
         defer { book.close(); window.isHidden = true; window.rootViewController = nil }
@@ -551,12 +551,9 @@ extension EPUBImportTests {
         XCTAssertTrue(book.ready)
         XCTAssertNil(book.notice)
         XCTAssertTrue(reader.view.isHidden)
-        XCTAssertFalse(host.accessibilityScroll(.next))
-        host.setPresentation(.gallery)
-        XCTAssertNil(reader.view.superview)
-        XCTAssertTrue(reader.parent === host)
-        host.setPresentation(.page)
-        XCTAssertTrue(reader.view.superview === host.view)
+        host.unmountNavigator()
+        window.rootViewController = ReaderPageController(navigator: reader, book: book)
+        window.layoutIfNeeded()
         XCTAssertFalse(reader.view.isHidden)
         XCTAssertFalse(reader.view.accessibilityElementsHidden)
     }
