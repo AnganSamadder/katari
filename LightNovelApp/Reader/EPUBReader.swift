@@ -1401,7 +1401,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard let reader = navigator else { return }
         await browse(in: reader, failure: "The reader couldn’t show the saved sentence.") {
             var changedChapter = false
-            return await self.showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter, selectedPage: nil)
+            return await self.showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter, sourcePage: nil)
         }?.value
     }
 
@@ -1438,7 +1438,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         guard reader === navigator, !follow.jumpingChapter, VisiblePassage.settledPage(in: reader.view) === page,
               let index = tap.index(in: edition) else { return }
         await navigate(to: index, destination: .selection(.listen, failureMessage: "The tapped sentence could not be located."),
-                       in: edition, store: store, privateLockScreen: privateLockScreen, selectedPage: page)
+                       in: edition, store: store, privateLockScreen: privateLockScreen, sourcePage: (page, tap.viewport))
     }
 
     func listenFromSelection(in reader: EPUBNavigatorViewController, edition: Edition, store: LibraryStore,
@@ -1454,13 +1454,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
         let destination = Destination.selection(.listen, failureMessage: "The selected sentence could not be located.")
         let committed = await navigate(to: index, destination: destination, in: edition, store: store,
-                                       privateLockScreen: privateLockScreen, selectedPage: page)
+                                       privateLockScreen: privateLockScreen, sourcePage: (page, nil))
         if committed, reader === navigator { reader.clearSelection() }
     }
 
+    private typealias SourcePage = (webView: WKWebView, viewport: VisiblePassage.Viewport?)
+
     @discardableResult
     private func navigate(to target: Int, destination: Destination, in edition: Edition, store: LibraryStore,
-                          privateLockScreen: Bool = true, selectedPage: WKWebView? = nil) async -> Bool {
+                          privateLockScreen: Bool = true, sourcePage: SourcePage? = nil) async -> Bool {
         guard let reader = navigator, ready, !changingChapter, !savingPlace else { return false }
         var restoreFollowOnFailure = false
         switch destination {
@@ -1485,7 +1487,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             browsedLocation = await captureBrowsePosition(in: reader)
         }
         var changedChapter = false
-        let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter, selectedPage: selectedPage)
+        let restored = await showPassage(target, in: edition, reader: reader, changedChapter: &changedChapter, sourcePage: sourcePage)
         guard navigator === reader else { return false }
         let previous = player?.position ?? store.position(in: edition)
         guard restored, store.setPosition(target, in: edition) else {
@@ -1585,13 +1587,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private func showPassage(_ target: Int, in edition: Edition, reader: EPUBNavigatorViewController,
-                             changedChapter: inout Bool, selectedPage: WKWebView?) async -> Bool {
+                             changedChapter: inout Bool, sourcePage: SourcePage?) async -> Bool {
         guard let chapter = Self.startingChapter(in: reader.publication, edition: edition, position: target)
         else { return false }
         let anchor = edition.passages[target].anchor
-        guard let script = try? SavedPassage.script(for: anchor) else { return false }
+        guard let script = try? SavedPassage.script(for: anchor, visibleIn: sourcePage?.viewport) else { return false }
         // A tap or edit-menu action belongs to the document where it originated.
-        if let selectedPage {
+        if let selectedPage = sourcePage?.webView {
             guard VisiblePassage.settledPage(in: reader.view) === selectedPage else { return false }
             let shown = try? await selectedPage.evaluateJavaScript(script)
             return shown as? Bool == true && VisiblePassage.settledPage(in: reader.view) === selectedPage

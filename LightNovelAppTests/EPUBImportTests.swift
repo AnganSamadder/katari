@@ -1041,6 +1041,18 @@ extension EPUBImportTests {
         let offscreen = try await accepts(VisiblePassage.sample(in: web).viewport)
         XCTAssertFalse(offscreen)
 
+        // A queued tap from the former viewport must not rewind this same web view.
+        let oldTap = VisiblePassage(href: anchor.href, viewport: previous,
+                                    hits: [.init(selector: anchor.selector, offset: anchor.offset, end: nil)])
+        let beforeTap = try await VisiblePassage.sample(in: web).viewport
+        await book.listenFromTap(oldTap, on: web, in: reader, edition: edition, store: store, privateLockScreen: true)
+        XCTAssertFalse(book.player?.isPlaying == true)
+        XCTAssertEqual(store.position(in: edition), saved)
+        let afterTap = try await VisiblePassage.sample(in: web).viewport
+        XCTAssertEqual(afterTap.x, beforeTap.x)
+        XCTAssertNotNil(book.notice)
+        book.notice = nil
+
         // Partial native chapter turns leave the outgoing DOM's scroll coordinates unchanged.
         var ancestor = web.superview
         while let view = ancestor, (view as? UIScrollView)?.isPagingEnabled != true { ancestor = view.superview }
