@@ -202,14 +202,27 @@ final class PremiumGeneratedChapter: Sendable {
     @concurrent static func generate(
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
         workspace: PremiumAudioWorkspace = .shared, cache: PremiumSessionAudio? = nil,
+        saving: PremiumDownloads.GenerationSave? = nil,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
         startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
     ) async throws -> PremiumGeneratedChapter {
         try Task.checkCancellation()
         let pinned = try await cache?.verifiedClips(for: approved, promote: true) ?? [:]
         guard pinned.mapValues({ $0.clip.byteCount }) == approved.cachedBytesByRequest else { throw PremiumReservationError.stale }
+        let checkStorage: (@Sendable () async throws -> Void)?
+        let didPrepare: (@Sendable (PremiumChapterQuote.Chunk, PremiumStoredClip) async throws -> Void)?
+        if let saving {
+            guard let cache else { throw PremiumReservationError.storage }
+            let store = try await cache.storage(for: saving, quote: approved, ledger: ledger)
+            checkStorage = { try await store.checkPermission(for: saving) }
+            didPrepare = { chunk, file in try await store.save(file, chunk: chunk, approval: saving) }
+        } else {
+            checkStorage = nil
+            didPrepare = nil
+        }
         let files = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
-                                                                       pinned: pinned, checkAuthorization: checkAuthorization) { chunk in
+                                                                       pinned: pinned, checkAuthorization: checkAuthorization,
+                                                                       checkStorage: checkStorage, didPrepare: didPrepare) { chunk in
             let request = try startRequest(chunk)
             return Task {
                 try await withTaskCancellationHandler {

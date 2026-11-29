@@ -21,6 +21,7 @@ actor PremiumDownloads {
         let identity: Identity?
     }
 
+    private var permissionRevision = UUID()
     private var change = 0
     let directory: URL
     private let limit: Int
@@ -43,6 +44,7 @@ actor PremiumDownloads {
         defer { changingPermission = false }
         if allowed && purgeRequested { try purgeConfirmedDownloads() }
         try await PremiumRequestReservations.shared.setRetention(allowed, at: ledger)
+        permissionRevision = UUID()
         change += 1
         if !allowed { try purgeConfirmedDownloads() }
     }
@@ -90,6 +92,7 @@ actor PremiumDownloads {
             do {
                 guard try clip(at: url) == expected else { throw CocoaError(.fileWriteFileExists) }
                 try FileManager.default.removeItem(at: url)
+                permissionRevision = UUID()
                 change += 1
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                 continue
@@ -218,10 +221,46 @@ actor PremiumDownloads {
         return ChapterSave(quote: quote, revision: change, keys: missing)
     }
 
+    struct GenerationSave: Sendable {
+        let quote: PremiumChapterQuote
+        fileprivate let revision: UUID
+    }
+
+    func generationSave(for quote: PremiumChapterQuote) -> GenerationSave? {
+        guard !changingPermission, retentionAllowed, !quote.missingIndices.isEmpty, !quote.hasRecordedAttempt else { return nil }
+        return GenerationSave(quote: quote, revision: permissionRevision)
+    }
+
+    func validate(_ approval: GenerationSave, for quote: PremiumChapterQuote, ledgerURL: URL) throws {
+        try checkPermission(for: approval)
+        guard ledgerURL.standardizedFileURL == ledger.standardizedFileURL,
+              approval.quote == quote, approval.quote.requestIDs == quote.requestIDs else { throw PremiumReservationError.stale }
+    }
+
+    func checkPermission(for approval: GenerationSave) throws {
+        guard !changingPermission, retentionAllowed, approval.revision == permissionRevision else { throw PremiumReservationError.stale }
+    }
+
+    func save(_ file: PremiumStoredClip, chunk: PremiumChapterQuote.Chunk, approval: GenerationSave) throws {
+        try Task.checkCancellation()
+        let quote = approval.quote
+        try checkPermission(for: approval)
+        guard quote.chunks.contains(chunk), file.editionID == quote.editionID,
+              file.requestID == chunk.requestID(editionID: quote.editionID, language: quote.language, voice: quote.voice, model: quote.model)
+        else { throw PremiumReservationError.stale }
+        if savedAudio(key: file.requestID, chunk: chunk, editionID: quote.editionID) != nil { return }
+        try publish(for: quote, sizes: [file.requestID: file.clip.byteCount], files: [file.requestID: file])
+    }
+
     func save(_ approval: ChapterSave, files: [String: PremiumStoredClip]) throws {
         let quote = approval.quote
         guard try storageApproval(for: quote, sessionKeys: Set(files.keys)) == approval else { throw PremiumReservationError.stale }
-        guard quote.cachedByteCount <= limit, directory.resolvingSymlinksInPath().path == directory.path else {
+        let keys = Set(approval.keys)
+        try publish(for: quote, sizes: quote.cachedBytesByRequest.filter { keys.contains($0.key) }, files: files)
+    }
+
+    private func publish(for quote: PremiumChapterQuote, sizes: [String: Int], files: [String: PremiumStoredClip]) throws {
+        guard directory.resolvingSymlinksInPath().path == directory.path else {
             throw PremiumReservationError.storage
         }
         let manager = FileManager.default
@@ -237,11 +276,13 @@ actor PremiumDownloads {
         let protected = Set(quote.requestIDs)
         var removed: Set<String> = []
         let evictable = existing.reversed().filter { !protected.contains($0.id) }
-        var total = quote.cachedByteCount + evictable.reduce(0) { $0 + ($1.bytes ?? 0) }
+        var total = sizes.values.reduce(0, +) + existing.reduce(0) { $0 + ($1.bytes ?? 0) }
         for clip in evictable where total > limit {
             removed.insert(clip.id)
             total -= clip.bytes ?? 0
         }
+
+        guard total <= limit else { throw PremiumReservationError.storage }
 
         try manager.createDirectory(at: stage, withIntermediateDirectories: false)
         defer { try? discardStaging() }
@@ -250,17 +291,16 @@ actor PremiumDownloads {
         // Build the next directory beside the current one. Any read, copy or write failure
         // leaves the live chapter and older downloads intact.
         let contents = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        let newKeys = Set(approval.keys)
         for entry in contents {
             try Task.checkCancellation()
             let id = entry.lastPathComponent
-            guard !newKeys.contains(id) else { throw PremiumReservationError.storage }
+            guard sizes[id] == nil else { throw PremiumReservationError.storage }
             if !removed.contains(id) { try manager.copyItem(at: entry, to: stage.appending(path: id)) }
         }
-        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where approval.keys.contains(key) {
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where sizes[key] != nil {
             try Task.checkCancellation()
             guard let file = files[key], file.requestID == key, file.editionID == quote.editionID,
-                  let bytes = file.clip.verifiedBytes(for: chunk), quote.cachedBytesByRequest[key] == bytes.count,
+                  let bytes = file.clip.verifiedBytes(for: chunk), sizes[key] == bytes.count,
                   (1...8_000_000).contains(bytes.count) else { throw PremiumReservationError.stale }
             let metadata = SavedAlignment(duration: file.clip.duration, bytes: bytes.count, indices: file.clip.timings, identity: identity)
             let encoded = try JSONEncoder().encode(metadata)

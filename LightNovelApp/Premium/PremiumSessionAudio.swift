@@ -77,6 +77,16 @@ final class PremiumSessionAudio {
         return try await downloads?.storageApproval(for: quote, sessionKeys: keys)
     }
 
+    func generationSave(for quote: PremiumChapterQuote) async -> PremiumDownloads.GenerationSave? {
+        await downloads?.generationSave(for: quote)
+    }
+
+    func storage(for approval: PremiumDownloads.GenerationSave, quote: PremiumChapterQuote, ledger: URL) async throws -> PremiumDownloads {
+        guard let downloads else { throw PremiumReservationError.storage }
+        try await downloads.validate(approval, for: quote, ledgerURL: ledger)
+        return downloads
+    }
+
     func save(_ approval: PremiumDownloads.ChapterSave) async throws {
         guard let downloads else { throw PremiumReservationError.storage }
         let verified = try await sessionClips(for: approval.quote)

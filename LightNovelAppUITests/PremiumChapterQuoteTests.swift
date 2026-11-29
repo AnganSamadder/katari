@@ -56,7 +56,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         quote.buttons["Done"].tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
     }
-    @MainActor private func configureVoice(in app: XCUIApplication) {
+    @MainActor private func configureVoice(in app: XCUIApplication, allowSaving: Bool = false) {
         app.buttons["shelf.settings"].tap()
         app.buttons["Premium voice"].tap()
         let key = app.secureTextFields["ElevenLabs API key"]
@@ -72,6 +72,17 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         if !voice.isHittable { app.swipeDown() }
         voice.tap()
         voice.typeText("FixtureVoice")
+        if allowSaving {
+            let link = app.buttons["Premium downloads"]
+            if !link.isHittable { app.swipeUp() }
+            link.tap()
+            let permission = app.switches["premium.retention"]
+            XCTAssertTrue(permission.waitForExistence(timeout: 10))
+            permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: permission)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+            app.navigationBars["Premium downloads"].buttons.element(boundBy: 0).tap()
+        }
         app.navigationBars["Premium voice"].buttons.element(boundBy: 0).tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
     }
@@ -262,7 +273,11 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No saved premium clips"].waitForExistence(timeout: 10))
     }
 
-    @MainActor private func approveChapter(fromReader: Bool, app: XCUIApplication = XCUIApplication()) {
+    @MainActor func testConfirmOfflineStorageDuringGeneration() {
+        approveChapter(fromReader: false, saving: true)
+    }
+
+    @MainActor private func approveChapter(fromReader: Bool, saving: Bool = false, app: XCUIApplication = XCUIApplication()) {
         continueAfterFailure = false
         app.launchArguments = ["--qa-reset-library", "--premium-qa"]
         app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
@@ -273,7 +288,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let imported = app.navigationBars["Import Results"].buttons["Done"]
         XCTAssertTrue(imported.waitForExistence(timeout: 15))
         imported.tap()
-        configureVoice(in: app)
+        configureVoice(in: app, allowSaving: saving)
         app.buttons[fromReader ? "shelf.read" : "shelf.listen"].tap()
         let menu = app.buttons[fromReader ? "reader.chapters" : "Playback options"]
         let toggle = app.buttons[fromReader ? "reader.toggle" : "player.toggle"]
@@ -282,7 +297,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         if !fromReader && toggle.label == "Pause" { toggle.tap() }
         menu.tap()
         app.buttons["Premium voice"].tap()
-        let approve = app.buttons["premium.approve"]
+        let approve = app.buttons[saving ? "premium.generateAndSave" : "premium.approve"]
         let estimate = app.collectionViews["premium.chapterEstimate"]
         XCTAssertTrue(app.staticTexts["The last crossing"].waitForExistence(timeout: 15))
         // A short sheet creates lower list rows only as the user scrolls them into view.
@@ -291,11 +306,24 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         }
         XCTAssertTrue(approve.isHittable)
         approve.tap()
+        if saving {
+            let alert = app.alerts["Generate and save this chapter?"]
+            XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "The Lantern Ferry")).firstMatch.exists)
+            alert.buttons["Cancel"].tap()
+            XCTAssertTrue(approve.isHittable)
+            approve.tap()
+            alert.buttons["Approve and save"].tap()
+        }
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 15))
         if !fromReader { XCTAssertTrue(app.staticTexts["player.premium"].exists) }
         toggle.tap()
         XCTAssertNotEqual(toggle.label, "Pause")
         app.buttons["Done"].tap()
+        if saving {
+            app.terminate()
+            app.launchArguments = ["--qa-library", "--premium-qa"]
+            app.launch()
+        }
         if fromReader {
             app.buttons["shelf.settings"].tap()
             app.buttons["Premium voice"].tap()

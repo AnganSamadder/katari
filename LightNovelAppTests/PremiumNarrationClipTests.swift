@@ -123,6 +123,61 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: active.url), bytes)
     }
 
+    @MainActor func testOfflineApprovalKeepsCompletedRequestsAcrossARejectionAndRestart() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let store = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        let edition = book([String(repeating: "A", count: 1_200), "Two"])
+        let session = PremiumSessionAudio(downloads: store), payload = try response(NarrationFixtureAudio.wave())
+        let quote = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        let disabled = await session.generationSave(for: quote)
+        XCTAssertNil(disabled)
+        try await store.setRetention(true)
+        let selection = await session.generationSave(for: quote)
+        let approval = try XCTUnwrap(selection)
+        try await store.setRetention(false)
+        try await store.setRetention(true)
+        let before = try Data(contentsOf: ledger)
+        do {
+            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                         saving: approval, checkAuthorization: {}) { _ in
+                XCTFail("A revoked approval dispatched text")
+                return Task { payload }
+            }
+            XCTFail("Reenabling device storage must require a fresh chapter approval")
+        } catch PremiumReservationError.stale {}
+        XCTAssertEqual(try Data(contentsOf: ledger), before)
+        let refreshed = await session.generationSave(for: quote)
+        do {
+            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                         saving: try XCTUnwrap(refreshed), checkAuthorization: {}) { chunk in
+                Task {
+                    if chunk.text == "Two" { throw PremiumDispatchError.quotaLimited }
+                    return payload
+                }
+            }
+            XCTFail("Expected second request to be rejected")
+        } catch PremiumDispatchError.quotaLimited {}
+        let partial = try await store.clips()
+        XCTAssertEqual(partial.map(\.id), [quote.requestIDs[0]])
+        guard case let .available(remaining, history) = await PremiumLocalBudget.read(from: ledger) else { return XCTFail("Missing ledger") }
+        XCTAssertEqual(remaining, PremiumLocalBudget.limit - quote.chunks[0].characters * 40)
+        let reopened = PremiumSessionAudio(downloads: store)
+        let retry = try await reopened.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: history)
+        XCTAssertEqual(retry.missingIndices, [1])
+        let next = await reopened.generationSave(for: retry)
+        _ = try await PremiumGeneratedChapter.generate(approved: retry, edition: edition, ledger: ledger, cache: reopened,
+                                                     saving: try XCTUnwrap(next), checkAuthorization: {}) { chunk in
+            XCTAssertEqual(chunk.text, "Two")
+            return Task { payload }
+        }
+        let saved = try await store.clips()
+        XCTAssertEqual(Set(saved.map(\.id)), Set(quote.requestIDs))
+        let final = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(final, .available(microdollars: remaining - retry.microdollars, history: .init(attempts: Set(quote.requestIDs))))
+        let cold = try await PremiumSessionAudio(downloads: store).replay(quote)
+        XCTAssertEqual(cold?.clips.count, 2)
+    }
+
     @MainActor func testPlayingSavedAudioChangesWhichDownloadIsEvicted() async throws {
         let root = try directory().resolvingSymlinksInPath(), folder = root.appending(path: "Downloads")
         let ledger = root.appending(path: "authorization.json"), wave = NarrationFixtureAudio.wave()

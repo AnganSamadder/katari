@@ -87,6 +87,8 @@ private struct ChapterEstimate: View {
     @State private var loaded: PremiumEstimateSelection?
     @State private var storageApproval: PremiumDownloads.ChapterSave?
     @State private var confirmingSave = false
+    @State private var generationSave: PremiumDownloads.GenerationSave?
+    @State private var confirmingGenerationSave = false
     @State private var result: Result<PremiumChapterQuote, PremiumQuoteError>?
 
     var body: some View {
@@ -164,7 +166,9 @@ private struct ChapterEstimate: View {
                 let quote = try await connection.sessionAudio.estimate(edition: edition, position: position, voice: voice,
                                                                    model: model, history: history)
                 let storage = try await connection.sessionAudio.storageApproval(for: quote)
+                let generationStorage = await connection.sessionAudio.generationSave(for: quote)
                 try Task.checkCancellation()
+                generationSave = generationStorage
                 storageApproval = storage
                 budget = balance
                 result = .success(quote)
@@ -240,6 +244,18 @@ private struct ChapterEstimate: View {
                     Button(quote.cachedRequestIDs.isEmpty ? "Approve and play chapter" : "Approve remaining requests and play") { submit(quote, player: player) }
                         .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
                         .accessibilityIdentifier("premium.approve")
+                    if let saving = generationSave, saving.quote == quote {
+                        Button("Approve and save for offline playback") { confirmingGenerationSave = true }
+                            .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
+                            .accessibilityIdentifier("premium.generateAndSave")
+                            .alert("Generate and save this chapter?", isPresented: $confirmingGenerationSave, presenting: saving) { selection in
+                                Button("Cancel", role: .cancel) {}
+                                Button("Approve and save") { submit(selection.quote, player: player, saving: selection) }
+                            } message: { selection in
+                                let plan = selection.quote
+                                Text("Confirm your provider plan and rights to \(plan.bookTitle), chapter \(plan.chapter), allow offline storage. Approve \(plan.missingIndices.count) requests for an estimated USD \(usd(plan.microdollars)). Completed clips are saved even if a later request fails. Older downloads may be removed to make room.")
+                            }
+                    }
                 } else if quote.hasRecordedAttempt {
                     Text("A previous attempt is recorded. Use device voice to continue.")
                 }
@@ -313,7 +329,7 @@ private struct ChapterEstimate: View {
         }
     }
 
-    private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) {
+    private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator, saving: PremiumDownloads.GenerationSave? = nil) {
         guard job == nil, refreshedRevision == revision else { return }
         player.stopCachedPreview()
         generating = true
@@ -331,10 +347,10 @@ private struct ChapterEstimate: View {
             do {
                 #if READER_QA
                 let chapter = try await PremiumTestNarration.generate(approved: quote, edition: edition, connection: connection,
-                                                                     didStart: { requests += 1 }, checkSelection: check)
+                                                                     saving: saving, didStart: { requests += 1 }, checkSelection: check)
                 #else
                 let chapter = try await ElevenLabsNarration.generate(approved: quote, edition: edition,
-                                                                     didStart: { requests += 1 }, checkSelection: check)
+                                                                     saving: saving, didStart: { requests += 1 }, checkSelection: check)
                 #endif
                 try check()
                 if player.playPremiumChapter(chapter) {
@@ -362,6 +378,7 @@ private struct ChapterEstimate: View {
         case PremiumReservationError.previousAttempt: "This chapter already has a recorded attempt."
         case PremiumReservationError.budgetExceeded: "This chapter exceeds the remaining local budget."
         case PremiumReservationError.stale: "The selection changed. Review the new estimate."
+        case PremiumReservationError.storage: "Local narration storage is unavailable. Review Premium downloads and the estimate before retrying."
         case PremiumReservationError.busy: "Another chapter is being generated."
         default: "Chapter narration is unavailable. Review your connection and estimate."
         }
