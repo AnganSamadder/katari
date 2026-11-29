@@ -119,13 +119,14 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(characters.waitForExistence(timeout: 15))
         XCTAssertEqual(characters.label.filter(\.isNumber), "1204", characters.label)
         tapApproval("Approve and play chapter")
-        let rejection = app.staticTexts["premium.status"]
-        XCTAssertTrue(rejection.waitForExistence(timeout: 15))
-        for _ in 0..<3 where !app.staticTexts["Characters to send: 4"].isHittable { list.swipeDown() }
-        XCTAssertTrue(app.staticTexts["Characters to send: 4"].exists)
+        let remaining = app.staticTexts["Characters to send: 4"]
+        for _ in 0..<3 where !remaining.isHittable { list.swipeDown() }
+        XCTAssertTrue(remaining.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Audio already available for 1 of 2 requests."].exists)
         let preview = app.buttons["premium.preview"]
         for _ in 0..<3 where !preview.exists || !preview.isHittable { list.swipeUp() }
+        XCTAssertEqual(app.staticTexts["premium.status"].label,
+                       "The provider reported a quota limit. Review the estimate before retrying.")
         preview.tap()
         XCTAssertTrue(preview.wait(for: \.label, toEqual: "Stop preview", timeout: 5))
         XCTAssertFalse(app.buttons["Stop generation"].exists)
