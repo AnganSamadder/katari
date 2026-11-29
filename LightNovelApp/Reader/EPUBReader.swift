@@ -62,7 +62,7 @@ struct EPUBReader: View {
         var id: Self { self }
     }
     @State private var editingText: TextEditor?
-    @State private var followingBeforeEditing = false
+    @State private var followBeforeEditing: Int?
     @Environment(\.dismiss) private var dismiss
 
     init(edition: Edition, store: LibraryStore, openingPosition: Int,
@@ -255,12 +255,12 @@ struct EPUBReader: View {
                         }
                         ForEach(ReaderTextSetting.allCases) { setting in
                             Button(setting.title, systemImage: setting.symbol) {
-                                followingBeforeEditing = book.follow.active
+                                followBeforeEditing = book.follow.active ? book.follow.browseRevision : nil
                                 editingText = .measure(setting)
                             }
                         }
                         Button("Typeface", systemImage: "textformat") {
-                            followingBeforeEditing = book.follow.active
+                            followBeforeEditing = book.follow.active ? book.follow.browseRevision : nil
                             editingText = .typeface
                         }
                         Toggle("Automatically follow audio", isOn: preferences.$automaticallyFollowsAudio)
@@ -358,8 +358,10 @@ struct EPUBReader: View {
             }
         }
         .sheet(item: $editingText, onDismiss: {
-            if followingBeforeEditing && !book.follow.active { book.followAudio() }
-            followingBeforeEditing = false
+            if let revision = followBeforeEditing {
+                Task { await book.finishTextEditing(followingAt: revision) }
+            }
+            followBeforeEditing = nil
         }) { editor in
             switch editor {
             case let .measure(setting):
@@ -1031,6 +1033,15 @@ final class ReaderBook: EPUBNavigatorDelegate {
         navigator?.submitPreferences(preferences)
     }
 
+    func finishTextEditing(followingAt browseRevision: Int) async {
+        guard let reader = navigator else { return }
+        while let pending = textUpdate {
+            await pending.value
+            guard navigator === reader else { return }
+        }
+        if !follow.active && follow.browseRevision == browseRevision { followAudio() }
+    }
+
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
         await reflow(in: edition, needsUpdate: { [self] in setting != .size || preferences.fontSize != value }) { [self] in
             let cssProperty: String
@@ -1339,7 +1350,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                         move: @escaping @MainActor () async -> Bool) -> Task<Void, Never>? {
         guard navigator === reader, ready, !changingChapter, !savingPlace else { return nil }
         changingChapter = true
-        let previous = follow.detach()
+        let previous = follow.beginBrowsing()
         return Task {
             defer { if navigator === reader { changingChapter = false } }
             await previous?.value

@@ -943,6 +943,7 @@ extension EPUBImportTests {
         // Send the same detach signal as a new reader pan before the first update completes.
         book.playSavedPassage(in: edition, store: store, privateLockScreen: true)
         XCTAssertTrue(book.follow.active)
+        let editingRevision = book.follow.browseRevision
         let resize = Task { await book.applyTextSetting(.size, value: 2, in: edition) }
         let resizeDeadline = ContinuousClock.now + .seconds(5)
         while (!book.changingChapter || book.follow.active) && ContinuousClock.now < resizeDeadline {
@@ -950,9 +951,11 @@ extension EPUBImportTests {
         }
         XCTAssertTrue(book.changingChapter)
         XCTAssertFalse(book.follow.active)
-        book.follow.detach()
+        let dismissEditor = Task { await book.finishTextEditing(followingAt: editingRevision) }
+        book.follow.beginBrowsing()
         await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
         await resize.value
+        await dismissEditor.value
         let settings = try await page.evaluateJavaScript("""
             ["--USER__fontSize", "--USER__lineHeight"].map(key =>
                 parseFloat(getComputedStyle(document.documentElement).getPropertyValue(key)))
@@ -961,6 +964,13 @@ extension EPUBImportTests {
         XCTAssertFalse(book.changingChapter)
         XCTAssertFalse(book.follow.active)
         XCTAssertTrue(book.player?.isPlaying == true)
+        book.followAudio()
+        let undisturbedRevision = book.follow.browseRevision
+        let nextResize = Task { await book.applyTextSetting(.size, value: 1.6, in: edition) }
+        await Task.yield()
+        await book.finishTextEditing(followingAt: undisturbedRevision)
+        await nextResize.value
+        XCTAssertTrue(book.follow.active)
         book.player?.pause()
     }
 
