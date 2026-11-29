@@ -121,8 +121,13 @@ final class PlaybackPanelTests: XCTestCase {
         app.buttons["Done"].tap()
         let listen = app.buttons["shelf.listen"]
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
+        let shelfToggle = app.buttons["shelf.current-playback"]
+        shelfToggle.tap()
+        let missingVoice = "No compatible device voice is installed for qaa."
+        XCTAssertTrue(app.staticTexts[missingVoice].waitForExistence(timeout: 10))
+        XCTAssertEqual(shelfToggle.label, "Play")
         listen.tap()
-        XCTAssertTrue(app.staticTexts["No compatible device voice is installed for qaa."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[missingVoice].waitForExistence(timeout: 10))
         let next = app.buttons["Next passage"]
         for _ in 0..<7 {
             if app.staticTexts[target].exists { break }
@@ -158,6 +163,58 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.readHere"].isEnabled)
         app.buttons["Done"].tap()
         XCTAssertTrue(listen.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
+    @MainActor func testCurrentBookPlaysOnShelfAndReopensReaderWhileFiltered() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let results = app.navigationBars["Import Results"]
+        XCTAssertTrue(results.waitForExistence(timeout: 20))
+        results.buttons["Done"].tap()
+        let book = app.buttons["shelf.current-book"]
+        let playback = app.buttons["shelf.current-playback"]
+        XCTAssertFalse(playback.exists)
+        app.buttons["shelf.read"].tap()
+        let chapters = app.buttons["reader.chapters"]
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        XCTAssertEqual(book.label, "The Lantern Ferry")
+        XCTAssertEqual(playback.label, "Play")
+        XCTAssertGreaterThanOrEqual(playback.frame.height, 44)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Current book on the Shelf"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        playback.tap()
+        XCTAssertTrue(playback.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        let saved = app.staticTexts["shelf.savedPassage"]
+        let advanced = NSPredicate(format: "identifier == %@ AND label != %@", "shelf.savedPassage",
+                                   "A folded ticket lay beneath the lantern.")
+        XCTAssertTrue(app.staticTexts.matching(advanced).firstMatch.waitForExistence(timeout: 20))
+        playback.tap()
+        XCTAssertEqual(playback.label, "Play")
+        let quote = saved.label
+        XCTAssertFalse(quote.isEmpty)
+        let search = app.textFields["Search your Shelf"]
+        search.tap()
+        search.typeText("No matching title")
+        XCTAssertTrue(app.staticTexts["No matching books"].waitForExistence(timeout: 10))
+        XCTAssertTrue(book.isHittable)
+        book.tap()
+        let passage = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", quote)).firstMatch
+        XCTAssertTrue(passage.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(playback.waitForExistence(timeout: 10))
+        XCTAssertEqual(playback.label, "Play")
     }
 
     @MainActor func testListenPauseAndMoveBetweenPassages() {

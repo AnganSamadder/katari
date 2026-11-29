@@ -1325,6 +1325,7 @@ extension EPUBImportTests {
         let priorFiles = first.files(for: legacy)
         let flat = try await EPUBImporter.openRendition(priorFiles.rendition, chapters: legacy.chapters)
         XCTAssertTrue(try XCTUnwrap(flat.manifest.tableOfContents.first).children.isEmpty)
+        first.markOpened(legacy)
         XCTAssertTrue(first.setPosition(2, in: legacy))
         first.toggleBookmark(1, in: legacy)
         first.setVoice("en-fixture", in: legacy)
@@ -1340,6 +1341,7 @@ extension EPUBImportTests {
         }, prepare: { try await importer.prepare(source: $0, in: $1) })
         let fallback = await store.editionForOpening(legacy)
         XCTAssertEqual(fallback, legacy)
+        XCTAssertEqual(store.currentShelfBook, legacy)
         XCTAssertEqual(store.files(for: legacy).directory, priorFiles.directory)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("book-") }.count, 1)
         XCTAssertEqual(try Data(contentsOf: priorFiles.original), try Data(contentsOf: source))
@@ -1350,6 +1352,7 @@ extension EPUBImportTests {
         diskFull = false
         let result = await store.editionForOpening(legacy)
         let refreshed = try XCTUnwrap(result)
+        XCTAssertEqual(store.currentShelfBook, refreshed)
         XCTAssertEqual(refreshed.renditionVersion, EPUBImporter.renditionVersion)
         XCTAssertFalse(FileManager.default.fileExists(atPath: priorFiles.directory.path))
         let files = store.files(for: refreshed)

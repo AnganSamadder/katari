@@ -183,6 +183,12 @@ final class LibraryStore {
         return state.recovery(for: state.position, target: .position)
     }
 
+    var currentShelfBook: Edition? {
+        guard let id = selection?.editionID, let edition = locations[id]?.edition,
+              resolvedPosition(in: edition) != nil else { return nil }
+        return edition
+    }
+
     func shelfResumePosition(in edition: Edition) -> Int? {
         let isCurrent = selection?.editionID == edition.id
         // Imports start at the first anchor. Avoid indexing an untouched book to draw its Shelf row.
