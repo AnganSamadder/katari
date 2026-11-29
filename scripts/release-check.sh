@@ -79,7 +79,8 @@ if [[ "$(git rev-parse HEAD)" != "$revision" || -n "$(git status --porcelain)" ]
     echo "The checkout changed during verification." >&2
     exit 1
 fi
-mv "$app" "$root/LightNovelApp.app"
-(cd "$root" && shasum -a 256 LightNovelApp.app/LightNovelApp > executable.sha256)
+(cd "$root/products" && shasum -a 256 LightNovelApp.app/LightNovelApp) > "$root/executable.sha256"
 printf '%s\n' "$revision" > "$root/revision.txt"
+# The final bundle path is the success marker. Publish it only after both receipts exist.
+mv "$app" "$root/LightNovelApp.app"
 printf 'Verified %s at %s\n' "$revision" "$root/LightNovelApp.app"
