@@ -12,8 +12,9 @@ final class PremiumLocalBudgetTests: XCTestCase {
     func testHistoricalLedgerAmountsAndRetainedFieldsAreReadWithoutChanges() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        for spent in [0, 43_200, 1_000_000] {
-            let bytes = Data(#"{"consent":true,"retain":false,"attempts":["demo"],"spent":\#(spent),"excerptAttempts":["demo"]}"#.utf8)
+        for (spent, fields) in [(0, ""), (43_200, #","excerptAttempts":["demo"]"#),
+                                (1_000_000, #","credentialRevoked":false,"additional":true"#)] {
+            let bytes = Data(#"{"consent":true,"retain":false,"attempts":["demo"],"spent":\#(spent)\#(fields)}"#.utf8)
             try bytes.write(to: file)
             let balance = await PremiumLocalBudget.read(from: file)
             XCTAssertEqual(balance, .available(microdollars: 1_000_000 - spent))
@@ -24,7 +25,11 @@ final class PremiumLocalBudgetTests: XCTestCase {
     func testMalformedAndOutOfRangeLedgersDoNotRestoreAnAllowance() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        for raw in ["{", "{}", #"{"spent":0}"#, #"{"attempts":[],"spent":-1}"#, #"{"attempts":[],"spent":1000001}"#] {
+        let fields = #""consent":true,"retain":false,"attempts":[]"#
+        for raw in ["{", "{}", #"{"spent":0,"attempts":[]}"#, "{\(fields)}",
+                    #"{\#(fields),"spent":-1}"#, #"{\#(fields),"spent":1000001}"#,
+                    #"{\#(fields),"spent":0,"credentialRevoked":0}"#,
+                    #"{\#(fields),"spent":0,"excerptAttempts":1}"#] {
             let bytes = Data(raw.utf8)
             try bytes.write(to: file)
             let balance = await PremiumLocalBudget.read(from: file)

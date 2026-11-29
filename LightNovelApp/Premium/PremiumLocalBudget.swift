@@ -6,7 +6,12 @@ enum PremiumLocalBudget: Equatable, Sendable {
 
     private static let limit = 1_000_000
 
+    // Decode the historical authorization record before presenting its balance.
     private struct Record: Decodable {
+        let consent: Bool
+        let retain: Bool
+        let credentialRevoked: Bool?
+        let excerptAttempts: Set<String>?
         let spent: Int
         let attempts: Set<String>
     }
