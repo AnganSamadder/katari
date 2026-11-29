@@ -4,17 +4,20 @@ import ReadiumNavigator
 /// Restores an imported UTF-16 range in the current Readium document.
 enum SavedPassage {
     struct FocusInk: Equatable {
+        let surface: String
         let active: String
         let context: String
 
         init(_ theme: ReaderTheme, darkSystem: Bool, increasedContrast: Bool) {
             let colors = theme.colors(darkSystem: darkSystem, increasedContrast: increasedContrast)
+            surface = colors.surface
             active = colors.ink
             context = colors.context
         }
 
         var apply: String {
             """
+            document.documentElement.style.setProperty("--katari-paper", "\(surface)");
             document.documentElement.style.setProperty("--katari-ink", "\(active)");
             document.documentElement.style.setProperty("--katari-context", "\(context)");
             document.documentElement.classList.add("katari-quiet");
@@ -24,6 +27,7 @@ enum SavedPassage {
 
     static let clearFocus = """
         document.documentElement.classList.remove("katari-quiet");
+        document.documentElement.style.removeProperty("--katari-paper");
         document.documentElement.style.removeProperty("--katari-ink");
         document.documentElement.style.removeProperty("--katari-context");
         """
@@ -53,6 +57,8 @@ enum SavedPassage {
           color: HighlightText !important;
           background-color: Highlight !important;
         }
+        /* Keep the theme surface behind glyphs even in chapters with prose directly under body. */
+        :root.katari-quiet[style] { background-color: var(--katari-paper) !important; }
         :root.katari-quiet[style], html.katari-quiet body, html.katari-quiet body :is(\(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ",")), span, em, strong, i, b, a, ruby, rt, rb, small, sup, sub, code, cite, q) {
           color: var(--katari-context) !important;
         }
@@ -63,12 +69,9 @@ enum SavedPassage {
         :root.katari-quiet[style] ruby[data-katari-ruby-current] * {
           color: var(--katari-ink) !important;
         }
-        katari-ruby-base { all: unset !important; }
-        :root.katari-quiet[style] [style*="--katari-glyph-paint"] {
-          background: var(--katari-glyph-paint) !important;
-          background-origin: border-box !important;
-          background-clip: text !important;
-          -webkit-text-fill-color: transparent !important;
+        :root.katari-quiet [data-katari-focus-glyphs] {
+          filter: var(--katari-ink-filter) !important;
+          background-color: transparent !important;
         }
         [data-katari-ruby-bands] {
           position: relative !important;
@@ -175,7 +178,7 @@ enum SavedPassage {
           }
           if (!\#(highlight ? "true" : "false")) return true;
           CSS.highlights.get("katari-current")?.clear();
-          window.katariClearRubyPaint?.(ranges);
+          window.katariClearRubyPaint?.();
           const quiet = \#(focus != nil ? "true" : "false");
           \#(focus?.apply ?? clearFocus)
           \#(paintRuby)
@@ -261,60 +264,55 @@ enum SavedPassage {
           const block = matches[0];
           let observer, preferences;
           const hadStyle = block.hasAttribute("style");
-          const glyphs = new Map(), bases = new Set();
-          // WebKit omits custom highlight ink on bare ruby base text. An inline parent
-          // lets the original Text paint the range, including in vertical writing.
-          function moveBases(install, liveRanges) {
-            if (!bases.size) return;
-            const selection = getSelection();
-            const point = (node, offset) => node.localName === "katari-ruby-base"
-              ? [node.firstChild, offset ? node.firstChild.length : 0] : [node, offset];
-            const endpoints = selection?.rangeCount && [
-              ...point(selection.anchorNode, selection.anchorOffset), ...point(selection.focusNode, selection.focusOffset)
-            ];
-            const positions = liveRanges.map(r => [r, r.startContainer, r.startOffset, r.endContainer, r.endOffset]);
-            for (const node of bases) {
-              if (install) {
-                const parent = document.createElementNS(node.parentElement.namespaceURI, "katari-ruby-base");
-                node.replaceWith(parent);
-                parent.append(node);
-              } else if (node.parentElement?.localName === "katari-ruby-base") {
-                node.parentElement.replaceWith(node);
-              }
-            }
-            for (const [r, start, from, end, to] of positions) {
-              r.setStart(start, from); r.setEnd(end, to);
-            }
-            if (endpoints && (selection.anchorNode !== endpoints[0] || selection.anchorOffset !== endpoints[1] ||
-                              selection.focusNode !== endpoints[2] || selection.focusOffset !== endpoints[3])) {
-              selection.setBaseAndExtent(...endpoints);
-            }
+          // Native CSS highlights skip raw ruby bases in WebKit. Recolor only the
+          // existing glyph alpha in the selected regions, preserving the publisher's tree.
+          let svg, filter;
+          function svgElement(name, attributes = {}) {
+            const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+            for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+            return element;
           }
-          if (quiet) {
-            for (const range of partial) {
-              const parent = range.startContainer.parentElement;
-              const element = parent.closest("rt");
-              if (element) {
-                if (!glyphs.has(element)) glyphs.set(element, {ranges: [], hadStyle: element.hasAttribute("style")});
-                glyphs.get(element).ranges.push(range);
-              } else if (parent.localName === "ruby") {
-                bases.add(range.startContainer);
-              }
-            }
-            moveBases(true, ranges);
+          if (quiet && partial.length) {
+            // A reused fragment URL can leave WebKit displaying the previous sentence's cached filter.
+            let id;
+            do {
+              window.katariFocusFilterSerial = (window.katariFocusFilterSerial ?? 0) + 1;
+              id = "katari-focus-ink-" + window.katariFocusFilterSerial;
+            } while (document.getElementById(id));
+            svg = svgElement("svg", {width: 0, height: 0, "aria-hidden": "true"});
+            svg.style.cssText = "position:absolute;pointer-events:none";
+            filter = svgElement("filter", {id, primitiveUnits: "objectBoundingBox", "color-interpolation-filters": "sRGB",
+                x: "0%", y: "0%", width: "100%", height: "100%"});
+            svg.append(filter);
+            // Outside body so Text only can hide publisher SVGs without hiding this filter.
+            document.documentElement.prepend(svg);
+            block.style.setProperty("--katari-ink-filter", "url(#" + id + ")");
+            block.setAttribute("data-katari-focus-glyphs", "");
+          }
+          function paintGlyphs() {
+            // WebKit's filter reference box includes hanging text outside the CSS border box.
+            const bounds = block.getBoundingClientRect();
+            const contents = new Range(); contents.selectNodeContents(block);
+            const overflow = contents.getBoundingClientRect();
+            const left = Math.min(bounds.left, overflow.left), top = Math.min(bounds.top, overflow.top);
+            const width = Math.max(bounds.right, overflow.right) - left;
+            const height = Math.max(bounds.bottom, overflow.bottom) - top;
+            if (!width || !height) return;
+            const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
+            const mask = svgElement("feMerge", {result: "mask"});
+            const shapes = rects.map((r, index) => {
+              const result = "rect-" + index;
+              mask.append(svgElement("feMergeNode", {in: result}));
+              return svgElement("feFlood", {x: (r.left-left)/width, y: (r.top-top)/height,
+                  width: r.width/width, height: r.height/height, "flood-color": "var(--katari-ink)", result});
+            });
+            const merged = svgElement("feMerge");
+            merged.append(svgElement("feMergeNode", {in: "context"}), svgElement("feMergeNode", {in: "spoken"}));
+            filter.replaceChildren(...shapes, mask,
+                svgElement("feComposite", {in: "SourceGraphic", in2: "mask", operator: "out", result: "context"}),
+                svgElement("feComposite", {in: "mask", in2: "SourceAlpha", operator: "in", result: "spoken"}), merged);
           }
           function paintBands() {
-            if (quiet) {
-              for (const [element, group] of glyphs) {
-                const box = element.getBoundingClientRect();
-                const ink = group.ranges.flatMap(r => [...r.getClientRects()]).map(r =>
-                  `linear-gradient(var(--katari-ink) 0 0) ${r.left-box.left}px ${r.top-box.top}px /` +
-                  ` ${r.width}px ${r.height}px no-repeat`);
-                ink.push("linear-gradient(var(--katari-context) 0 0)");
-                element.style.setProperty("--katari-glyph-paint", ink.join(", "));
-              }
-              return;
-            }
             const box = block.getBoundingClientRect();
             const rects = partial.flatMap(r => [...r.getClientRects()]).filter(r => r.width && r.height);
             // A hanging line may extend outside the paragraph. The paint layer covers the actual ink.
@@ -333,32 +331,34 @@ enum SavedPassage {
             block.style.setProperty("--katari-ruby-sizes", rects.map(r => `${r.width}px ${r.height}px`).join(","));
             block.style.setProperty("--katari-ruby-positions", rects.map(r => `${r.left-left}px ${r.top-top}px`).join(","));
           }
+          const repaint = quiet ? paintGlyphs : paintBands;
           if (partial.length) {
             if (!quiet) block.setAttribute("data-katari-ruby-bands", "");
-            paintBands();
-            observer = new ResizeObserver(paintBands);
+            repaint();
+            observer = new ResizeObserver(repaint);
             observer.observe(block);
             // Readium can change the glyphs inside a fixed-size block without resizing it.
-            preferences = new MutationObserver(paintBands);
+            preferences = new MutationObserver(repaint);
             preferences.observe(document.documentElement, {attributes: true, attributeFilter: ["class", "style"]});
-            block.addEventListener("load", paintBands, true);
-            window.addEventListener("resize", paintBands);
-            document.fonts.addEventListener("loadingdone", paintBands);
+            block.addEventListener("load", repaint, true);
+            window.addEventListener("resize", repaint);
+            document.fonts.addEventListener("loadingdone", repaint);
           }
-          window.katariClearRubyPaint = (liveRanges = []) => {
-            moveBases(false, liveRanges);
+          window.katariClearRubyPaint = () => {
+            if (svg) {
+              block.removeAttribute("data-katari-focus-glyphs");
+              block.style.removeProperty("--katari-ink-filter");
+              if (!hadStyle && !block.style.length) block.removeAttribute("style");
+              svg.remove();
+            }
             window.katariClearRubyPaint = null;
             for (const ruby of whole) ruby.removeAttribute("data-katari-ruby-current");
             if (observer) {
               observer.disconnect();
               preferences.disconnect();
-              block.removeEventListener("load", paintBands, true);
-              window.removeEventListener("resize", paintBands);
-              document.fonts.removeEventListener("loadingdone", paintBands);
-              for (const [element, group] of glyphs) {
-                element.style.removeProperty("--katari-glyph-paint");
-                if (!group.hadStyle && !element.style.length) element.removeAttribute("style");
-              }
+              block.removeEventListener("load", repaint, true);
+              window.removeEventListener("resize", repaint);
+              document.fonts.removeEventListener("loadingdone", repaint);
               if (quiet) return;
               block.removeAttribute("data-katari-ruby-bands");
               for (const property of ["left","top","width","height","images","sizes","positions"]) {
