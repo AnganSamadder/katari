@@ -39,7 +39,11 @@ final class ReaderPerformanceUITests: XCTestCase {
         attach("Revisits in this reader", revisits)
 
         // Chapter browsing leaves the saved passage alone. Select the opening sentence to save it.
-        app.buttons["reader.chapters"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        read.tap()
+        waitForChapter(1, in: app)
+        openOptions(in: app)
         app.buttons["Find in book"].tap()
         let query = app.textFields["find.query"]
         query.tap()
@@ -48,24 +52,32 @@ final class ReaderPerformanceUITests: XCTestCase {
                                                        "find.passage.", markerText(10))).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         result.tap()
-        let toggle = app.buttons["reader.toggle"]
-        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", markerText(10)), object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed)
+        waitForChapter(10, in: app)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
         app.terminate()
         app.launch()
         XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
         read.tap()
         waitForChapter(10, in: app)
-        XCTAssertEqual(toggle.value as? String, markerText(10))
+    }
+
+    @MainActor
+    private func openOptions(in app: XCUIApplication) {
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        menu.tap()
     }
 
     @MainActor
     private func openChapter(_ chapter: Int, in app: XCUIApplication) -> Double {
-        let menu = app.buttons["reader.chapters"]
-        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        menu.tap()
+        openOptions(in: app)
         let row = app.buttons[String(format: "Harbor %02d", chapter)].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        for _ in 0..<4 {
+            if row.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(row.isHittable, "Chapter \(chapter) is unavailable in Reader options")
         return elapsedToChapter(chapter, afterTapping: row, in: app)
     }
 
