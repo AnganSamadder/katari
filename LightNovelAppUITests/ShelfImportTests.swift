@@ -39,7 +39,7 @@ final class ShelfImportTests: XCTestCase {
         let remove = app.buttons["Remove Book"]
         if !remove.isHittable { app.swipeUp() }
         remove.tap()
-        let confirm = app.buttons["book.confirm-removal"]
+        let confirm = app.sheets["Remove The Lantern Ferry?"].buttons.matching(identifier: "Remove Book").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["No books on your Shelf"].waitForExistence(timeout: 10))
