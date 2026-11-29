@@ -65,8 +65,14 @@ private struct ChapterEstimate: View {
         }
         .task(id: scope) {
             do {
-                let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model)
                 let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetFile)
+                let history: PremiumAttemptHistory
+                switch balance {
+                case let .available(_, recorded): history = recorded
+                case .unavailable: history = .init()
+                }
+                let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice,
+                                                                   model: model, history: history)
                 try Task.checkCancellation()
                 budget = balance
                 result = .success(quote)
@@ -84,6 +90,10 @@ private struct ChapterEstimate: View {
             Text("Passages \(quote.passages.lowerBound + 1)–\(quote.passages.upperBound)")
             Text("\(quote.model.rawValue) · voice \(quote.voice)")
             Text("Characters to send: \(quote.characters)")
+            if quote.hasRecordedAttempt {
+                Text("This device recorded a previous narration request for some or all of this chapter. It may already have been billed.")
+                    .accessibilityIdentifier("premium.recordedAttempt")
+            }
             DisclosureGroup("Request details (\(quote.chunks.count))") {
                 ForEach(quote.chunks.indices, id: \.self) { index in
                     let chunk = quote.chunks[index]
@@ -95,7 +105,7 @@ private struct ChapterEstimate: View {
             Text("USD \(usd(quote.microdollars)) at USD \(usd(quote.model.microdollarsPerCharacter * 1_000)) per 1,000 characters.")
             if let budget {
                 switch budget {
-                case let .available(remaining):
+                case let .available(remaining, _):
                     Text("Remaining local budget: USD \(usd(remaining))")
                     if quote.microdollars > remaining {
                         Text("The full chapter estimate exceeds the remaining local budget.")

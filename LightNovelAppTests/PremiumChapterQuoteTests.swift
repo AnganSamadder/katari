@@ -78,6 +78,61 @@ final class PremiumChapterQuoteTests: XCTestCase {
         }
     }
 
+    func testHistoricalRequestIdentityUsesExactTextScopeAndSplitOffset() async throws {
+        // Fixed SHA-256 vectors use the original length-prefixed UTF-8 request format.
+        let key = "d826054c01f678ddde88d7e84a4ad7ebeb03f57301021d51a84a360cf584731a"
+        let history = PremiumAttemptHistory(attempts: [key])
+        let line = String(repeating: "字", count: 2_400)
+        func matches(_ edition: Edition, voice: String = "V", model: PremiumModel = .flash) async throws -> Bool {
+            try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: voice, model: model,
+                                                   history: history).hasRecordedAttempt
+        }
+        let original = book([line])
+        let found = try await matches(original)
+        XCTAssertTrue(found)
+        var otherEdition = original
+        otherEdition.id = "other"
+        var otherLanguage = original
+        otherLanguage.language = "en"
+        for candidate in [otherEdition, otherLanguage, book([String(line.prefix(1_200))]), book([String(line.dropLast()) + "他"])] {
+            let found = try await matches(candidate)
+            XCTAssertFalse(found)
+        }
+        let otherVoice = try await matches(original, voice: "Other")
+        let otherModel = try await matches(original, model: .multilingual)
+        XCTAssertFalse(otherVoice)
+        XCTAssertFalse(otherModel)
+    }
+
+    func testInteriorLegacyExcerptUsesHistoricalBoundsAndLedgerFallback() async throws {
+        let key = "fa499bb798b59a0018ad20acf685c407c98c194d309b16849462531e5daf388e"
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for (field, expected) in [("", true), (#","excerptAttempts":[]"#, false)] {
+            try Data(#"{"consent":true,"retain":false,"spent":400,"attempts":["\#(key)"]\#(field)}"#.utf8).write(to: file)
+            guard case let .available(_, history) = await PremiumLocalBudget.read(from: file) else {
+                return XCTFail("Expected a readable ledger")
+            }
+            let quote = try await PremiumChapterQuote.estimate(edition: book(["One", "Two", "三"]), position: 0,
+                                                               voice: "V", model: .flash, history: history)
+            XCTAssertEqual(quote.hasRecordedAttempt, expected)
+            XCTAssertEqual(quote.chunks.map(\.text), ["One\nTwo\n三"])
+        }
+    }
+
+    func testLastPassageOfHistoricalSpineSplitIsRecognizedOnlyInThatLayout() async throws {
+        let history = PremiumAttemptHistory(attempts: ["631e8cb383c08e83ac967e533e53ba08ca0ff523626906076cacbe3809042f8e"])
+        var edition = book(["One", "Two", "三"])
+        let regular = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V",
+                                                             model: .flash, history: history)
+        XCTAssertFalse(regular.hasRecordedAttempt)
+        edition.chapters.append(BookChapter(href: "plate", title: "Plate", firstPassage: 2))
+        let trailingPlate = try await PremiumChapterQuote.estimate(edition: edition, position: 1, voice: "V",
+                                                                   model: .flash, history: history)
+        XCTAssertTrue(trailingPlate.hasRecordedAttempt)
+        XCTAssertEqual(trailingPlate.microdollars, regular.microdollars)
+    }
+
     func testInvalidInputsHaveNoEstimate() async throws {
         let edition = book(["ok"])
         for voice in ["", "bad/id", "声", String(repeating: "a", count: 65)] {
