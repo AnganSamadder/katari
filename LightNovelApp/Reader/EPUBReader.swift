@@ -70,7 +70,7 @@ struct EPUBReader: View {
         NavigationStack {
             Group {
                 if let navigator = book.navigator {
-                    ReaderPage(navigator: navigator, book: book) {
+                    ReaderPage(navigator: navigator, book: book, hidden: showsPrimaryArt) {
                         Task { await book.listenFromSelection(in: navigator, edition: edition, store: store,
                                                               privateLockScreen: privateLockScreen) }
                     }
@@ -159,7 +159,14 @@ struct EPUBReader: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if mode == .artOnly {
-                        Button("Return to reading", action: returnToPage)
+                        Button("Return to reading") {
+                            Task {
+                                book.player?.pause()
+                                returnToPage()
+                                await book.showPlaybackPosition(in: edition, store: store)
+                            }
+                        }
+                        .disabled(!canBrowse)
                     } else {
                         Button("Read Here") { choose(.read) }
                             .accessibilityHint("Pause and save a sentence near the center of the page.")
@@ -397,7 +404,7 @@ struct EPUBReader: View {
         }
         .onChange(of: layoutPreference) { companion.restoreDefaults() }
         .onChange(of: automaticallyFollowsAudio, initial: true) { _, enabled in
-            book.setAutomaticFollow(enabled)
+            book.setAutomaticFollow(enabled, pageVisible: mode != .artOnly)
         }
         .onChange(of: theme, initial: true) { _, value in
             book.applyTheme(value, darkSystem: colorScheme == .dark)
@@ -432,12 +439,12 @@ struct EPUBReader: View {
                         .accessibilityIdentifier("reader.audio.position")
                     if let player = book.player {
                         if let message = player.message { Text(message) }
-                        PlaybackTransport(player: player, onNavigate: book.followAudio)
+                        PlaybackTransport(player: player) { if mode != .artOnly { book.followAudio() } }
                         NarrationSpeedMenu(player: player)
                         SleepTimerMenu(player: player)
                     } else {
                         Button("Play from saved passage", systemImage: "play.fill") {
-                            book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen)
+                            book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen, followPage: mode != .artOnly)
                         }
                         .buttonStyle(.bordered)
                     }
@@ -470,6 +477,7 @@ struct EPUBReader: View {
     private func changeMode(to next: ReadingMode) async {
         guard next != mode, canBrowse else { return }
         func update() {
+            if next == .artOnly { book.follow.detach() }
             if next == .artOnly || companion.requested == .illustrations { companion.requested = nil }
             if next != .artOnly { artState = ArtPanelState() }
             mode = next
@@ -719,12 +727,15 @@ private struct ReaderSettingForm<Content: View>: View {
 private struct ReaderPage: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     let book: ReaderBook
+    let hidden: Bool
     let listenFromSelection: () -> Void
     func makeUIViewController(context: Context) -> ReaderPageController {
         ReaderPageController(navigator: navigator, book: book)
     }
     func updateUIViewController(_ controller: ReaderPageController, context: Context) {
-        controller.onListenFromSelection = listenFromSelection
+        controller.view.isHidden = hidden
+        controller.view.accessibilityElementsHidden = hidden
+        controller.onListenFromSelection = hidden ? nil : listenFromSelection
     }
 }
 
@@ -1235,9 +1246,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }
     }
 
-    func playSavedPassage(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+    func playSavedPassage(in edition: Edition, store: LibraryStore, privateLockScreen: Bool, followPage: Bool = true) {
         startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
-        if player?.isPlaying == true { followAudio() }
+        if followPage, player?.isPlaying == true { followAudio() }
     }
 
     private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
@@ -1250,6 +1261,12 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     private enum Destination { case previous, selection(ReaderPlaceAction, failureMessage: String) }
+
+    func showPlaybackPosition(in edition: Edition, store: LibraryStore) async {
+        let target = player?.position ?? store.position(in: edition)
+        await navigate(to: target, destination: .selection(.read, failureMessage: "The reader couldn’t show the saved sentence."),
+                       in: edition, store: store)
+    }
 
     func jumpBack(in edition: Edition, store: LibraryStore) async {
         if let previous = figureReturn, let reader = navigator {
@@ -1454,10 +1471,10 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private enum PlaceError: Error { case unavailable }
 
-    func setAutomaticFollow(_ enabled: Bool) {
+    func setAutomaticFollow(_ enabled: Bool, pageVisible: Bool = true) {
         guard enabled != automaticFollowEnabled else { return }
         automaticFollowEnabled = enabled
-        if enabled { followAudio() } else { follow.detach() }
+        if enabled && pageVisible { followAudio() } else { follow.detach() }
     }
 
     func followAudio() {

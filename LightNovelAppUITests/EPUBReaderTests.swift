@@ -1042,6 +1042,43 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["The ferry departs."].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
     }
 
+    @MainActor func testReturnFromArtOnlyPausesAtTheSpokenPassageWhenFollowIsOff() async throws {
+        let refrain = String(repeating: " and watch the tide", count: 35)
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The passengers wait\(refrain).</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The crew waits\(refrain).</p>
+            """, automaticFollow: false)
+        let options = app.buttons["reader.chapters"]
+        func choose(_ control: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            app.buttons[control].tap()
+        }
+        choose("reader.layout")
+        app.buttons["Text only"].tap()
+        choose("The morning ticket")
+        let morning = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mira unfolded")).firstMatch
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        choose("reader.layout")
+        app.buttons["Art only"].tap()
+        app.buttons["Audio controls"].tap()
+        app.buttons["Play from saved passage"].tap()
+        let transport = app.buttons["player.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.buttons["Next passage"].tap()
+        XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 2 of "))
+        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["reader.toggle"].label, "Pause")
+        app.buttons["Return to reading"].tap()
+        let spoken = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The crew waits")).firstMatch
+        XCTAssertTrue(spoken.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(app.buttons["reader.toggle"].label, "Resume")
+        XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
+        XCTAssertTrue(app.webViews.images["Harbor ropes"].firstMatch.exists)
+    }
+
     @MainActor func testTextOnlyHidesChapterImagesAndRestoresTheReachedFigure() async throws {
         let app = try await openMarkerReader(firstChapter: """
             <p>The ferry waits.</p>
