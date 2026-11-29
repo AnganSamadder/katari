@@ -1,0 +1,159 @@
+import AVFoundation
+import Foundation
+
+enum PremiumAudioError: Error {
+    case malformedResponse
+}
+
+struct PremiumNarrationClip: Sendable {
+    struct Timing: Equatable, Sendable {
+        let passage: Int
+        let start: Double
+    }
+
+    let url: URL
+    let duration: Double
+    let timings: [Timing]
+
+    private struct Alignment: Decodable {
+        let characters: [String]
+        let character_start_times_seconds: [Double]
+        let character_end_times_seconds: [Double]
+
+        func timings(for chunk: PremiumChapterQuote.Chunk, duration: Double) -> [Timing]? {
+            let starts = character_start_times_seconds, ends = character_end_times_seconds
+            guard characters.count == starts.count, characters.count == ends.count,
+                  characters.count <= chunk.characters, !characters.contains(""),
+                  characters.joined().utf8.elementsEqual(chunk.text.utf8) else { return nil }
+
+            var timestamps: [Int: Double] = [:]
+            var offset = 0, previousStart = 0.0, previousEnd = 0.0
+            for i in characters.indices {
+                let start = starts[i], end = ends[i]
+                guard start.isFinite, end.isFinite, start >= previousStart, end >= max(start, previousEnd),
+                      start < duration, end <= duration + 0.05 else { return nil }
+                timestamps[offset] = start
+                offset += characters[i].utf8.count
+                previousStart = start
+                previousEnd = end
+            }
+            var timings: [Timing] = []
+            var boundary = 0
+            for (passage, text) in zip(chunk.passages, chunk.passageTexts) {
+                guard let start = timestamps[boundary], timings.last.map({ $0.start < start }) ?? true else { return nil }
+                timings.append(Timing(passage: passage, start: start))
+                boundary += text.utf8.count + 1
+            }
+            return timings
+        }
+    }
+
+    private struct Response: Decodable {
+        let audio: Data
+        let alignment: Alignment?
+        let normalized: Alignment?
+
+        enum CodingKeys: String, CodingKey { case audio_base64, alignment, normalized_alignment }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            audio = try values.decode(Data.self, forKey: .audio_base64)
+            alignment = try? values.decode(Alignment.self, forKey: .alignment)
+            normalized = try? values.decode(Alignment.self, forKey: .normalized_alignment)
+        }
+    }
+
+    @concurrent static func prepare(_ data: Data, for chunk: PremiumChapterQuote.Chunk, in directory: URL) async throws -> Self {
+        try Task.checkCancellation()
+        guard data.count <= 12_000_000, let result = try? JSONDecoder().decode(Response.self, from: data),
+              !result.audio.isEmpty, result.audio.count <= 8_000_000,
+              let player = try? AVAudioPlayer(data: result.audio), player.duration.isFinite,
+              player.duration > 0, player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
+        let duration = player.duration
+        let timings: [Timing]
+        if let verified = result.alignment?.timings(for: chunk, duration: duration)
+            ?? result.normalized?.timings(for: chunk, duration: duration) {
+            timings = verified
+        } else if chunk.passages.count == 1 {
+            timings = [Timing(passage: chunk.passages.lowerBound, start: 0)]
+        } else {
+            throw PremiumAudioError.malformedResponse
+        }
+        try Task.checkCancellation()
+        let url = directory.appending(path: UUID().uuidString)
+        try result.audio.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return Self(url: url, duration: duration, timings: timings)
+    }
+}
+
+/// The app owns one workspace per process. On first use, clear audio left by an interrupted session.
+actor PremiumAudioWorkspace {
+    static let shared = PremiumAudioWorkspace(temporaryRoot: FileManager.default.temporaryDirectory)
+    private let root: URL
+    private var prepared = false
+
+    init(temporaryRoot: URL) {
+        root = temporaryRoot.appending(path: "KatariGeneratedChapters-v1", directoryHint: .isDirectory)
+    }
+
+    func makeDirectory() throws -> URL {
+        let manager = FileManager.default
+        if !prepared {
+            do { try manager.removeItem(at: root) }
+            catch CocoaError.fileNoSuchFile {}
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            prepared = true
+        }
+        let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+}
+
+/// Owns the temporary audio files for one completed generation. Keep this object alive during playback.
+final class PremiumGeneratedChapter: Sendable {
+    let clips: [PremiumNarrationClip]
+    private let directory: URL
+
+    private init(clips: [PremiumNarrationClip], directory: URL) {
+        self.clips = clips
+        self.directory = directory
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    @concurrent static func generate(
+        approved: PremiumChapterQuote, edition: Edition, ledger: URL,
+        workspace: PremiumAudioWorkspace = .shared,
+        checkAuthorization: @MainActor @Sendable () throws -> Void,
+        startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) -> Task<Data, Error>
+    ) async throws -> PremiumGeneratedChapter {
+        try Task.checkCancellation()
+        let directory = try await workspace.makeDirectory()
+        do {
+            let clips = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
+                                                                          checkAuthorization: checkAuthorization) { chunk in
+                let request = startRequest(chunk)
+                return Task {
+                    try await withTaskCancellationHandler {
+                        let bytes: Data
+                        do { bytes = try await request.value }
+                        catch {
+                            if request.isCancelled { throw CancellationError() }
+                            throw error
+                        }
+                        guard !request.isCancelled else { throw CancellationError() }
+                        return try await PremiumNarrationClip.prepare(bytes, for: chunk, in: directory)
+                    } onCancel: {
+                        request.cancel()
+                    }
+                }
+            }
+            try Task.checkCancellation()
+            return PremiumGeneratedChapter(clips: clips, directory: directory)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+}

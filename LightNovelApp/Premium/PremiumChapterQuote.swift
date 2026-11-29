@@ -23,7 +23,8 @@ enum PremiumQuoteError: LocalizedError {
 struct PremiumChapterQuote: Equatable, Sendable {
     struct Chunk: Equatable, Sendable {
         let passages: ClosedRange<Int>
-        let text: String
+        let passageTexts: [String]
+        var text: String { passageTexts.joined(separator: "\n") }
         var scalarOffset = 0
         var characters: Int { text.unicodeScalars.count }
 
@@ -73,7 +74,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
 
     private static func makeChunks(in range: Range<Int>, edition: Edition) throws -> [Chunk] {
         var chunks: [Chunk] = []
-        var text = ""
+        var parts: [String] = []
         var size = 0
         var firstPassage = range.lowerBound
         var lastPassage = firstPassage
@@ -81,8 +82,8 @@ struct PremiumChapterQuote: Equatable, Sendable {
         func flush() throws {
             guard size > 0 else { return }
             guard chunks.count < 12 else { throw PremiumQuoteError.chapterLimit }
-            chunks.append(Chunk(passages: firstPassage...lastPassage, text: text, scalarOffset: scalarOffset))
-            text = ""
+            chunks.append(Chunk(passages: firstPassage...lastPassage, passageTexts: parts, scalarOffset: scalarOffset))
+            parts.removeAll(keepingCapacity: true)
             size = 0
             scalarOffset = 0
         }
@@ -97,22 +98,26 @@ struct PremiumChapterQuote: Equatable, Sendable {
             if size == 0 { firstPassage = index }
             lastPassage = index
             if length <= 1_200 {
-                if size > 0 { text.append("\n"); size += 1 }
-                text += passage
+                if size > 0 { size += 1 }
+                parts.append(passage)
                 size += length
             } else {
+                var piece = ""
                 for character in passage {
                     let width = character.unicodeScalars.count
                     guard width <= 1_200 else { throw PremiumQuoteError.chapterLimit }
                     if size + width > 1_200 {
+                        parts = [piece]
+                        piece = ""
                         let nextOffset = scalarOffset + size
                         try flush()
                         scalarOffset = nextOffset
                         firstPassage = index
                     }
-                    text.append(character)
+                    piece.append(character)
                     size += width
                 }
+                parts = [piece]
             }
         }
         try flush()
@@ -144,7 +149,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
                     count += size
                 }
                 if !lines.isEmpty {
-                    let excerpt = Chunk(passages: start...(start + lines.count - 1), text: lines.joined(separator: "\n"))
+                    let excerpt = Chunk(passages: start...(start + lines.count - 1), passageTexts: lines)
                     if matches(excerpt, keys: excerptKeys) { return true }
                 }
             }
