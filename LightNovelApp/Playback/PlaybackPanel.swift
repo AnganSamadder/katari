@@ -109,13 +109,7 @@ struct PlaybackPanel: View {
             }
             .navigationDestination(isPresented: $choosingVoice) {
                 if let player {
-                    VoiceSelection(player: player, selection: store.voice(in: edition)) { id in
-                        let previous = store.voice(in: edition)
-                        store.setVoice(id, in: edition)
-                        guard store.voice(in: edition) == id else { return false }
-                        player.didApplyVoice(preferenceChanged: previous != id)
-                        return true
-                    } continueReading: {
+                    VoiceSelection(player: player, store: store, close: { choosingVoice = false }) {
                         continueReading(player.position)
                     }
                 }
@@ -212,15 +206,23 @@ struct PlaybackTransport: View {
     }
 }
 
-private struct VoiceSelection: View {
+struct VoiceSelection: View {
     let player: PlaybackCoordinator
     private var language: String { player.edition.language }
-    @State var selection: String?
-    let applyVoice: (String?) -> Bool
+    @State private var selection: String?
+    let store: LibraryStore
+    let close: () -> Void
     let continueReading: () -> Void
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var saveFailed = false
-    @Environment(\.dismiss) private var dismiss
+    init(player: PlaybackCoordinator, store: LibraryStore, close: @escaping () -> Void,
+         continueReading: @escaping () -> Void) {
+        self.player = player
+        self.store = store
+        self.close = close
+        self.continueReading = continueReading
+        _selection = State(initialValue: store.voice(in: player.edition))
+    }
 
     var body: some View {
         List {
@@ -257,7 +259,7 @@ private struct VoiceSelection: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     player.stopVoicePreview()
-                    dismiss()
+                    close()
                 }
             }
             if !voices.isEmpty {
@@ -265,8 +267,14 @@ private struct VoiceSelection: View {
                     Button("Apply") {
                         refreshVoices()
                         guard !voices.isEmpty, selectionAvailable else { return }
-                        if applyVoice(selection) { dismiss() }
-                        else { saveFailed = true }
+                        let previous = store.voice(in: player.edition)
+                        store.setVoice(selection, in: player.edition)
+                        guard store.voice(in: player.edition) == selection else {
+                            saveFailed = true
+                            return
+                        }
+                        player.didApplyVoice(preferenceChanged: previous != selection)
+                        close()
                     }
                     .disabled(!selectionAvailable)
                 }
