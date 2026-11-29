@@ -181,6 +181,17 @@ enum SavedPassage {
           // Keep separate ranges for inline text nodes so their parent boxes are never painted.
           for (const ruby of touched) {
             if (whole.has(ruby)) continue;
+            // A single ruby can contain both a shared reading and a separate, fully owned rt.
+            for (const rt of ruby.querySelectorAll(':scope > rt[data-katari-reading-owner="' + anchor.offset + '"]')) {
+              if (ruby.closest("\(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ","))") !== matches[0]) continue;
+              const text = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = text.nextNode())) {
+                const range = new Range();
+                range.selectNodeContents(node);
+                partial.push(range);
+              }
+            }
             for (const rt of ruby.querySelectorAll(":scope > rt[data-katari-reading-parts]")) {
               if (rt.dataset.katariReadingBlock !== anchor.selector) continue;
               for (const part of rt.dataset.katariReadingParts.split(" ")) {
