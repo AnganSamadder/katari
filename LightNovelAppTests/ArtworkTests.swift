@@ -108,44 +108,79 @@ struct ArtworkTests {
         #expect(tabletop.firstPaneExtent == 230)
         #expect(tabletop.divisionExtent == 40)
         #expect(tabletop.singlePaneInsets.top == 270)
-        #expect(layout(gap: 0).placement == .tabletop)
+        #expect(layout(gap: 0).placement == .stacked)
         #expect(layout(top: 209).placement == .single)
         #expect(layout(bottom: 209).placement == .single)
         #expect(layout(width: 299).placement == .single)
-        #expect(layout(top: 270, bottom: 270, width: 360, type: .xxLarge).placement == .tabletop)
+        #expect(layout(top: 270, bottom: 270, width: 360, type: .xxLarge).placement == .stacked)
         #expect(layout(top: 269, bottom: 270, width: 360, type: .xxLarge).placement == .single)
         #expect(layout(top: 360, bottom: 360, width: 500, type: .accessibility1).placement == .single)
     }
 
     @Test func onlyExplicitCompanionsTravelOutOfTabletop() {
         var panel = ReaderCompanionSelection()
-        #expect(panel.selected(in: .tabletop) == .audio)
+        #expect(panel.selected(in: .stacked) == .audio)
         #expect(panel.selected(in: .beside) == nil)
         #expect(panel.selected(in: .single) == nil)
         panel.requested = .illustrations
-        #expect(panel.selected(in: .tabletop) == .illustrations)
-        panel.close(in: .tabletop)
-        #expect(panel.selected(in: .tabletop) == .audio)
-        panel.close(in: .tabletop)
-        #expect(panel.selected(in: .tabletop) == nil)
+        #expect(panel.selected(in: .stacked) == .illustrations)
+        panel.close(in: .stacked)
+        #expect(panel.selected(in: .stacked) == .audio)
+        panel.close(in: .stacked)
+        #expect(panel.selected(in: .stacked) == nil)
         panel.requested = .audio
-        #expect(panel.selected(in: .tabletop) == .audio)
+        #expect(panel.selected(in: .stacked) == .audio)
         #expect(panel.selected(in: .beside) == .audio)
         #expect(panel.selected(in: .single) == .audio)
     }
 
     @Test func closingDuringResizeUsesTheVisiblePane() {
         var panel = ReaderCompanionSelection()
-        #expect(panel.inline(in: .beside, settled: .tabletop) == nil)
+        #expect(panel.inline(in: .beside, settled: .stacked) == nil)
         panel.requested = .audio
-        #expect(panel.inline(in: .tabletop, settled: .beside) == .audio)
-        panel.close(in: .tabletop)
-        #expect(panel.inline(in: .tabletop, settled: .tabletop) == nil)
+        #expect(panel.inline(in: .stacked, settled: .beside) == .audio)
+        panel.close(in: .stacked)
+        #expect(panel.inline(in: .stacked, settled: .stacked) == nil)
         var leaving = ReaderCompanionSelection()
         leaving.requested = .audio
-        #expect(leaving.inline(in: .beside, settled: .tabletop) == .audio)
+        #expect(leaving.inline(in: .beside, settled: .stacked) == .audio)
         leaving.close(in: .beside)
-        #expect(leaving.selected(in: .tabletop) == .audio)
+        #expect(leaving.selected(in: .stacked) == .audio)
+    }
+
+    @Test func manualLayoutsRequireRoomAndRespectTheSystemDivision() {
+        func layout(_ size: CGSize, _ preference: ReaderLayoutPreference, fold: CGRect? = nil,
+                    type: DynamicTypeSize = .large) -> ReaderCompanionLayout {
+            ReaderCompanionLayout(size: size, typeSize: type, divisions: fold.map { [$0] } ?? [], preference: preference)
+        }
+        let tall = CGSize(width: 650, height: 800)
+        #expect(layout(tall, .automatic).placement == .single)
+        #expect(layout(tall, .companion).placement == .beside)
+        #expect(layout(tall, .companion, type: .xxLarge).placement == .single)
+        #expect(layout(CGSize(width: 600, height: 800), .companion).placement == .single)
+        #expect(layout(CGSize(width: 300, height: 421), .stacked).placement == .stacked)
+        #expect(layout(CGSize(width: 300, height: 420), .stacked).placement == .single)
+        #expect(layout(tall, .stacked, type: .accessibility1).placement == .single)
+        let horizontal = CGRect(x: 0, y: 320, width: 650, height: 40)
+        #expect(layout(tall, .companion, fold: horizontal).placement == .stacked)
+        let single = layout(tall, .single, fold: horizontal)
+        #expect(single.placement == .single)
+        #expect(single.singlePaneInsets.top == 360)
+        let vertical = CGRect(x: 300, y: 0, width: 40, height: 800)
+        #expect(layout(tall, .stacked, fold: vertical).placement == .beside)
+        #expect(layout(tall, .single, fold: vertical).singlePaneInsets.leading == 340)
+    }
+
+    @Test func manualSideBySideOpensIllustrationsUntilTheReaderClosesThem() {
+        var panel = ReaderCompanionSelection()
+        #expect(panel.selected(in: .beside, preference: .automatic) == nil)
+        #expect(panel.selected(in: .beside, preference: .companion) == .illustrations)
+        panel.requested = .audio
+        #expect(panel.selected(in: .beside, preference: .companion) == .audio)
+        panel.close(in: .beside, preference: .companion)
+        #expect(panel.selected(in: .beside, preference: .companion) == nil)
+        panel.restoreDefaults()
+        #expect(panel.selected(in: .beside, preference: .companion) == .illustrations)
     }
 
     @Test func pannedIllustrationRestoresItsImageCoordinatesInTheNewViewport() {

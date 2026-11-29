@@ -983,6 +983,92 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testReaderLayoutChoiceSurvivesRelaunchAndAdaptsToTheWindow() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>The ferry departs.</p>
+            """)
+        let options = app.buttons["reader.chapters"]
+        let layout = app.buttons["reader.layout"]
+        func openLayoutMenu() {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            options.tap()
+            layout.tap()
+        }
+        func choose(_ title: String) {
+            openLayoutMenu()
+            app.buttons[title].tap()
+        }
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        let saved = try XCTUnwrap(layout.label.components(separatedBy: " · ").last)
+        app.buttons["Find in book"].tap()
+        let field = app.textFields["find.query"]
+        field.tap()
+        field.typeText("ferry departs\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        choose("Stacked")
+        addTeardownBlock { @MainActor in
+            if !options.exists {
+                app.terminate()
+                app.launch()
+                app.buttons["shelf.read"].tap()
+            }
+            choose(saved)
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        let panel = app.buttons["Close audio controls"]
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(panel.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertLessThan(page.frame.maxY, panel.frame.minY)
+        XCTAssertTrue(app.buttons["Play from saved passage"].isHittable)
+
+        app.terminate()
+        app.launch()
+        app.buttons["shelf.read"].tap()
+        XCTAssertTrue(panel.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertLessThan(page.frame.maxY, panel.frame.minY)
+        let portraitFitsTwoPanes = page.frame.width >= 601
+        choose("Side by side")
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+        let art = app.buttons["Close illustrations"]
+        if portraitFitsTwoPanes {
+            XCTAssertTrue(art.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertLessThan(page.frame.maxX, art.frame.minX)
+        } else {
+            XCTAssertFalse(art.exists)
+        }
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(art.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertLessThan(page.frame.maxX, art.frame.minX)
+        let inspect = app.buttons["Inspect"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 10))
+        inspect.tap()
+        let zoomIn = app.buttons["Zoom in"]
+        XCTAssertTrue(zoomIn.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        zoomIn.tap()
+        choose("Single pane")
+        let illustrations = app.navigationBars["Illustrations"]
+        XCTAssertTrue(illustrations.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Zoom out"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(inspect.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Harbor ropes"].exists)
+        illustrations.buttons["Done"].tap()
+        XCTAssertTrue(art.waitForNonExistence(timeout: 10))
+        options.tap()
+        app.buttons["Audio controls"].tap()
+        let done = app.navigationBars["Audio controls"].buttons["Done"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        done.tap()
+    }
+
     @MainActor func testAudioControlsShareTheReaderSessionAcrossSheetAndCompanion() async throws {
         let device = XCUIDevice.shared
         let original = device.orientation
