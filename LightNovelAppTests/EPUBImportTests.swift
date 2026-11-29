@@ -1906,7 +1906,7 @@ extension EPUBImportTests {
             _ = try await web.callAsyncJavaScript("""
                 window.readium = {link:{href}};
                 window.line = document.querySelector('#line');
-                window.labels = [...line.querySelector('rt').querySelectorAll('span,em')];
+                window.labels = [...line.querySelector('rt').querySelectorAll('span,em'), line.querySelectorAll('rt')[1]];
                 window.markup = line.innerHTML;
                 return true;
                 """, arguments: ["href": edition.chapters[0].href], in: nil, contentWorld: .page)
@@ -1921,15 +1921,17 @@ extension EPUBImportTests {
             }
             try await mark(2)
             let inactive = try await glyphImages(in: web, boxes: boxes)
-            guard inactive.count == 2 else { return XCTFail("Expected both parts of the publisher reading") }
+            guard inactive.count == 3 else { return XCTFail("Expected both shared slices and the separate pronunciation") }
             try await mark(0)
             let first = try await glyphImages(in: web, boxes: boxes)
             XCTAssertNotEqual(first[0], inactive[0], mode)
             XCTAssertEqual(first[1], inactive[1], mode)
+            XCTAssertEqual(first[2], inactive[2], mode)
             try await mark(1)
             let second = try await glyphImages(in: web, boxes: boxes)
             XCTAssertEqual(second[0], inactive[0], mode)
             XCTAssertNotEqual(second[1], inactive[1], mode)
+            XCTAssertNotEqual(second[2], inactive[2], "The second passage owns the complete reading いろ in \(mode)")
             _ = try await web.evaluateJavaScript("getSelection().setBaseAndExtent(labels[1].firstChild, 1, labels[0].firstChild, 0)")
             try await mark(0)
             try await mark(2)
