@@ -37,7 +37,7 @@ actor PremiumRequestReservations {
         guard Set(pinned.keys) == approved.cachedRequestIDs else { throw PremiumReservationError.stale }
         let current = try await PremiumChapterQuote.estimate(edition: edition, position: approved.passages.lowerBound,
                                                              voice: approved.voice, model: approved.model, history: history,
-                                                             cachedRequestIDs: approved.cachedRequestIDs)
+                                                             cachedBytesByRequest: approved.cachedBytesByRequest)
         guard !current.hasRecordedAttempt else { throw PremiumReservationError.previousAttempt }
         // Swift String equality permits different UTF-8 representations. Bind approval to the exact provider payloads.
         let requestIDs = approved.requestIDs

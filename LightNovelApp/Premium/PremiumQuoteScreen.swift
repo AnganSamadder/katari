@@ -99,7 +99,8 @@ private struct ChapterEstimate: View {
                 if case let .success(quote) = result, quote.missingIndices.isEmpty, let player {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
-                        Text("Temporary audio is available for this app session. Replaying sends no text and uses no additional budget.")
+                        cachedSize(quote)
+                        Text("Replaying sends no text and uses no additional budget.")
                         previewButton(quote, player: player)
                         Button("Play cached chapter") { playCached(quote, player: player, sample: false) }
                             .accessibilityIdentifier("premium.replay")
@@ -116,6 +117,7 @@ private struct ChapterEstimate: View {
                 }
                 if case let .success(quote) = result, !quote.cachedRequestIDs.isEmpty,
                    !quote.missingIndices.isEmpty, let player {
+                    if !authorized { cachedSize(quote) }
                     previewButton(quote, player: player)
                 }
             } else {
@@ -166,6 +168,11 @@ private struct ChapterEstimate: View {
         if let status { Text(status) }
     }
 
+    private func cachedSize(_ quote: PremiumChapterQuote) -> some View {
+        Text("Audio available this session: \(quote.cachedByteCount) bytes")
+            .accessibilityIdentifier("premium.cachedSize")
+    }
+
     @ViewBuilder private func details(_ quote: PremiumChapterQuote) -> some View {
         Section("Narration chapter \(quote.chapter)") {
             if let title = quote.title, !title.isEmpty { Text(verbatim: title) }
@@ -174,6 +181,7 @@ private struct ChapterEstimate: View {
             if !quote.cachedRequestIDs.isEmpty {
                 Text("Audio already available for \(quote.cachedRequestIDs.count) of \(quote.chunks.count) requests.")
             }
+            cachedSize(quote)
             Text("Characters to send: \(quote.characters)")
             if quote.hasRecordedAttempt {
                 Text("This device recorded a previous narration request for some or all of this chapter.")
