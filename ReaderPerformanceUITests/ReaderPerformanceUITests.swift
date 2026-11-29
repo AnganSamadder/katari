@@ -6,24 +6,7 @@ final class ReaderPerformanceUITests: XCTestCase {
     func testChapterOpenAndResume() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--qa-reset-library"]
-        app.launch()
-        XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
-        app.terminate()
-
-        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "HarborPerformance", withExtension: "epub"))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
-        try FileManager.default.copyItem(at: fixture, to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-        app.launchArguments = ["--qa-library"]
-        app.open(url)
-        let receipt = app.alerts["Import EPUB"].buttons["OK"]
-        XCTAssertTrue(receipt.waitForExistence(timeout: 30))
-        receipt.tap()
-
-        let read = app.buttons["shelf.read"]
-        XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        let firstOpen = elapsedToChapter(1, afterTapping: read, in: app)
+        let firstOpen = try openFixture(in: app)
         var firstVisits: [Double] = []
         var revisits: [Double] = []
         for chapter in 2...10 {
@@ -40,6 +23,7 @@ final class ReaderPerformanceUITests: XCTestCase {
 
         // Chapter browsing leaves the saved passage alone. Select the opening sentence to save it.
         app.buttons["Done"].tap()
+        let read = app.buttons["shelf.read"]
         XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
         read.tap()
         waitForChapter(1, in: app)
@@ -63,6 +47,46 @@ final class ReaderPerformanceUITests: XCTestCase {
     }
 
     @MainActor
+    func testMemoryAcrossRepeatedTenChapterTraversals() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        _ = try openFixture(in: app)
+        for chapter in 2...10 {
+            openChapter(chapter, in: app)
+        }
+
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTMemoryMetric(application: app)], options: options) {
+            for chapter in 1...10 {
+                openChapter(chapter, in: app)
+            }
+        }
+    }
+
+    @MainActor
+    private func openFixture(in app: XCUIApplication) throws -> Double {
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        XCTAssertTrue(app.buttons["shelf.demo"].waitForExistence(timeout: 15))
+        app.terminate()
+
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "HarborPerformance", withExtension: "epub"))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        try FileManager.default.copyItem(at: fixture, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        app.launchArguments = ["--qa-library"]
+        app.open(url)
+        let receipt = app.alerts["Import EPUB"].buttons["OK"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 30))
+        receipt.tap()
+
+        let read = app.buttons["shelf.read"]
+        XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        return elapsedToChapter(1, afterTapping: read, in: app)
+    }
+
+    @MainActor
     private func openOptions(in app: XCUIApplication) {
         let menu = app.buttons["reader.chapters"]
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
@@ -70,6 +94,7 @@ final class ReaderPerformanceUITests: XCTestCase {
     }
 
     @MainActor
+    @discardableResult
     private func openChapter(_ chapter: Int, in app: XCUIApplication) -> Double {
         openOptions(in: app)
         let row = app.buttons[String(format: "Harbor %02d", chapter)].firstMatch
