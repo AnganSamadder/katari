@@ -189,6 +189,7 @@ final class LibraryStore {
     /// cannot overwrite the saved location through setPosition.
     func position(in edition: Edition) -> Int { positionRecovery(in: edition)?.resolution.index ?? 0 }
 
+    /// Playback and reader actions present a failed save in the active view.
     @discardableResult
     func setPosition(_ index: Int, in edition: Edition) -> Bool {
         guard let state = locations[edition.id], edition.renditionVersion == state.edition.renditionVersion,
@@ -202,7 +203,6 @@ final class LibraryStore {
             try savePosition(next, in: state)
             return true
         } catch {
-            message = "Your reading position could not be saved. Please try again."
             return false
         }
     }

@@ -210,10 +210,12 @@ final class PlaybackCoordinator {
         if deactivate { output.deactivate() }
     }
 
+    private static let positionSaveFailure = "Your reading position could not be saved. Please try again."
+
     @discardableResult
     private func commitPosition(_ index: Int) -> Bool {
         guard savePosition(index) else {
-            message = "Your reading position could not be saved. Please try again."
+            message = Self.positionSaveFailure
             return false
         }
         position = index
@@ -228,8 +230,9 @@ final class PlaybackCoordinator {
         if index != position {
             pause()
             guard commitPosition(index) else { return false }
-        } else if preview != nil {
-            pause()
+        } else {
+            if preview != nil { pause() }
+            if message == Self.positionSaveFailure { message = nil }
         }
         if case .chapterEnd = sleepTimer { clearSleep() }
         if resume { play() }

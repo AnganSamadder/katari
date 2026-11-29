@@ -93,8 +93,9 @@ struct EPUBReader: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if let message = book.follow.message ?? book.player?.message {
-                    Text(message).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
+                let messages = [book.player?.message, book.follow.message].compactMap { $0 }
+                if !messages.isEmpty {
+                    Text(messages.joined(separator: "\n")).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
                 }
             }
             .navigationTitle(store.title(for: edition))

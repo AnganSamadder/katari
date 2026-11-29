@@ -221,10 +221,13 @@ extension LibraryStoreTests {
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(output.active)
         XCTAssertNotNil(player.message)
+        XCTAssertNil(store.message)
         XCTAssertEqual(output.spoken.count, 1)
         XCTAssertEqual(player.position, 0)
         XCTAssertEqual(try LibraryStore(root: root, prepare: Self.prepare).position(in: legacy), 0)
 
+        XCTAssertTrue(player.seek(to: 0))
+        XCTAssertNil(player.message)
         player.play()
         first(.completed)
         XCTAssertEqual(player.position, 0)
