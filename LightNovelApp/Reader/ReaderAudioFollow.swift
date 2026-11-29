@@ -9,6 +9,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
     private(set) var jumpingChapter = false
     private(set) var message: String?
     @ObservationIgnored private(set) var attachment = 0
+    @ObservationIgnored private(set) var browseRevision = 0
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var pending: Request?
@@ -38,7 +39,12 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
     @objc private func didPan(_ gesture: UIPanGestureRecognizer) {
-        if gesture.state == .began { detach() }
+        if gesture.state == .began { beginBrowsing() }
+    }
+
+    @discardableResult func beginBrowsing() -> Task<Void, Never>? {
+        browseRevision += 1
+        return detach()
     }
 
     @discardableResult func detach() -> Task<Void, Never>? {
