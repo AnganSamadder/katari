@@ -309,6 +309,8 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertEqual(chapter.label, "The last crossing")
         XCTAssertEqual(read.label, "Continue Reading")
         XCTAssertEqual(listen.label, "Continue Listening")
+        XCTAssertGreaterThanOrEqual(read.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(listen.frame.height, 44)
 
         read.tap()
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 30))
@@ -336,7 +338,9 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 30))
         app.buttons["Done"].tap()
         listen.tap()
-        XCTAssertTrue(app.staticTexts[quote].waitForExistence(timeout: 10))
+        let spokenText = NSPredicate(format: "label == %@ AND identifier != %@", quote, "shelf.savedPassage")
+        XCTAssertTrue(app.scrollViews.staticTexts.matching(spokenText).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["player.toggle"].isHittable)
     }
 
     @MainActor private func attachShelf(_ app: XCUIApplication, named name: String) {

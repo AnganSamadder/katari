@@ -286,6 +286,7 @@ struct ShelfView: View {
                 VStack(alignment: .leading) { bookActions(edition, resuming: position != nil) }
             }
             .buttonStyle(.bordered)
+            .controlSize(.large)
         }
         .id(edition.id)
     }
@@ -295,11 +296,13 @@ struct ShelfView: View {
         Button(resuming ? "Continue Reading" : "Read", systemImage: "book") {
             open(edition, listen: false)
         }
+        .frame(minHeight: 44)
         .accessibilityIdentifier("shelf.read")
         if !edition.passages.isEmpty {
             Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones") {
                 open(edition, listen: true)
             }
+            .frame(minHeight: 44)
             .accessibilityIdentifier("shelf.listen")
         }
     }
