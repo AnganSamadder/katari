@@ -53,6 +53,22 @@ final class PremiumDownloadsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: budget), Data("test ledger".utf8))
     }
 
+    func testListsAndRemovesOnlyRecognizedInterruptedWrites() async throws {
+        let staging = directory.appending(path: "." + UUID().uuidString)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: staging.appending(path: "audio"))
+        let unrelated = directory.appending(path: ".staging")
+        try manager.createDirectory(at: unrelated, withIntermediateDirectories: false)
+        let store = PremiumDownloads(directory: directory)
+        let clips = try await store.clips()
+        XCTAssertEqual(clips.map(\.id), [staging.lastPathComponent])
+        XCTAssertEqual(clips.first?.book, "Incomplete download")
+        XCTAssertEqual(clips.first?.bytes, 3)
+        try await store.remove(clips)
+        XCTAssertFalse(manager.fileExists(atPath: staging.path))
+        XCTAssertTrue(manager.fileExists(atPath: unrelated.path))
+    }
+
     func testKeepsReplacedClipAndRefusesLinkedDirectories() async throws {
         let folder = try add("c", metadata: "{}")
         let store = PremiumDownloads(directory: directory)

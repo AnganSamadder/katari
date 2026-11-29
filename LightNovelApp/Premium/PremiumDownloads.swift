@@ -24,7 +24,7 @@ actor PremiumDownloads {
 
     func clips() throws -> [Clip] {
         guard try hasDirectory() else { return [] }
-        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [])
         return try urls.compactMap { try clip(at: $0) }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
@@ -32,7 +32,7 @@ actor PremiumDownloads {
     func remove(_ selected: [Clip]) throws {
         guard try hasDirectory() else { return }
         for expected in selected {
-            guard Self.isKey(expected.id) else { throw CocoaError(.fileWriteInvalidFileName) }
+            guard Self.isClipFolder(expected.id) else { throw CocoaError(.fileWriteInvalidFileName) }
             let url = directory.appending(path: expected.id)
             do {
                 guard try clip(at: url) == expected else { throw CocoaError(.fileWriteFileExists) }
@@ -54,12 +54,16 @@ actor PremiumDownloads {
         }
     }
 
-    private static func isKey(_ id: String) -> Bool {
-        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    private static func isClipFolder(_ id: String) -> Bool {
+        // The previous writer staged a download in .<UUID> before moving it to its request hash.
+        if id.hasPrefix(".") {
+            return id.utf8.count == 37 && UUID(uuidString: String(id.dropFirst())) != nil
+        }
+        return id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     private func clip(at folder: URL) throws -> Clip? {
-        guard Self.isKey(folder.lastPathComponent) else { return nil }
+        guard Self.isClipFolder(folder.lastPathComponent) else { return nil }
         let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey])
         guard values.isDirectory == true, values.isSymbolicLink != true, let date = values.contentModificationDate else { return nil }
         let identity = Self.identity(in: folder)
@@ -69,7 +73,7 @@ actor PremiumDownloads {
             if let title = item.chapterTitle, !title.isEmpty { return "Chapter \(item.chapter) · \(title)" }
             return "Chapter \(item.chapter)"
         }
-        return Clip(id: folder.lastPathComponent, book: identity?.bookTitle ?? "Unknown book",
+        return Clip(id: folder.lastPathComponent, book: identity?.bookTitle ?? (folder.lastPathComponent.hasPrefix(".") ? "Incomplete download" : "Unknown book"),
                     chapter: chapter ?? "Unknown chapter", date: date, bytes: bytes)
     }
 
