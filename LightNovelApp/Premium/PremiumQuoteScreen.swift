@@ -65,7 +65,7 @@ private struct ChapterEstimate: View {
         }
         .task(id: scope) {
             do {
-                let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetFile)
+                let balance = await PremiumLocalBudget.read(from: PremiumEnvironment.budgetURL)
                 let history: PremiumAttemptHistory
                 switch balance {
                 case let .available(_, recorded): history = recorded
@@ -91,7 +91,7 @@ private struct ChapterEstimate: View {
             Text("\(quote.model.rawValue) · voice \(quote.voice)")
             Text("Characters to send: \(quote.characters)")
             if quote.hasRecordedAttempt {
-                Text("This device recorded a previous narration request for some or all of this chapter. It may already have been billed.")
+                Text("This device recorded a previous narration request for some or all of this chapter.")
                     .accessibilityIdentifier("premium.recordedAttempt")
             }
             DisclosureGroup("Request details (\(quote.chunks.count))") {

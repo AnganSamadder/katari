@@ -154,6 +154,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
         let prefix = range.lowerBound..<last
         let split = try makeChunks(in: prefix, edition: edition) + makeChunks(in: last..<range.upperBound, edition: edition)
         if split.contains(where: { matches($0, keys: history.attempts) }) { return true }
-        return try matchesExcerpt(in: prefix)
+        // Only starts within 12 passages of the old boundary can yield a different excerpt.
+        return try matchesExcerpt(in: prefix.suffix(12))
     }
 }
