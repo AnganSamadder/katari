@@ -4,6 +4,11 @@ import XCTest
 final class PremiumRequestReservationTests: XCTestCase {
     private enum FixtureError: Error { case interrupted, revoked }
 
+    private static func unexpectedDispatch(_ reason: String) -> Task<Void, Error> {
+        XCTFail(reason)
+        return Task {}
+    }
+
     private func file() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -29,22 +34,24 @@ final class PremiumRequestReservationTests: XCTestCase {
         let approved = try await quote(book)
         let service = PremiumRequestReservations.shared
         let replies = try await service.submit(approved: approved, edition: book, ledger: file, checkAuthorization: {}) { chunk in
-            let key = chunk.requestID(edition: book, voice: "V", model: .flash)
-            let balance = await PremiumLocalBudget.read(from: file)
-            XCTAssertEqual(balance, .available(microdollars: 1_000_000 - approved.microdollars,
-                                               history: .init(attempts: [key])))
-            do {
-                _ = try await service.submit(approved: approved, edition: book, ledger: file, checkAuthorization: {}) { _ in
-                    XCTFail("Concurrent request dispatched")
-                }
-                XCTFail("Concurrent submission accepted")
-            } catch PremiumReservationError.busy {}
-            return chunk.text
+            return Task {
+                let key = approved.requestIDs[0]
+                let balance = await PremiumLocalBudget.read(from: file)
+                XCTAssertEqual(balance, .available(microdollars: 1_000_000 - approved.microdollars,
+                                                   history: .init(attempts: [key])))
+                do {
+                    _ = try await service.submit(approved: approved, edition: book, ledger: file, checkAuthorization: {}) { _ in
+                        Self.unexpectedDispatch("Concurrent request dispatched")
+                    }
+                    XCTFail("Concurrent submission accepted")
+                } catch PremiumReservationError.busy {}
+                return chunk.text
+            }
         }
         XCTAssertEqual(replies, ["First request"])
         do {
             _ = try await service.submit(approved: approved, edition: book, ledger: file, checkAuthorization: {}) { _ in
-                XCTFail("Duplicate request dispatched")
+                Self.unexpectedDispatch("Duplicate request dispatched")
             }
             XCTFail("Accepted durable duplicate")
         } catch PremiumReservationError.previousAttempt {}
@@ -57,12 +64,14 @@ final class PremiumRequestReservationTests: XCTestCase {
         do {
             _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
                                                                    checkAuthorization: {}) { chunk in
-                if chunk.text == "Two" { throw PremiumDispatchError.notAccepted }
-                return chunk.text
+                Task {
+                    if chunk.text == "Two" { throw PremiumDispatchError.notAccepted }
+                    return chunk.text
+                }
             }
             XCTFail("Expected rejection")
         } catch PremiumDispatchError.notAccepted {}
-        let first = approved.chunks[0].requestID(edition: book, voice: "V", model: .flash)
+        let first = approved.requestIDs[0]
         let balance = await PremiumLocalBudget.read(from: file)
         XCTAssertEqual(balance, .available(microdollars: 1_000_000 - 80 - 1_200 * 40,
                                            history: .init(attempts: ["old", first], excerptAttempts: ["old"])))
@@ -79,7 +88,7 @@ final class PremiumRequestReservationTests: XCTestCase {
             do {
                 _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
                                                                        checkAuthorization: {}) { _ in
-                    throw PremiumDispatchError.notAccepted
+                    Task<Void, Error> { throw PremiumDispatchError.notAccepted }
                 }
                 XCTFail("Expected rejection")
             } catch PremiumDispatchError.notAccepted {}
@@ -88,11 +97,13 @@ final class PremiumRequestReservationTests: XCTestCase {
             let retry = Task {
                 _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
                                                                        checkAuthorization: {}) { _ in
-                    if cancelDuringDispatch {
-                        withUnsafeCurrentTask { $0?.cancel() }
-                        throw PremiumDispatchError.notAccepted
+                    Task<Void, Error> {
+                        if cancelDuringDispatch {
+                            withUnsafeCurrentTask { $0?.cancel() }
+                            throw PremiumDispatchError.notAccepted
+                        }
+                        throw FixtureError.interrupted
                     }
-                    throw FixtureError.interrupted
                 }
             }
             do { try await retry.value; XCTFail("Expected interruption") }
@@ -100,7 +111,7 @@ final class PremiumRequestReservationTests: XCTestCase {
             catch FixtureError.interrupted { XCTAssertFalse(cancelDuringDispatch) }
             do {
                 _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
-                                                                       checkAuthorization: {}) { _ in XCTFail("Retried uncertain request") }
+                                                                       checkAuthorization: {}) { _ in Self.unexpectedDispatch("Retried uncertain request") }
                 XCTFail("Expected durable fence")
             } catch PremiumReservationError.previousAttempt {}
         }
@@ -113,11 +124,11 @@ final class PremiumRequestReservationTests: XCTestCase {
         other.id = "other"
         do {
             _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: other, ledger: file,
-                                                                   checkAuthorization: {}) { _ in XCTFail("Wrong edition") }
+                                                                   checkAuthorization: {}) { _ in Self.unexpectedDispatch("Wrong edition") }
             XCTFail("Expected stale approval")
         } catch PremiumReservationError.stale {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        let legacy = approved.chunks[1].requestID(edition: book, voice: "V", model: .flash)
+        let legacy = approved.requestIDs[1]
         for (json, expected) in [
             (#"{"consent":false,"retain":false,"spent":951999,"attempts":[]}"#, PremiumReservationError.budgetExceeded),
             (#"{"consent":false,"retain":false,"spent":80,"attempts":["\#(legacy)"]}"#, .previousAttempt),
@@ -127,11 +138,32 @@ final class PremiumRequestReservationTests: XCTestCase {
             try bytes.write(to: file)
             do {
                 _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
-                                                                       checkAuthorization: {}) { _ in XCTFail("Unexpected dispatch") }
+                                                                       checkAuthorization: {}) { _ in Self.unexpectedDispatch("Unexpected dispatch") }
                 XCTFail("Expected preflight failure")
             } catch let error as PremiumReservationError { XCTAssertEqual(error, expected) }
             XCTAssertEqual(try Data(contentsOf: file), bytes)
         }
+    }
+
+    func testCanonicallyEquivalentChangesToTextLanguageOrEditionInvalidateApproval() async throws {
+        let file = try file()
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        var original = edition([composed])
+        original.id = composed
+        original.language = composed
+        let approved = try await quote(original)
+        var textChanged = original, languageChanged = original, idChanged = original
+        textChanged.passages[0].spokenText = decomposed
+        languageChanged.language = decomposed
+        idChanged.id = decomposed
+        for changed in [textChanged, languageChanged, idChanged] {
+            do {
+                _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: changed, ledger: file,
+                                                                       checkAuthorization: {}) { _ in Self.unexpectedDispatch("Stale payload dispatched") }
+                XCTFail("Accepted different UTF-8 request")
+            } catch PremiumReservationError.stale {}
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testPermissionLossAfterReservationReleasesBeforeDispatch() async throws {
@@ -140,7 +172,7 @@ final class PremiumRequestReservationTests: XCTestCase {
             _ = try await PremiumRequestReservations.shared.submit(approved: approved, edition: book, ledger: file,
                                                                    checkAuthorization: {
                 if FileManager.default.fileExists(atPath: file.path) { throw FixtureError.revoked }
-            }) { _ in XCTFail("Dispatched after revocation") }
+            }) { _ in Self.unexpectedDispatch("Dispatched after revocation") }
             XCTFail("Expected revocation")
         } catch FixtureError.revoked {}
         let balance = await PremiumLocalBudget.read(from: file)

@@ -27,10 +27,10 @@ struct PremiumChapterQuote: Equatable, Sendable {
         var scalarOffset = 0
         var characters: Int { text.unicodeScalars.count }
 
-        func requestID(edition: Edition, voice: String, model: PremiumModel) -> String {
+        func requestID(editionID: String, language: String, voice: String, model: PremiumModel) -> String {
             let indices = passages.map(String.init).joined(separator: ",")
-            var parts = ["elevenlabs", "v1", "default-settings", edition.id, model.rawValue, voice,
-                         edition.language, indices, text]
+            var parts = ["elevenlabs", "v1", "default-settings", editionID, model.rawValue, voice,
+                         language, indices, text]
             if scalarOffset > 0 { parts.append(String(scalarOffset)) }
             let payload = parts.map { "\($0.utf8.count):\($0)" }.joined()
             return SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -47,6 +47,9 @@ struct PremiumChapterQuote: Equatable, Sendable {
     let voice: String
     let model: PremiumModel
     var characters: Int { chunks.reduce(0) { $0 + $1.characters } }
+    var requestIDs: [String] {
+        chunks.map { $0.requestID(editionID: editionID, language: language, voice: voice, model: model) }
+    }
     var microdollars: Int { characters * model.microdollarsPerCharacter }
 
     @concurrent static func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
@@ -120,7 +123,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
                                    voice: String, model: PremiumModel, history: PremiumAttemptHistory) throws -> Bool {
         guard !history.attempts.isEmpty else { return false }
         func matches(_ chunk: Chunk, keys: Set<String>) -> Bool {
-            keys.contains(chunk.requestID(edition: edition, voice: voice, model: model))
+            keys.contains(chunk.requestID(editionID: edition.id, language: edition.language, voice: voice, model: model))
         }
         if chunks.contains(where: { matches($0, keys: history.attempts) }) { return true }
 

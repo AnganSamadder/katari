@@ -14,12 +14,13 @@ actor PremiumRequestReservations {
     private var activeFiles: Set<URL> = []
     private init() {}
 
-    /// The caller supplies current authorization and an adapter that submits one request.
+    /// The adapter must start the request synchronously on the main actor and return a task for its result.
+    /// This keeps the last permission check and the start in one uninterrupted actor turn.
     /// A response or ambiguous failure keeps the attempt on disk, including after cancellation or relaunch.
     func submit<Response: Sendable>(
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
-        dispatch: @Sendable (PremiumChapterQuote.Chunk) async throws -> Response
+        startDispatch: @MainActor @Sendable (PremiumChapterQuote.Chunk) -> Task<Response, Error>
     ) async throws -> [Response] {
         guard ledger.isFileURL else { throw PremiumReservationError.storage }
         let file = ledger.standardizedFileURL
@@ -35,30 +36,41 @@ actor PremiumRequestReservations {
         let current = try await PremiumChapterQuote.estimate(edition: edition, position: approved.passages.lowerBound,
                                                              voice: approved.voice, model: approved.model, history: history)
         guard !current.hasRecordedAttempt else { throw PremiumReservationError.previousAttempt }
-        guard current == approved else { throw PremiumReservationError.stale }
+        // Swift String equality permits different UTF-8 representations. Bind approval to the exact provider payloads.
+        let requestIDs = approved.requestIDs
+        guard current == approved, current.requestIDs == requestIDs else { throw PremiumReservationError.stale }
         guard approved.microdollars <= remaining else { throw PremiumReservationError.budgetExceeded }
 
         var responses: [Response] = []
-        for chunk in approved.chunks {
+        for (chunk, id) in zip(approved.chunks, requestIDs) {
             try Task.checkCancellation()
             try await checkAuthorization()
-            let id = chunk.requestID(edition: edition, voice: approved.voice, model: approved.model)
             let cost = chunk.characters * approved.model.microdollarsPerCharacter
             snapshot = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: true)
+            let operation: Task<Response, Error>
             do {
-                try Task.checkCancellation()
-                try await checkAuthorization()
-                try Task.checkCancellation()
+                operation = try await MainActor.run {
+                    try checkAuthorization()
+                    try Task.checkCancellation()
+                    return startDispatch(chunk)
+                }
             } catch {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
                 throw error
             }
             do {
-                responses.append(try await dispatch(chunk))
-            } catch PremiumDispatchError.notAccepted where !Task.isCancelled {
+                let response = try await withTaskCancellationHandler {
+                    try await operation.value
+                } onCancel: {
+                    operation.cancel()
+                }
+                guard !operation.isCancelled else { throw CancellationError() }
+                responses.append(response)
+            } catch PremiumDispatchError.notAccepted where !Task.isCancelled && !operation.isCancelled {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
                 throw PremiumDispatchError.notAccepted
             } catch {
+                if operation.isCancelled { throw CancellationError() }
                 try Task.checkCancellation()
                 throw error
             }
