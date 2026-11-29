@@ -251,7 +251,7 @@ struct EPUBReader: View {
             }
             .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
                 measuredCompanionFits = beside
-                func applyLayout() {
+                @MainActor func applyLayout() {
                     guard measuredCompanionFits == beside, fitsCompanion != beside else { return }
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
