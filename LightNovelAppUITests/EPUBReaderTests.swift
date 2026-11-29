@@ -624,10 +624,13 @@ final class EPUBReaderTests: XCTestCase {
         let timer = screen.buttons["player.sleep"]
         let exit = screen.buttons["Exit nightstand"]
         func rotate(to orientation: UIDeviceOrientation) async {
+            let previous = screen.frame.size
             device.orientation = orientation
             let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let window = app.frame
+                guard screen.exists, (window.width > window.height) == orientation.isLandscape else { return false }
                 let frame = screen.frame
-                return !frame.isEmpty && (frame.width > frame.height) == orientation.isLandscape
+                return !frame.isEmpty && frame.size != previous && window.insetBy(dx: -1, dy: -1).contains(frame)
             }, object: nil)
             await fulfillment(of: [laidOut], timeout: 10)
         }
