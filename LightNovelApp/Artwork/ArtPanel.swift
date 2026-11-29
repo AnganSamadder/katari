@@ -29,11 +29,29 @@ import SwiftUI
     }
 }
 
-struct IllustrationLayout {
-    let fitsBesideReader: Bool
+enum ReaderCompanion: Identifiable {
+    case illustrations, audio
+    var id: Self { self }
+}
+
+struct ReaderCompanionLayout {
+    enum Placement {
+        case single, beside, tabletop
+
+        func showsInline(_ companion: ReaderCompanion?) -> Bool {
+            guard let companion else { return false }
+            switch self {
+            case .single: return false
+            case .beside: return true
+            case .tabletop: return companion == .audio
+            }
+        }
+    }
+
+    let placement: Placement
     private(set) var singlePaneInsets = EdgeInsets()
-    private(set) var leadingPaneWidth: CGFloat?
-    private(set) var divisionWidth: CGFloat = 0
+    private(set) var firstPaneExtent: CGFloat?
+    private(set) var divisionExtent: CGFloat = 0
 
     init(size: CGSize, typeSize: DynamicTypeSize, divisions: [CGRect]) {
         let minWidth: CGFloat = typeSize >= .xxLarge ? 360 : 300
@@ -48,10 +66,10 @@ struct IllustrationLayout {
                 if leading >= trailing { singlePaneInsets.trailing = size.width - leading }
                 else { singlePaneInsets.leading = division.maxX }
 
-                fitsBesideReader = !typeSize.isAccessibilitySize && min(leading, trailing) >= minWidth &&
-                    size.height >= minHeight
-                leadingPaneWidth = leading
-                divisionWidth = division.width
+                placement = !typeSize.isAccessibilitySize && min(leading, trailing) >= minWidth &&
+                    size.height >= minHeight ? .beside : .single
+                firstPaneExtent = leading
+                divisionExtent = division.width
                 return
             }
             if division.width >= size.width * 0.8 && division.height < size.height / 2 {
@@ -59,12 +77,15 @@ struct IllustrationLayout {
                 let bottom = size.height - division.maxY
                 if top >= bottom { singlePaneInsets.bottom = size.height - top }
                 else { singlePaneInsets.top = division.maxY }
-                fitsBesideReader = false
+                placement = !typeSize.isAccessibilitySize && min(top, bottom) >= minHeight &&
+                    size.width >= minWidth ? .tabletop : .single
+                firstPaneExtent = top
+                divisionExtent = division.height
                 return
             }
         }
-        fitsBesideReader = !typeSize.isAccessibilitySize && size.width > size.height &&
-            size.width >= 2 * minWidth + 1 && size.height >= 320
+        placement = !typeSize.isAccessibilitySize && size.width > size.height &&
+            size.width >= 2 * minWidth + 1 && size.height >= 320 ? .beside : .single
     }
 
     init(geometry: GeometryProxy, typeSize: DynamicTypeSize) {
@@ -74,20 +95,45 @@ struct IllustrationLayout {
     }
 }
 
+struct ReaderCompanionSelection {
+    var requested: ReaderCompanion?
+    private var offersTabletopAudio = true
+
+    func selected(in placement: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
+        requested ?? (placement == .tabletop && offersTabletopAudio ? .audio : nil)
+    }
+
+    func inline(in live: ReaderCompanionLayout.Placement, settled: ReaderCompanionLayout.Placement) -> ReaderCompanion? {
+        guard settled.showsInline(selected(in: settled)) else { return nil }
+        let selection = selected(in: live)
+        return live.showsInline(selection) ? selection : nil
+    }
+
+    mutating func close(in placement: ReaderCompanionLayout.Placement) {
+        if placement == .tabletop && selected(in: placement) == .audio { offersTabletopAudio = false }
+        requested = nil
+    }
+}
+
 struct ReaderCompanionPanes<Reader: View, Companion: View>: View {
-    let layout: IllustrationLayout
-    let showingCompanion: Bool
+    let layout: ReaderCompanionLayout
+    let selection: ReaderCompanion?
     @ViewBuilder let reader: Reader
     @ViewBuilder let companion: Companion
 
     var body: some View {
-        let inline = layout.fitsBesideReader && showingCompanion
-        HStack(spacing: 0) {
+        let inline = layout.placement.showsInline(selection)
+        let stacked = layout.placement == .tabletop
+        let panes = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let extent = inline ? layout.firstPaneExtent : nil
+        panes {
             reader.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .frame(width: inline ? layout.leadingPaneWidth : nil)
+                .frame(width: stacked ? nil : extent, height: stacked ? extent : nil)
             if inline {
-                if layout.leadingPaneWidth != nil { Color.clear.frame(width: layout.divisionWidth) }
-                else { Divider() }
+                if layout.firstPaneExtent != nil {
+                    Color.clear.frame(width: stacked ? nil : layout.divisionExtent,
+                                      height: stacked ? layout.divisionExtent : nil)
+                } else { Divider() }
                 companion.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
