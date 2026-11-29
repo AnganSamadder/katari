@@ -69,7 +69,7 @@ struct ElevenLabsNarration {
 
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition,
                                     saving: PremiumDownloads.GenerationSave? = nil,
-                                     didStart: @escaping @MainActor @Sendable () -> Void = {},
+                                    didStart: @escaping @MainActor @Sendable () -> Void = {},
                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         // The environment is disabled for test runners and synthetic launches in Release.
         guard let connection = PremiumEnvironment.connection else { throw PremiumConnectionError.unavailable }
@@ -96,7 +96,7 @@ struct ElevenLabsNarration {
                              ledger: URL, keyWithConsent: @escaping @MainActor @Sendable () throws -> String,
                              isOffline: @escaping @MainActor @Sendable () -> Bool,
                              saving: PremiumDownloads.GenerationSave? = nil,
-                                     didStart: @escaping @MainActor @Sendable () -> Void = {},
+                             didStart: @escaping @MainActor @Sendable () -> Void = {},
                              checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         try checkSelection()
         guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }

@@ -235,6 +235,19 @@ actor PremiumDownloads {
         try checkPermission(for: approval)
         guard ledgerURL.standardizedFileURL == ledger.standardizedFileURL,
               approval.quote == quote, approval.quote.requestIDs == quote.requestIDs else { throw PremiumReservationError.stale }
+        // Reject known storage conflicts before any of this chapter's text is submitted.
+        try prepareDirectory()
+        try recoverInterruptedChanges()
+        let manager = FileManager.default
+        guard quote.cachedByteCount <= limit, manager.isWritableFile(atPath: directory.path),
+              manager.isWritableFile(atPath: directory.deletingLastPathComponent().path) else { throw PremiumReservationError.storage }
+        let occupied = Set(try manager.contentsOfDirectory(atPath: directory.path))
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where occupied.contains(key) {
+            guard let bytes = savedAudio(key: key, chunk: chunk, editionID: quote.editionID)?.audio.bytes.count else {
+                throw PremiumReservationError.storage
+            }
+            guard quote.cachedBytesByRequest[key] == bytes else { throw PremiumReservationError.stale }
+        }
     }
 
     func checkPermission(for approval: GenerationSave) throws {
@@ -259,17 +272,19 @@ actor PremiumDownloads {
         try publish(for: quote, sizes: quote.cachedBytesByRequest.filter { keys.contains($0.key) }, files: files)
     }
 
-    private func publish(for quote: PremiumChapterQuote, sizes: [String: Int], files: [String: PremiumStoredClip]) throws {
-        guard directory.resolvingSymlinksInPath().path == directory.path else {
-            throw PremiumReservationError.storage
-        }
+    private func prepareDirectory() throws {
+        guard directory.resolvingSymlinksInPath().path == directory.path else { throw PremiumReservationError.storage }
         let manager = FileManager.default
         if try !hasDirectory() { try manager.createDirectory(at: directory, withIntermediateDirectories: true) }
         var excluded = directory
         var attributes = URLResourceValues()
         attributes.isExcludedFromBackup = true
         try excluded.setResourceValues(attributes)
+    }
 
+    private func publish(for quote: PremiumChapterQuote, sizes: [String: Int], files: [String: PremiumStoredClip]) throws {
+        try prepareDirectory()
+        let manager = FileManager.default
         let existing = try clips()
         let identity = Metadata.Identity(editionID: quote.editionID, bookTitle: quote.bookTitle,
                                          chapter: quote.chapter, chapterTitle: quote.title)
@@ -287,6 +302,8 @@ actor PremiumDownloads {
         try manager.createDirectory(at: stage, withIntermediateDirectories: false)
         defer { try? discardStaging() }
         var stagingRoot = stage
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
         try stagingRoot.setResourceValues(attributes)
         // Build the next directory beside the current one. Any read, copy or write failure
         // leaves the live chapter and older downloads intact.

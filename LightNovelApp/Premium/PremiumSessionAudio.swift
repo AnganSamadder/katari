@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// Verified clips remain available for the session, including after a later request fails.

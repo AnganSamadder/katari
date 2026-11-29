@@ -237,9 +237,9 @@ private struct ChapterEstimate: View {
                     Button("Stop generation") { job?.cancel() }
                 } else if !quote.hasRecordedAttempt, case let .available(remaining, _) = budget, quote.microdollars <= remaining {
                     #if READER_QA
-                    Text("Approval generates temporary test audio on this device.")
+                    Text("Approval generates test audio on this device.")
                     #else
-                    Text("Approval sends the listed passages to ElevenLabs. Only send text you have permission to share. Audio is held temporarily for playback.")
+                    Text("Approval sends the listed passages to ElevenLabs. Only send text you have permission to share. Choose Approve and play for temporary playback.")
                     #endif
                     Button(quote.cachedRequestIDs.isEmpty ? "Approve and play chapter" : "Approve remaining requests and play") { submit(quote, player: player) }
                         .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
