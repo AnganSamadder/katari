@@ -211,61 +211,6 @@ struct EPUBReader: View {
                     .padding(.trailing)
                 }
             }
-            .sheet(item: $editingText, onDismiss: {
-                if followingBeforeEditing && !book.follow.active { book.followAudio() }
-                followingBeforeEditing = false
-            }) { editor in
-                switch editor {
-                case let .measure(setting):
-                    let preference: Binding<Double> = switch setting {
-                    case .size: $fontScale
-                    case .lineSpacing: $lineSpacing
-                    case .pageMargins: $pageMargins
-                    }
-                    ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
-                        guard value != preference.wrappedValue else { return }
-                        preference.wrappedValue = value
-                        await book.applyTextSetting(setting, value: value, in: edition)
-                    }
-                case .typeface:
-                    ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
-                        guard choice != publisherFont else { return }
-                        publisherFont = choice
-                        await book.applyPublisherFont(choice, in: edition)
-                    }
-                }
-            }
-            .sheet(isPresented: compactArtSheet, onDismiss: {
-                guard let plate = selectedFigure else { return }
-                selectedFigure = nil
-                Task { await book.openFigure(plate, in: edition, store: store) }
-            }) {
-                IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
-                    selectedFigure = plate
-                    closeArtwork()
-                }
-            }
-            .sheet(isPresented: $showingContents, onDismiss: {
-                guard let link = contentsSelection else { return }
-                contentsSelection = nil
-                Task { await book.openContentsLink(link) }
-            }) {
-                PublisherContents(links: book.publisherContents) { link in
-                    contentsSelection = link
-                    showingContents = false
-                }
-            }
-            .sheet(item: $passageList, onDismiss: openSelection) { list in
-                switch list {
-                case .bookmarks:
-                    PassageBookmarks(edition: edition, store: store, book: book) { select($0, $1, from: list) }
-                case .find:
-                    FindInBook(edition: edition) { select($0, $1, from: list) }
-                }
-            }
-            .alert("Reader", isPresented: Binding(
-                get: { book.notice != nil }, set: { if !$0 { book.notice = nil } }
-            )) { Button("OK") {} } message: { Text(book.notice ?? "") }
         }
     }
 
@@ -287,6 +232,61 @@ struct EPUBReader: View {
             }
             .onChange(of: beside, initial: true) { fitsCompanion = beside }
         }
+        .sheet(item: $editingText, onDismiss: {
+            if followingBeforeEditing && !book.follow.active { book.followAudio() }
+            followingBeforeEditing = false
+        }) { editor in
+            switch editor {
+            case let .measure(setting):
+                let preference: Binding<Double> = switch setting {
+                case .size: $fontScale
+                case .lineSpacing: $lineSpacing
+                case .pageMargins: $pageMargins
+                }
+                ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
+                    guard value != preference.wrappedValue else { return }
+                    preference.wrappedValue = value
+                    await book.applyTextSetting(setting, value: value, in: edition)
+                }
+            case .typeface:
+                ReaderTypefaceSheet(publisherFont: publisherFont) { choice in
+                    guard choice != publisherFont else { return }
+                    publisherFont = choice
+                    await book.applyPublisherFont(choice, in: edition)
+                }
+            }
+        }
+        .sheet(isPresented: compactArtSheet, onDismiss: {
+            guard let plate = selectedFigure else { return }
+            selectedFigure = nil
+            Task { await book.openFigure(plate, in: edition, store: store) }
+        }) {
+            IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
+                selectedFigure = plate
+                closeArtwork()
+            }
+        }
+        .sheet(isPresented: $showingContents, onDismiss: {
+            guard let link = contentsSelection else { return }
+            contentsSelection = nil
+            Task { await book.openContentsLink(link) }
+        }) {
+            PublisherContents(links: book.publisherContents) { link in
+                contentsSelection = link
+                showingContents = false
+            }
+        }
+        .sheet(item: $passageList, onDismiss: openSelection) { list in
+            switch list {
+            case .bookmarks:
+                PassageBookmarks(edition: edition, store: store, book: book) { select($0, $1, from: list) }
+            case .find:
+                FindInBook(edition: edition) { select($0, $1, from: list) }
+            }
+        }
+        .alert("Reader", isPresented: Binding(
+            get: { book.notice != nil }, set: { if !$0 { book.notice = nil } }
+        )) { Button("OK") {} } message: { Text(book.notice ?? "") }
         .task(id: attempt) {
             guard book.navigator == nil else { return }
             let opened = await book.open(edition: edition, files: store.files(for: edition),

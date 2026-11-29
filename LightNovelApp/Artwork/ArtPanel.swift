@@ -47,29 +47,39 @@ struct IllustrationsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if !ReachedArtwork.hasVerifiedIndex(edition) {
-                    ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
-                                           description: Text("Reopen this book to update its illustration index."))
-                } else {
-                    let files = store.files(for: edition)
-                    ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
-                             state: state, canGoToFigure: canGoToFigure, goToFigure: goToFigure)
-                        .id(files.directory)
+        if let closeCompanion {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Illustrations").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
+                .padding(.horizontal)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationTitle("Illustrations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    if let closeCompanion {
-                        Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
-                    } else {
-                        Button("Done") { dismiss() }
+        } else {
+            NavigationStack {
+                content
+                    .navigationTitle("Illustrations")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                     }
-                }
             }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if ReachedArtwork.hasVerifiedIndex(edition) {
+            let files = store.files(for: edition)
+            ArtPanel(edition: edition, files: files, position: store.artworkPosition(in: edition),
+                     state: state, canGoToFigure: canGoToFigure, goToFigure: goToFigure)
+                .id(files.directory)
+        } else {
+            ContentUnavailableView("Illustrations unavailable", systemImage: "photo",
+                                   description: Text("Reopen this book to update its illustration index."))
         }
     }
 }
