@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Saved clips from the on-device Premium-v1 Downloads directory.
@@ -11,7 +12,7 @@ actor PremiumDownloads {
     }
 
     private struct Metadata: Decodable {
-        struct Identity: Decodable {
+        struct Identity: Codable {
             let editionID: String?
             let bookTitle: String
             let chapter: Int
@@ -22,9 +23,59 @@ actor PremiumDownloads {
 
     private var change = 0
     let directory: URL
-    init(directory: URL) { self.directory = directory }
+    private let limit: Int
+    private var changingPermission = false
+
+    init(directory: URL, byteLimit: Int = 96_000_000) {
+        self.directory = directory
+        self.limit = byteLimit
+    }
+
+    private var ledger: URL { directory.deletingLastPathComponent().appending(path: "authorization.json") }
+    var retentionAllowed: Bool { PremiumLocalBudget.permitsSavedPlayback(at: ledger) }
+
+    func setRetention(_ allowed: Bool) async throws {
+        guard !changingPermission else { throw PremiumReservationError.busy }
+        guard ledger.resolvingSymlinksInPath().standardizedFileURL.path == ledger.standardizedFileURL.path else {
+            throw PremiumReservationError.storage
+        }
+        changingPermission = true
+        defer { changingPermission = false }
+        if allowed && purgeRequested { try purgeConfirmedDownloads() }
+        try await PremiumRequestReservations.shared.setRetention(allowed, at: ledger)
+        change += 1
+        if !allowed { try purgeConfirmedDownloads() }
+    }
+
+    private var stage: URL { directory.deletingLastPathComponent().appending(path: "OfflineSave-v1") }
+    private var purgeRequested: Bool { PremiumLocalBudget.needsDownloadPurge(at: ledger) }
+
+    private func discardStaging() throws {
+        guard stage.deletingLastPathComponent().resolvingSymlinksInPath().path == stage.deletingLastPathComponent().path else {
+            throw PremiumReservationError.storage
+        }
+        do { try FileManager.default.removeItem(at: stage) }
+        catch CocoaError.fileNoSuchFile {}
+    }
+
+    private func purgeConfirmedDownloads() throws {
+        try discardStaging()
+        try remove(listedClips())
+    }
+
+    func recoverInterruptedChanges() throws {
+        // After interruption the live directory is always a complete snapshot.
+        // Discard the unpublished or replaced copy, and finish a confirmed opt-out.
+        try discardStaging()
+        if purgeRequested { try remove(listedClips()) }
+    }
 
     func clips() throws -> [Clip] {
+        try recoverInterruptedChanges()
+        return try listedClips()
+    }
+
+    private func listedClips() throws -> [Clip] {
         guard try hasDirectory() else { return [] }
         let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [])
         return try urls.compactMap { try clip(at: $0) }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
@@ -46,7 +97,7 @@ actor PremiumDownloads {
         }
     }
 
-    private struct SavedAlignment: Decodable {
+    private struct SavedAlignment: Codable {
         let duration: Double
         let bytes: Int
         let indices: [PremiumNarrationClip.Timing]
@@ -54,8 +105,7 @@ actor PremiumDownloads {
     }
 
     private var permitsPlayback: Bool {
-        let ledger = directory.deletingLastPathComponent().appending(path: "authorization.json")
-        return (try? hasDirectory()) == true && PremiumLocalBudget.permitsSavedPlayback(at: ledger)
+        !changingPermission && (try? hasDirectory()) == true && retentionAllowed
     }
 
     private func savedAudio(key: String, chunk: PremiumChapterQuote.Chunk, editionID: String) -> (audio: PremiumStoredClip.SavedAudio, unnamedMetadata: Data?)? {
@@ -129,6 +179,81 @@ actor PremiumDownloads {
         fields["identity"] = identity
         guard let updated = try? JSONSerialization.data(withJSONObject: fields), updated.count <= 1_000_000 else { return }
         try? updated.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    struct ChapterSave: Equatable, Sendable {
+        let quote: PremiumChapterQuote
+        fileprivate let revision: Int
+        fileprivate let keys: [String]
+    }
+
+    func storageApproval(for quote: PremiumChapterQuote, sessionKeys: Set<String>) throws -> ChapterSave? {
+        guard !changingPermission, retentionAllowed, quote.missingIndices.isEmpty, !sessionKeys.isEmpty else { return nil }
+        let saved = try verifiedSizes(for: quote, excluding: [])
+        let missing = quote.requestIDs.filter { saved[$0] == nil }
+        guard !missing.isEmpty, Set(missing).isSubset(of: sessionKeys),
+              saved.allSatisfy({ quote.cachedBytesByRequest[$0.key] == $0.value }) else { return nil }
+        return ChapterSave(quote: quote, revision: change, keys: missing)
+    }
+
+    func save(_ approval: ChapterSave, files: [String: PremiumStoredClip]) throws {
+        let quote = approval.quote
+        guard try storageApproval(for: quote, sessionKeys: Set(files.keys)) == approval else { throw PremiumReservationError.stale }
+        guard quote.cachedByteCount <= limit, directory.resolvingSymlinksInPath().path == directory.path else {
+            throw PremiumReservationError.storage
+        }
+        let manager = FileManager.default
+        if try !hasDirectory() { try manager.createDirectory(at: directory, withIntermediateDirectories: true) }
+        var excluded = directory
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try excluded.setResourceValues(attributes)
+
+        let existing = try clips()
+        let identity = Metadata.Identity(editionID: quote.editionID, bookTitle: quote.bookTitle,
+                                         chapter: quote.chapter, chapterTitle: quote.title)
+        let protected = Set(quote.requestIDs)
+        var removed: Set<String> = []
+        let evictable = existing.reversed().filter { !protected.contains($0.id) }
+        var total = quote.cachedByteCount + evictable.reduce(0) { $0 + ($1.bytes ?? 0) }
+        for clip in evictable where total > limit {
+            removed.insert(clip.id)
+            total -= clip.bytes ?? 0
+        }
+
+        try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? discardStaging() }
+        var stagingRoot = stage
+        try stagingRoot.setResourceValues(attributes)
+        // Build the next directory beside the current one. Any read, copy or write failure
+        // leaves the live chapter and older downloads intact.
+        let contents = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let newKeys = Set(approval.keys)
+        for entry in contents {
+            try Task.checkCancellation()
+            let id = entry.lastPathComponent
+            guard !newKeys.contains(id) else { throw PremiumReservationError.storage }
+            if !removed.contains(id) { try manager.copyItem(at: entry, to: stage.appending(path: id)) }
+        }
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where approval.keys.contains(key) {
+            try Task.checkCancellation()
+            guard let file = files[key], file.requestID == key, file.editionID == quote.editionID,
+                  let bytes = file.clip.verifiedBytes(for: chunk), quote.cachedBytesByRequest[key] == bytes.count,
+                  (1...8_000_000).contains(bytes.count) else { throw PremiumReservationError.stale }
+            let metadata = SavedAlignment(duration: file.clip.duration, bytes: bytes.count, indices: file.clip.timings, identity: identity)
+            let encoded = try JSONEncoder().encode(metadata)
+            guard encoded.count <= 1_000_000 else { throw PremiumReservationError.storage }
+            let folder = stage.appending(path: key)
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+            let protection: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            try bytes.write(to: folder.appending(path: "audio"), options: protection)
+            try encoded.write(to: folder.appending(path: "alignment.json"), options: protection)
+        }
+        try Task.checkCancellation()
+        guard retentionAllowed, renamex_np(stage.path, directory.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw PremiumReservationError.storage
+        }
+        change += 1
     }
 
     private func hasDirectory() throws -> Bool {

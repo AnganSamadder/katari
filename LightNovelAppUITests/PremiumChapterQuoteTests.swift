@@ -194,9 +194,76 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
     @MainActor func testApproveChapterFromReader() { approveChapter(fromReader: true) }
     @MainActor func testApproveChapterFromShelfListen() { approveChapter(fromReader: false) }
 
-    @MainActor private func approveChapter(fromReader: Bool) {
-        continueAfterFailure = false
+    @MainActor func testConfirmAndSavePreparedChapterForOfflineReplay() {
         let app = XCUIApplication()
+        approveChapter(fromReader: false, app: app)
+        let toggle = app.buttons["player.toggle"]
+        if toggle.label == "Pause" { toggle.tap() }
+        app.buttons["Done"].tap()
+
+        func openDownloads() {
+            app.buttons["shelf.settings"].tap()
+            app.buttons["Premium voice"].tap()
+            let link = app.buttons["Premium downloads"]
+            if !link.isHittable { app.swipeUp() }
+            link.tap()
+        }
+        func closeDownloads() {
+            app.navigationBars["Premium downloads"].buttons.element(boundBy: 0).tap()
+            app.navigationBars["Premium voice"].buttons.element(boundBy: 0).tap()
+            app.navigationBars["Settings"].buttons["Done"].tap()
+        }
+        func openChapter() {
+            app.buttons["shelf.listen"].tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 15))
+            if toggle.label == "Pause" { toggle.tap() }
+            app.buttons["Chapters"].tap()
+            app.buttons["The last crossing"].tap()
+            app.buttons["Playback options"].tap()
+            app.buttons["Premium voice"].tap()
+        }
+        openDownloads()
+        let permission = app.switches["premium.retention"]
+        XCTAssertTrue(permission.waitForExistence(timeout: 10))
+        permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let enabled = NSPredicate(format: "value == %@", "1")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: permission)], timeout: 5), .completed)
+        XCTAssertTrue(app.staticTexts["No saved premium clips"].exists)
+        closeDownloads()
+        openChapter()
+        let save = app.buttons["premium.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        let alert = app.alerts["Save this chapter on this device?"]
+        alert.buttons["Cancel"].tap()
+        save.tap()
+        alert.buttons["Save chapter"].tap()
+        XCTAssertTrue(app.staticTexts["Chapter saved for offline playback."].waitForExistence(timeout: 10))
+        app.terminate()
+        app.launchArguments = ["--qa-library", "--premium-qa"]
+        app.launch()
+        openChapter()
+        let replay = app.buttons["premium.replay"]
+        XCTAssertTrue(replay.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.exists)
+        replay.tap()
+        XCTAssertTrue(app.staticTexts["player.premium"].waitForExistence(timeout: 10))
+        if toggle.label == "Pause" { toggle.tap() }
+        app.buttons["Done"].tap()
+        openDownloads()
+        let saved = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete The Lantern Ferry, Chapter 1")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let disable = app.alerts["Turn off storage and delete saved clips?"]
+        disable.buttons["Cancel"].tap()
+        XCTAssertTrue(saved.exists)
+        permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        disable.buttons["Turn off and delete"].tap()
+        XCTAssertTrue(app.staticTexts["No saved premium clips"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func approveChapter(fromReader: Bool, app: XCUIApplication = XCUIApplication()) {
+        continueAfterFailure = false
         app.launchArguments = ["--qa-reset-library", "--premium-qa"]
         app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
         app.launch()

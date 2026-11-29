@@ -63,6 +63,66 @@ final class PremiumNarrationClipTests: XCTestCase {
         return url
     }
 
+    @MainActor func testOfflineSaveRequiresFreshApprovalPreservesSpendAndEvictsOlderAudio() async throws {
+        let root = try directory().resolvingSymlinksInPath(), folder = root.appending(path: "Downloads")
+        let ledger = root.appending(path: "authorization.json"), bytes = NarrationFixtureAudio.wave()
+        let response = try response(bytes), edition = book(["One"])
+        let store = PremiumDownloads(directory: folder, byteLimit: bytes.count)
+        let session = PremiumSessionAudio(downloads: store)
+        let initial = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        _ = try await PremiumGeneratedChapter.generate(approved: initial, edition: edition, ledger: ledger,
+                                                       cache: session, checkAuthorization: {}) { _ in Task { response } }
+        let quote = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash,
+                                              history: .init(attempts: Set(initial.requestIDs)))
+        let off = try await session.storageApproval(for: quote)
+        XCTAssertNil(off)
+        let spent = await PremiumLocalBudget.read(from: ledger)
+        try await store.setRetention(true)
+        let before = try Data(contentsOf: ledger)
+        let empty = try await store.clips()
+        XCTAssertTrue(empty.isEmpty)
+        let first = try await session.storageApproval(for: quote)
+        let original = try XCTUnwrap(first)
+        try await store.setRetention(false)
+        try await store.setRetention(true)
+        do { try await session.save(original); XCTFail("An old confirmation survived revocation") }
+        catch PremiumReservationError.stale {}
+        let old = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Old", model: .flash)
+        _ = try writeSavedClip(old, index: 0, root: root, audio: bytes)
+        let approval = try await session.storageApproval(for: quote)
+        let selected = try XCTUnwrap(approval)
+        let conflict = folder.appending(path: initial.requestIDs[0])
+        let missing = root.appending(path: "absent")
+        try FileManager.default.createSymbolicLink(at: conflict, withDestinationURL: missing)
+        do { try await session.save(selected); XCTFail("A conflicting saved entry must abort the entire save") }
+        catch PremiumReservationError.storage {}
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: conflict.path), missing.path)
+        let kept = try await store.clips()
+        XCTAssertEqual(kept.map(\.id), old.requestIDs)
+        try FileManager.default.removeItem(at: conflict)
+        let unrelated = folder.appending(path: "other")
+        try Data("untouched".utf8).write(to: unrelated)
+        try await session.save(selected)
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data("untouched".utf8))
+        let listed = try await store.clips()
+        XCTAssertEqual(listed.map(\.id), initial.requestIDs)
+        XCTAssertEqual(listed.first?.chapter, "Chapter 1 · One")
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let fresh = PremiumSessionAudio(downloads: PremiumDownloads(directory: folder))
+        let played = try await fresh.replay(quote)
+        let active = try XCTUnwrap(played?.clips.first)
+        XCTAssertEqual(try Data(contentsOf: active.url), bytes)
+        let alreadySaved = try await session.storageApproval(for: quote)
+        XCTAssertNil(alreadySaved)
+        XCTAssertEqual(try Data(contentsOf: ledger), before)
+        try await store.setRetention(false)
+        let after = try await store.clips()
+        XCTAssertTrue(after.isEmpty)
+        let remaining = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(remaining, spent)
+        XCTAssertEqual(try Data(contentsOf: active.url), bytes)
+    }
+
     @MainActor func testSavedChapterReopensWithoutSubmissionAndDeletionKeepsActivePlayback() async throws {
         let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
         let edition = book([String(repeating: "X", count: 1_200), "Two"])
