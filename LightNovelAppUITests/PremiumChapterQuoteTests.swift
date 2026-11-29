@@ -121,6 +121,12 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertNotEqual(app.buttons["reader.toggle"].label, "Pause")
     }
 
+    @MainActor private func checkCachedSize(_ bytes: Int, in app: XCUIApplication) {
+        let size = app.staticTexts["premium.cachedSize"]
+        XCTAssertTrue(size.waitForExistence(timeout: 10))
+        XCTAssertEqual(size.label.filter(\.isNumber), String(bytes), size.label)
+    }
+
     @MainActor func testApproveOnlyRemainingRequestAfterPartialRejection() async throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -163,11 +169,14 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         let characters = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Characters to send:")).firstMatch
         XCTAssertTrue(characters.waitForExistence(timeout: 15))
         XCTAssertEqual(characters.label.filter(\.isNumber), "1204", characters.label)
+        checkCachedSize(0, in: app)
         tapApproval("Approve and play chapter")
         let remaining = app.staticTexts["Characters to send: 4"]
         for _ in 0..<3 where !remaining.isHittable { list.swipeDown() }
         XCTAssertTrue(remaining.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Audio already available for 1 of 2 requests."].exists)
+        // The local provider returns an 18-second, 8 kHz mono PCM file with a 44-byte header.
+        checkCachedSize(44 + 18 * 8_000 * 2, in: app)
         let preview = app.buttons["premium.preview"]
         for _ in 0..<3 where !preview.exists || !preview.isHittable { list.swipeUp() }
         XCTAssertEqual(app.staticTexts["premium.status"].label,
@@ -237,6 +246,7 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         app.buttons["Premium voice"].tap()
         let replay = app.buttons["premium.replay"]
         XCTAssertTrue(replay.waitForExistence(timeout: 15))
+        checkCachedSize(44 + 18 * 8_000 * 2, in: app)
         XCTAssertFalse(approve.exists)
         let preview = app.buttons["premium.preview"]
         preview.tap()

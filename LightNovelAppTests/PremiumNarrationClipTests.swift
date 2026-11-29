@@ -84,6 +84,13 @@ final class PremiumNarrationClipTests: XCTestCase {
         let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger,
                                                                  workspace: workspace, cache: cache, checkAuthorization: {}) { _ in Task { payload } }
         let before = try Data(contentsOf: ledger)
+        func estimatedBytes(voice: String) async throws -> Int {
+            try await cache.estimate(edition: edition, position: 0, voice: voice, model: .flash, history: .init()).cachedByteCount
+        }
+        let fullSize = try await estimatedBytes(voice: "Voice")
+        let wrongVoiceSize = try await estimatedBytes(voice: "Other")
+        XCTAssertEqual(fullSize, bytes.count * 2)
+        XCTAssertEqual(wrongVoiceSize, 0)
         let wrongVoice = try await cache.replay(alternate)
         XCTAssertNil(wrongVoice)
         let hit = try await cache.replay(quote)
@@ -91,6 +98,8 @@ final class PremiumNarrationClipTests: XCTestCase {
         var edited = bytes
         edited[edited.count - 1] ^= 1
         try edited.write(to: chapter.clips[1].url)
+        let validSize = try await estimatedBytes(voice: "Voice")
+        XCTAssertEqual(validSize, bytes.count)
         let corrupt = try await cache.replay(quote)
         XCTAssertNil(corrupt)
         let stillValid = try await cache.verifiedClips(for: quote)

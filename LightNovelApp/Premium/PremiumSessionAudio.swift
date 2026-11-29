@@ -53,7 +53,7 @@ final class PremiumSessionAudio {
         let hits = try await verifiedClips(for: quote)
         guard !hits.isEmpty else { return quote }
         return try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model,
-                                                     history: history, cachedRequestIDs: Set(hits.keys))
+                                                     history: history, cachedBytesByRequest: hits.mapValues { $0.clip.byteCount })
     }
 
     func sample(_ quote: PremiumChapterQuote) async throws -> PremiumStoredClip? {
