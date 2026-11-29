@@ -29,9 +29,9 @@ struct ArtPanelRenderTests {
         weak var secondary: UIView?
         let content = GeometryReader { geometry in
             let layout = IllustrationLayout(geometry: geometry, typeSize: settings.typeSize)
-            ReaderArtworkPanes(layout: layout, showingArtwork: settings.open) {
+            ReaderCompanionPanes(layout: layout, showingCompanion: settings.open) {
                 Probe { primary = $0 }
-            } artwork: {
+            } companion: {
                 Probe { secondary = $0 }
             }
         }

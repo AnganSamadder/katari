@@ -16,7 +16,11 @@ struct EPUBReader: View {
         var id: Self { self }
     }
 
-    @State private var showingIllustrations = false
+    private enum Companion: Identifiable {
+        case illustrations, audio
+        var id: Self { self }
+    }
+    @State private var companion: Companion?
     @State private var artState = ArtPanelState()
     @State private var fitsCompanion = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -154,6 +158,16 @@ struct EPUBReader: View {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
+                        if fitsCompanion && companion == .illustrations {
+                            Button("Close illustrations", systemImage: "xmark", action: closeCompanion)
+                        } else {
+                            Button("Illustrations", systemImage: "photo.on.rectangle") { companion = .illustrations }
+                        }
+                        if fitsCompanion && companion == .audio {
+                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                        } else {
+                            Button("Audio controls", systemImage: "headphones") { companion = .audio }
+                        }
                         Menu {
                             Picker("Theme", selection: $theme) {
                                 ForEach(ReaderTheme.allCases) { Text($0.label).tag($0) }
@@ -174,11 +188,6 @@ struct EPUBReader: View {
                         }
                         Toggle("Automatically follow audio", isOn: $automaticallyFollowsAudio)
                         Button("Hide controls", systemImage: "eye.slash") { controlsHidden = true }
-                        if fitsCompanion && showingIllustrations {
-                            Button("Close illustrations", systemImage: "xmark", action: closeArtwork)
-                        } else {
-                            Button("Illustrations", systemImage: "photo.on.rectangle") { showingIllustrations = true }
-                        }
                         Button("Find in book", systemImage: "magnifyingglass") { passageList = .find }
                         Button("Bookmarks", systemImage: "bookmark") { passageList = .bookmarks }
                         if let player = book.player {
@@ -217,16 +226,30 @@ struct EPUBReader: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = IllustrationLayout(geometry: geometry, typeSize: typeSize)
-            ReaderArtworkPanes(layout: layout, showingArtwork: fitsCompanion && showingIllustrations) {
+            ReaderCompanionPanes(layout: layout, showingCompanion: fitsCompanion && companion != nil) {
                 reader
-            } artwork: {
-                IllustrationsView(edition: edition, store: store, state: artState,
-                                  canGoToFigure: canBrowse, closeCompanion: closeArtwork) { plate in
-                    Task { await book.openFigure(plate, in: edition, store: store) }
+            } companion: {
+                if companion == .audio {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Audio controls").font(.headline).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button("Close audio controls", systemImage: "xmark", action: closeCompanion)
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .padding(.horizontal)
+                        audioControls
+                    }
+                } else {
+                    IllustrationsView(edition: edition, store: store, state: artState,
+                                      canGoToFigure: canBrowse, closeCompanion: closeCompanion) { plate in
+                        Task { await book.openFigure(plate, in: edition, store: store) }
+                    }
                 }
             }
-            .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
-                // The window is already resizing. Move the artwork once, without a second sheet animation.
+            .onChange(of: book.sizeTransition == nil ? layout.fitsBesideReader : nil, initial: true) { _, beside in
+                guard let beside else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { fitsCompanion = beside }
@@ -256,14 +279,23 @@ struct EPUBReader: View {
                 }
             }
         }
-        .sheet(isPresented: compactArtSheet, onDismiss: {
+        .sheet(item: compactCompanionSheet, onDismiss: {
             guard let plate = selectedFigure else { return }
             selectedFigure = nil
             Task { await book.openFigure(plate, in: edition, store: store) }
-        }) {
-            IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
-                selectedFigure = plate
-                closeArtwork()
+        }) { presented in
+            if presented == .audio {
+                NavigationStack {
+                    audioControls
+                        .navigationTitle("Audio controls")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: closeCompanion) } }
+                }
+            } else {
+                IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
+                    selectedFigure = plate
+                    closeCompanion()
+                }
             }
         }
         .sheet(isPresented: $showingContents, onDismiss: {
@@ -320,18 +352,46 @@ struct EPUBReader: View {
         .onDisappear { book.close() }
     }
 
+    private var audioControls: some View {
+        let position = book.player?.position ?? store.position(in: edition)
+        return ScrollView {
+            if edition.passages.indices.contains(position) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Passage \(position + 1) of \(edition.passages.count)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("reader.audio.position")
+                    if let player = book.player {
+                        if let message = player.message { Text(message) }
+                        PlaybackTransport(player: player, onNavigate: book.followAudio)
+                        NarrationSpeedMenu(player: player)
+                        SleepTimerMenu(player: player)
+                    } else {
+                        Button("Play from saved passage", systemImage: "play.fill") {
+                            book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Text(edition.passages[position].anchor.quote).font(.body).fontDesign(.serif)
+                }
+                .disabled(!canBrowse || book.follow.jumpingChapter)
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private var otherReaderModal: Bool {
         editingText != nil || showingContents || passageList != nil || book.notice != nil
     }
 
-    private var compactArtSheet: Binding<Bool> {
-        Binding(get: { showingIllustrations && !fitsCompanion && !otherReaderModal }, set: { shown in
-            if !shown && !fitsCompanion && !otherReaderModal { closeArtwork() }
+    private var compactCompanionSheet: Binding<Companion?> {
+        Binding(get: { fitsCompanion || otherReaderModal ? nil : companion }, set: { shown in
+            if shown == nil && !fitsCompanion && !otherReaderModal { closeCompanion() }
         })
     }
 
-    private func closeArtwork() {
-        showingIllustrations = false
+    private func closeCompanion() {
+        companion = nil
         artState = ArtPanelState()
     }
 
@@ -585,6 +645,17 @@ final class ReaderPageController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // SwiftUI can report the new geometry before the rotation finishes. Starting a sheet
+        // transition in that interval can leave UIKit waiting for the animation to complete.
+        book.sizeTransition = coordinator
+        @MainActor func finish() {
+            if book.sizeTransition === coordinator { book.sizeTransition = nil }
+        }
+        if !coordinator.animate(alongsideTransition: nil, completion: { _ in finish() }) { finish() }
+    }
+
     override func loadView() {
         let page = PageView()
         page.turn = { [weak self] in self?.accessibilityScroll($0) ?? false }
@@ -622,6 +693,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private(set) var navigator: EPUBNavigatorViewController?
     private(set) var openFailed = false
     private(set) var ready = false
+    var sizeTransition: (any UIViewControllerTransitionCoordinator)?
     private(set) var changingChapter = false
     private(set) var savingPlace = false
     private(set) var player: PlaybackCoordinator?
@@ -637,6 +709,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private var restoration: Task<Void, Never>?
 
     func close() {
+        sizeTransition = nil
         follow.detach()
         publisherContents = []
         player?.close()
@@ -1005,6 +1078,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 notice = "Wait until a sentence is visible and the page has stopped moving, then try again."
             }
         }
+    }
+
+    func playSavedPassage(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
+        startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
+        if player?.isPlaying == true { followAudio() }
     }
 
     private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {

@@ -74,21 +74,21 @@ struct IllustrationLayout {
     }
 }
 
-struct ReaderArtworkPanes<Reader: View, Artwork: View>: View {
+struct ReaderCompanionPanes<Reader: View, Companion: View>: View {
     let layout: IllustrationLayout
-    let showingArtwork: Bool
+    let showingCompanion: Bool
     @ViewBuilder let reader: Reader
-    @ViewBuilder let artwork: Artwork
+    @ViewBuilder let companion: Companion
 
     var body: some View {
-        let inline = layout.fitsBesideReader && showingArtwork
+        let inline = layout.fitsBesideReader && showingCompanion
         HStack(spacing: 0) {
             reader.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .frame(width: inline ? layout.leadingPaneWidth : nil)
             if inline {
                 if layout.leadingPaneWidth != nil { Color.clear.frame(width: layout.divisionWidth) }
                 else { Divider() }
-                artwork.frame(maxWidth: .infinity, maxHeight: .infinity)
+                companion.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(inline ? EdgeInsets() : layout.singlePaneInsets)
