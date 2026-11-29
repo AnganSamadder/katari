@@ -3,6 +3,9 @@ import Foundation
 
 /// Local audio for exercising explicit chapter approval in QA builds.
 enum PremiumTestNarration {
+    // A new QA process starts offline for two explicit approvals, then recovers.
+    @MainActor private static var offlineAttemptsRemaining = CommandLine.arguments.contains("--qa-offline-first-two-approvals") ? 2 : 0
+
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
                                      saving: PremiumDownloads.GenerationSave? = nil,
                                      didStart: @escaping @MainActor @Sendable () -> Void,
@@ -13,6 +16,10 @@ enum PremiumTestNarration {
         return try await connection.duringNarration {
             try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: PremiumEnvironment.budgetURL,
                                                        cache: connection.sessionAudio, saving: saving, checkAuthorization: checkSelection) { chunk in
+                if offlineAttemptsRemaining > 0 {
+                    offlineAttemptsRemaining -= 1
+                    throw PremiumTransportError.offline
+                }
                 didStart()
                 return Task {
                     if CommandLine.arguments.contains("--qa-reject-second-narration"), approved.cachedRequestIDs.isEmpty,

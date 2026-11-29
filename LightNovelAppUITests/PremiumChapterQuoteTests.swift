@@ -87,10 +87,10 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         app.navigationBars["Settings"].buttons["Done"].tap()
     }
 
-    @MainActor func testBackgroundStopsSubmittedChapterWithoutOfferingAnotherCharge() {
+    @MainActor private func openReaderApproval(scenario: String) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--qa-reset-library", "--premium-qa", "--qa-delay-narration-response"]
+        app.launchArguments = ["--qa-reset-library", "--premium-qa", scenario]
         app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
         app.launch()
         let demo = app.buttons["shelf.demo"]
@@ -105,6 +105,44 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         menu.tap()
         app.buttons["Premium voice"].tap()
+        return app
+    }
+
+    @MainActor func testReaderCanApproveAgainWithTheSameTermsAfterOfflineFailure() {
+        let app = openReaderApproval(scenario: "--qa-offline-first-two-approvals")
+        let list = app.collectionViews["premium.chapterEstimate"]
+        let approve = app.buttons["premium.approve"]
+        XCTAssertTrue(app.staticTexts["The last crossing"].waitForExistence(timeout: 15))
+
+        func quoteTerms() -> [String] {
+            let prefixes = ["Passages ", "eleven_", "Audio available this session:", "Characters to send:",
+                            "Request details (", "USD ", "Remaining local budget:"]
+            return prefixes.map { prefix in
+                let row = list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+                if !row.exists { list.swipeUp() }
+                XCTAssertTrue(row.exists, prefix)
+                return row.label
+            }
+        }
+        let original = quoteTerms()
+        for _ in 0..<2 {
+            for _ in 0..<3 where !approve.isHittable { list.swipeUp() }
+            XCTAssertTrue(approve.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            approve.tap()
+            let message = app.staticTexts["premium.status"]
+            XCTAssertTrue(message.waitForExistence(timeout: 10))
+            XCTAssertEqual(message.label, "Offline. Try again when connected.")
+            for _ in 0..<3 where !app.staticTexts["The last crossing"].isHittable { list.swipeDown() }
+            XCTAssertEqual(quoteTerms(), original)
+        }
+        for _ in 0..<3 where !approve.isHittable { list.swipeUp() }
+        XCTAssertTrue(approve.isEnabled)
+        approve.tap()
+        XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 15))
+    }
+
+    @MainActor func testBackgroundStopsSubmittedChapterWithoutOfferingAnotherCharge() {
+        let app = openReaderApproval(scenario: "--qa-delay-narration-response")
         let list = app.collectionViews["premium.chapterEstimate"]
         let approve = app.buttons["premium.approve"]
         XCTAssertTrue(app.staticTexts["The last crossing"].waitForExistence(timeout: 15))
