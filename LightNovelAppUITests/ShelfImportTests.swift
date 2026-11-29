@@ -408,13 +408,15 @@ final class ShelfImportTests: XCTestCase {
         let details = app.navigationBars["The Lantern Ferry"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["Author"].value as? String, "Aki Mori")
-        let edits = [("Title", " Revisited"), ("Author", " Jr"), ("Series", "Crossings")]
+        let edits = [("Title", "The Lantern Ferry Revisited"), ("Author", "Aki Mori Jr"), ("Series", "Crossings")]
         let keyboard = app.keyboards.firstMatch
         let save = app.buttons["Save Metadata"]
-        for (label, suffix) in edits {
+        for (label, value) in edits {
             let field = app.textFields[label]
             field.tap()
-            field.typeText(suffix)
+            field.typeKey("a", modifierFlags: .command)
+            field.typeText(value)
+            XCTAssertEqual(field.value as? String, value)
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             save.tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "Save should end editing \(label)")
@@ -433,9 +435,9 @@ final class ShelfImportTests: XCTestCase {
         book.tap()
         let edited = app.navigationBars["The Lantern Ferry Revisited"]
         XCTAssertTrue(edited.waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["Title"].value as? String, "The Lantern Ferry Revisited")
-        XCTAssertEqual(app.textFields["Author"].value as? String, "Aki Mori Jr")
-        XCTAssertEqual(app.textFields["Series"].value as? String, "Crossings")
+        for (label, value) in edits {
+            XCTAssertEqual(app.textFields[label].value as? String, value)
+        }
         edited.buttons["Done"].tap()
         app.buttons["shelf.import"].tap()
         let cancel = app.buttons["Cancel"].firstMatch
