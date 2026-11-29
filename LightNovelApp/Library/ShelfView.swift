@@ -81,7 +81,7 @@ struct ShelfView: View {
                     .disabled(preparation != nil)
             }
         }
-        .sheet(isPresented: $showingSettings) { ShelfSettings() }
+        .sheet(isPresented: $showingSettings) { ShelfSettings(store: store) }
         .scrollPosition(id: $store.shelfPosition)
         .background(colorScheme == .dark
             ? Color(red: 0.09, green: 0.11, blue: 0.15)
