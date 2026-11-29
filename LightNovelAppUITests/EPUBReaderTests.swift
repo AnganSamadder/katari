@@ -1018,6 +1018,8 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
         app.buttons["shelf.read"].tap()
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        let savedSentence = app.webViews.staticTexts["The ferry departs."].firstMatch
+        XCTAssertTrue(savedSentence.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(firstFigure.exists)
         choose("Illustrations")
         XCTAssertTrue(app.staticTexts["Harbor ropes"].waitForExistence(timeout: 10))
