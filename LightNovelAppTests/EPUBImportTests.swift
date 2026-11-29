@@ -876,7 +876,7 @@ extension EPUBImportTests {
             let x = min(rightEdge, max(-scroll.adjustedContentInset.left, scroll.contentOffset.x + dx + shift))
             scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: true)
             let deadline = ContinuousClock.now + .seconds(8)
-            var previouslyAtTarget = false
+            var previousOffset: Double?
             var visible: [String] = []
             repeat {
                 let position = try await web.evaluateJavaScript("""
@@ -887,10 +887,13 @@ extension EPUBImportTests {
                     """) as? [String: Any]
                 visible = try XCTUnwrap(position?["visible"] as? [String])
                 let cssX = try XCTUnwrap(position?["x"] as? Double)
-                let atTarget = visible.contains(id) && abs(cssX - (x - rightEdge)) <= 1 && abs(scroll.contentOffset.x - x) <= 1
+                // WebKit can finish laying out the chapter during the animation. Compare the
+                // two live coordinate systems at rest, using the current trailing edge for RTL.
+                let nativeX = scroll.contentOffset.x - (scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right)
+                let settled = !scroll.isScrollAnimating && visible.contains(id) && abs(cssX - nativeX) <= 1
                     && VisiblePassage.settledPage(in: reader.view) === web
-                if atTarget && previouslyAtTarget { return visible }
-                previouslyAtTarget = atTarget
+                if settled && previousOffset == cssX { return visible }
+                previousOffset = settled ? cssX : nil
                 try await Task.sleep(for: .milliseconds(50))
             } while ContinuousClock.now < deadline
             XCTFail("Expected a settled page showing \(id), saw \(visible)")
