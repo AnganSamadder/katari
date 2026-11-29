@@ -132,9 +132,31 @@ actor PremiumDownloads {
         return sizes
     }
 
+    /// Only playable downloads selected for a preview or a chapter replay gain eviction priority.
+    func recordPlayback(for quote: PremiumChapterQuote, requests: Set<String>, pinned: Pinned?) throws {
+        guard permitsPlayback else { return }
+        let now = Date()
+        for (key, chunk) in zip(quote.requestIDs, quote.chunks) where requests.contains(key) {
+            try Task.checkCancellation()
+            let folder = directory.appending(path: key)
+            guard folder.resolvingSymlinksInPath().path == folder.path else { continue }
+            // Pinning already validated the saved audio. Session-only hits and intervening
+            // changes to the download store need a fresh check of the durable counterpart.
+            if pinned?.revision != change || pinned?.files[key] == nil {
+                guard savedAudio(key: key, chunk: chunk, editionID: quote.editionID) != nil else { continue }
+            }
+            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: folder.path)
+        }
+    }
+
+    struct Pinned: Sendable {
+        let files: [String: PremiumStoredClip]
+        fileprivate let revision: Int
+    }
+
     func pinnedClips(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>, firstOnly: Bool,
-                     workspace: PremiumAudioWorkspace = .shared) async throws -> [String: PremiumStoredClip] {
-        guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return [:] }
+                     workspace: PremiumAudioWorkspace = .shared) async throws -> Pinned {
+        guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return Pinned(files: [:], revision: change) }
         let started = change
         var files: [String: PremiumStoredClip] = [:]
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) {
@@ -150,7 +172,7 @@ actor PremiumDownloads {
                 // The workspace hop can let a deletion or a storage preference change finish.
                 guard started == change, permitsPlayback else {
                     try? FileManager.default.removeItem(at: temporary)
-                    return [:]
+                    return Pinned(files: [:], revision: change)
                 }
                 files[key] = try PremiumStoredClip.pin(saved.audio, requestID: key, editionID: quote.editionID, directory: temporary)
                 if !firstOnly, let metadata = saved.unnamedMetadata {
@@ -162,8 +184,8 @@ actor PremiumDownloads {
             }
             if firstOnly { break }
         }
-        guard started == change, permitsPlayback else { return [:] }
-        return files
+        guard started == change, permitsPlayback else { return Pinned(files: [:], revision: change) }
+        return Pinned(files: files, revision: started)
     }
 
     /// Preserve older alignment fields. A label is optional, including on a read-only volume.
