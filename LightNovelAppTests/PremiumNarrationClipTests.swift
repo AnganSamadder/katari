@@ -195,7 +195,7 @@ final class PremiumNarrationClipTests: XCTestCase {
                     return Task { payload }
                 }
                 XCTFail("Expected storage conflict")
-            } catch {
+            } catch PremiumReservationError.storage {
                 XCTAssertEqual(try Data(contentsOf: ledger), before)
             }
         }
@@ -213,6 +213,12 @@ final class PremiumNarrationClipTests: XCTestCase {
         let saved = try await store.clips()
         XCTAssertTrue(saved.isEmpty)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: conflict.path), destination.path)
+        try FileManager.default.removeItem(at: conflict)
+        let ready = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        let restored = try await session.storageApproval(for: ready)
+        try await session.save(XCTUnwrap(restored))
+        let repaired = try await store.clips()
+        XCTAssertEqual(Set(repaired.map(\.id)), Set(quote.requestIDs))
     }
 
     @MainActor func testPlayingSavedAudioChangesWhichDownloadIsEvicted() async throws {

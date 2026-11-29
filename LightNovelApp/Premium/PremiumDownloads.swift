@@ -236,12 +236,17 @@ actor PremiumDownloads {
         guard ledgerURL.standardizedFileURL == ledger.standardizedFileURL,
               approval.quote == quote, approval.quote.requestIDs == quote.requestIDs else { throw PremiumReservationError.stale }
         // Reject known storage conflicts before any of this chapter's text is submitted.
-        try prepareDirectory()
-        try recoverInterruptedChanges()
         let manager = FileManager.default
+        let occupied: Set<String>
+        do {
+            try prepareDirectory()
+            try recoverInterruptedChanges()
+            occupied = Set(try manager.contentsOfDirectory(atPath: directory.path))
+        } catch {
+            throw PremiumReservationError.storage
+        }
         guard quote.cachedByteCount <= limit, manager.isWritableFile(atPath: directory.path),
               manager.isWritableFile(atPath: directory.deletingLastPathComponent().path) else { throw PremiumReservationError.storage }
-        let occupied = Set(try manager.contentsOfDirectory(atPath: directory.path))
         for (key, chunk) in zip(quote.requestIDs, quote.chunks) where occupied.contains(key) {
             guard let bytes = savedAudio(key: key, chunk: chunk, editionID: quote.editionID)?.audio.bytes.count else {
                 throw PremiumReservationError.storage
@@ -337,7 +342,10 @@ actor PremiumDownloads {
 
     private func hasDirectory() throws -> Bool {
         do {
-            let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            // The store outlives a particular folder, including a repaired root or a directory swap.
+            var current = directory
+            current.removeAllCachedResourceValues()
+            let values = try current.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true,
                   directory.resolvingSymlinksInPath().path == directory.path else { throw CocoaError(.fileReadUnknown) }
             return true
