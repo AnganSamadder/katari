@@ -123,6 +123,104 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: active.url), bytes)
     }
 
+    @MainActor func testOfflineApprovalKeepsCompletedRequestsAcrossARejectionAndRestart() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let store = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        let edition = book([String(repeating: "A", count: 1_200), "Two"])
+        let session = PremiumSessionAudio(downloads: store), payload = try response(NarrationFixtureAudio.wave())
+        let quote = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        let disabled = await session.generationSave(for: quote)
+        XCTAssertNil(disabled)
+        try await store.setRetention(true)
+        let selection = await session.generationSave(for: quote)
+        let approval = try XCTUnwrap(selection)
+        try await store.setRetention(false)
+        try await store.setRetention(true)
+        let before = try Data(contentsOf: ledger)
+        do {
+            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                         saving: approval, checkAuthorization: {}) { _ in
+                XCTFail("A revoked approval dispatched text")
+                return Task { payload }
+            }
+            XCTFail("Reenabling device storage must require a fresh chapter approval")
+        } catch PremiumReservationError.stale {}
+        XCTAssertEqual(try Data(contentsOf: ledger), before)
+        let refreshed = await session.generationSave(for: quote)
+        do {
+            _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                         saving: try XCTUnwrap(refreshed), checkAuthorization: {}) { chunk in
+                Task {
+                    if chunk.text == "Two" { throw PremiumDispatchError.quotaLimited }
+                    return payload
+                }
+            }
+            XCTFail("Expected second request to be rejected")
+        } catch PremiumDispatchError.quotaLimited {}
+        let partial = try await store.clips()
+        XCTAssertEqual(partial.map(\.id), [quote.requestIDs[0]])
+        guard case let .available(remaining, history) = await PremiumLocalBudget.read(from: ledger) else { return XCTFail("Missing ledger") }
+        XCTAssertEqual(remaining, PremiumLocalBudget.limit - quote.chunks[0].characters * 40)
+        let reopened = PremiumSessionAudio(downloads: store)
+        let retry = try await reopened.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: history)
+        XCTAssertEqual(retry.missingIndices, [1])
+        let next = await reopened.generationSave(for: retry)
+        _ = try await PremiumGeneratedChapter.generate(approved: retry, edition: edition, ledger: ledger, cache: reopened,
+                                                     saving: try XCTUnwrap(next), checkAuthorization: {}) { chunk in
+            XCTAssertEqual(chunk.text, "Two")
+            return Task { payload }
+        }
+        let saved = try await store.clips()
+        XCTAssertEqual(Set(saved.map(\.id)), Set(quote.requestIDs))
+        let final = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(final, .available(microdollars: remaining - retry.microdollars, history: .init(attempts: Set(quote.requestIDs))))
+        let cold = try await PremiumSessionAudio(downloads: store).replay(quote)
+        XCTAssertEqual(cold?.clips.count, 2)
+    }
+
+    @MainActor func testKnownStorageConflictPreventsChargesAndStillAllowsTemporaryPlayback() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let folder = root.appending(path: "Downloads"), store = PremiumDownloads(directory: folder)
+        try await store.setRetention(true)
+        let session = PremiumSessionAudio(downloads: store), edition = book([String(repeating: "A", count: 1_200), "Two"])
+        let quote = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        let selection = await session.generationSave(for: quote)
+        let saving = try XCTUnwrap(selection), before = try Data(contentsOf: ledger)
+        let payload = try response(NarrationFixtureAudio.wave())
+        func expectNoDispatch() async throws {
+            do {
+                _ = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                             saving: saving, checkAuthorization: {}) { _ in
+                    XCTFail("Charged despite a known storage conflict")
+                    return Task { payload }
+                }
+                XCTFail("Expected storage conflict")
+            } catch PremiumReservationError.storage {
+                XCTAssertEqual(try Data(contentsOf: ledger), before)
+            }
+        }
+        try Data("conflict".utf8).write(to: folder)
+        try await expectNoDispatch()
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let conflict = folder.appending(path: quote.requestIDs[1])
+        let destination = root.appending(path: "absent")
+        try FileManager.default.createSymbolicLink(at: conflict, withDestinationURL: destination)
+        try await expectNoDispatch()
+        let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: edition, ledger: ledger, cache: session,
+                                                               checkAuthorization: {}) { _ in Task { payload } }
+        XCTAssertEqual(chapter.clips.count, 2)
+        let saved = try await store.clips()
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: conflict.path), destination.path)
+        try FileManager.default.removeItem(at: conflict)
+        let ready = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        let restored = try await session.storageApproval(for: ready)
+        try await session.save(XCTUnwrap(restored))
+        let repaired = try await store.clips()
+        XCTAssertEqual(Set(repaired.map(\.id)), Set(quote.requestIDs))
+    }
+
     @MainActor func testPlayingSavedAudioChangesWhichDownloadIsEvicted() async throws {
         let root = try directory().resolvingSymlinksInPath(), folder = root.appending(path: "Downloads")
         let ledger = root.appending(path: "authorization.json"), wave = NarrationFixtureAudio.wave()
@@ -509,8 +607,10 @@ final class PremiumNarrationClipTests: XCTestCase {
     }
 
     @MainActor func testRetryChargesOnlyMissingAudioAndAssemblesTheWholeChapter() async throws {
-        let root = try directory(), ledger = root.appending(path: "ledger")
-        let workspace = PremiumAudioWorkspace(temporaryRoot: root), cache = PremiumSessionAudio()
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let store = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        try await store.setRetention(true)
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root), cache = PremiumSessionAudio(downloads: store)
         let edition = book([String(repeating: "A", count: 1_200), "Two"])
         let quote = try await cache.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
         let payload = try response(NarrationFixtureAudio.wave())
@@ -533,13 +633,18 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(retry.microdollars, 120)
         let files = try await cache.verifiedClips(for: retry)
         let first = try XCTUnwrap(files[quote.requestIDs[0]])
+        let beforeRetry = try await store.clips()
+        XCTAssertTrue(beforeRetry.isEmpty)
+        let saving = await cache.generationSave(for: retry)
         let chapter = try await PremiumGeneratedChapter.generate(approved: retry, edition: edition, ledger: ledger,
-                                                                 workspace: workspace, cache: cache, checkAuthorization: {}) { chunk in
+                                                                 workspace: workspace, cache: cache, saving: try XCTUnwrap(saving), checkAuthorization: {}) { chunk in
             XCTAssertEqual(chunk.text, "Two")
             return Task { payload }
         }
         XCTAssertEqual(chapter.clips.first?.url, first.clip.url)
         XCTAssertEqual(chapter.clips.flatMap { $0.timings.map(\.passage) }, [0, 1])
+        let saved = try await store.clips()
+        XCTAssertEqual(Set(saved.map(\.id)), Set(quote.requestIDs))
         let balance = await PremiumLocalBudget.read(from: ledger)
         XCTAssertEqual(balance, .available(microdollars: remaining - 120, history: .init(attempts: Set(quote.requestIDs))))
     }

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// Verified clips remain available for the session, including after a later request fails.
@@ -75,6 +76,16 @@ final class PremiumSessionAudio {
         guard quote.missingIndices.isEmpty else { return nil }
         let keys = Set(files.map(\.requestID)).intersection(quote.requestIDs)
         return try await downloads?.storageApproval(for: quote, sessionKeys: keys)
+    }
+
+    func generationSave(for quote: PremiumChapterQuote) async -> PremiumDownloads.GenerationSave? {
+        await downloads?.generationSave(for: quote)
+    }
+
+    func storage(for approval: PremiumDownloads.GenerationSave, quote: PremiumChapterQuote, ledger: URL) async throws -> PremiumDownloads {
+        guard let downloads else { throw PremiumReservationError.storage }
+        try await downloads.validate(approval, for: quote, ledgerURL: ledger)
+        return downloads
     }
 
     func save(_ approval: PremiumDownloads.ChapterSave) async throws {

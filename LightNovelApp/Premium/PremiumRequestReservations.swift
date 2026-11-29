@@ -21,6 +21,8 @@ actor PremiumRequestReservations {
     func submit<Response: Sendable>(
         approved: PremiumChapterQuote, edition: Edition, ledger: URL, pinned: [String: Response] = [:],
         checkAuthorization: @MainActor @Sendable () throws -> Void,
+        checkStorage: (@Sendable () async throws -> Void)? = nil,
+        didPrepare: (@Sendable (PremiumChapterQuote.Chunk, Response) async throws -> Void)? = nil,
         startDispatch: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Response, Error>
     ) async throws -> [Response] {
         guard ledger.isFileURL else { throw PremiumReservationError.storage }
@@ -48,7 +50,9 @@ actor PremiumRequestReservations {
         for (chunk, id) in zip(approved.chunks, requestIDs) {
             try Task.checkCancellation()
             try await checkAuthorization()
+            try await checkStorage?()
             if let hit = pinned[id] {
+                try await didPrepare?(chunk, hit)
                 responses.append(hit)
                 continue
             }
@@ -65,14 +69,14 @@ actor PremiumRequestReservations {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
                 throw error
             }
+            let response: Response
             do {
-                let response = try await withTaskCancellationHandler {
+                response = try await withTaskCancellationHandler {
                     try await operation.value
                 } onCancel: {
                     operation.cancel()
                 }
                 guard !operation.isCancelled else { throw CancellationError() }
-                responses.append(response)
             } catch let rejection as PremiumDispatchError where !Task.isCancelled && !operation.isCancelled {
                 _ = try update(file, expected: snapshot, requestID: id, cost: cost, reserving: false)
                 throw rejection
@@ -82,6 +86,8 @@ actor PremiumRequestReservations {
                 throw error
             }
             try Task.checkCancellation()
+            try await didPrepare?(chunk, response)
+            responses.append(response)
         }
         return responses
     }

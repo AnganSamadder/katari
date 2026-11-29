@@ -4,6 +4,7 @@ import Foundation
 /// Local audio for exercising explicit chapter approval in QA builds.
 enum PremiumTestNarration {
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
+                                     saving: PremiumDownloads.GenerationSave? = nil,
                                      didStart: @escaping @MainActor @Sendable () -> Void,
                                      checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         guard CommandLine.arguments.contains("--premium-qa"), PremiumEnvironment.budgetURL.isFileURL else {
@@ -11,7 +12,7 @@ enum PremiumTestNarration {
         }
         return try await connection.duringNarration {
             try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: PremiumEnvironment.budgetURL,
-                                                       cache: connection.sessionAudio, checkAuthorization: checkSelection) { chunk in
+                                                       cache: connection.sessionAudio, saving: saving, checkAuthorization: checkSelection) { chunk in
                 didStart()
                 return Task {
                     if CommandLine.arguments.contains("--qa-reject-second-narration"), approved.cachedRequestIDs.isEmpty,

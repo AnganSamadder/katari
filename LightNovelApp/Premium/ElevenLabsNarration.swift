@@ -68,6 +68,7 @@ struct ElevenLabsNarration {
     private init() {}
 
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition,
+                                    saving: PremiumDownloads.GenerationSave? = nil,
                                     didStart: @escaping @MainActor @Sendable () -> Void = {},
                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         // The environment is disabled for test runners and synthetic launches in Release.
@@ -87,13 +88,14 @@ struct ElevenLabsNarration {
         guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
         return try await Self().generate(approved: approved, edition: edition, connection: connection,
                                          ledger: PremiumEnvironment.budgetURL, keyWithConsent: vault.authorizedNarrationKey,
-                                         isOffline: { monitor.currentPath.status == .unsatisfied }, didStart: didStart, checkSelection: checkSelection)
+                                         isOffline: { monitor.currentPath.status == .unsatisfied }, saving: saving, didStart: didStart, checkSelection: checkSelection)
     }
     #endif
 
     @MainActor func generate(approved: PremiumChapterQuote, edition: Edition, connection: PremiumConnection,
                              ledger: URL, keyWithConsent: @escaping @MainActor @Sendable () throws -> String,
                              isOffline: @escaping @MainActor @Sendable () -> Bool,
+                             saving: PremiumDownloads.GenerationSave? = nil,
                              didStart: @escaping @MainActor @Sendable () -> Void = {},
                              checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         try checkSelection()
@@ -105,7 +107,7 @@ struct ElevenLabsNarration {
         do {
             return try await connection.duringNarration { [self] in
                 return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
-                                                              cache: connection.sessionAudio, checkAuthorization: {
+                                                              cache: connection.sessionAudio, saving: saving, checkAuthorization: {
                     try checkSelection()
                     guard connection.authorizationRevision == revision, connection.status == .connected,
                           connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
