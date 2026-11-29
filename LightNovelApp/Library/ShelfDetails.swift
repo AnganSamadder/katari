@@ -36,10 +36,12 @@ struct BookDetails: View {
                 }
                 if !edition.passages.isEmpty {
                     Section("Voice") {
-                        Picker("Reading voice", selection: Binding(get: { store.voice(in: edition) }, set: applyVoice)) {
+                        Picker("Reading voice", selection: Binding(get: { store.voice(in: edition) }, set: selectVoice)) {
                             Text("Device default").tag(nil as String?)
                             ForEach(voices, id: \.identifier) { voice in
-                                Text("\(voice.name) · \(voice.language)").tag(Optional(voice.identifier))
+                                Text("\(voice.name) · \(voice.language)")
+                                    .accessibilityIdentifier("details.voice.choice." + voice.identifier)
+                                    .tag(Optional(voice.identifier))
                             }
                             if let saved = store.voice(in: edition), !voices.contains(where: { $0.identifier == saved }) {
                                 Text("Saved voice unavailable").tag(Optional(saved))
@@ -95,6 +97,18 @@ struct BookDetails: View {
                 Text(error ?? store.message ?? "")
             }
         }
+    }
+
+    private func selectVoice(_ id: String?) {
+        guard id != store.voice(in: edition) else { return }
+        if let id {
+            refreshVoices()
+            guard voices.contains(where: { $0.identifier == id }) else {
+                error = "This voice is no longer available. Choose another reading voice."
+                return
+            }
+        }
+        applyVoice(id)
     }
 
     private func refreshVoices() {

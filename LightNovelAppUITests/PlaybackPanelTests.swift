@@ -1,9 +1,8 @@
-import AVFoundation
 import ReadiumZIPFoundation
 import XCTest
 
 final class PlaybackPanelTests: XCTestCase {
-    @MainActor func testBookDetailsVoicePersistsAndMatchesListen() throws {
+    @MainActor func testBookDetailsVoicePersistsAndMatchesListen() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -14,8 +13,6 @@ final class PlaybackPanelTests: XCTestCase {
         done.tap()
         let book = app.buttons["shelf.book-details"]
         let picker = app.buttons["details.voice"]
-        let preferred = try XCTUnwrap(AVSpeechSynthesisVoice(language: "en"))
-        let option = app.buttons["\(preferred.name) · \(preferred.language)"]
         func openVoiceMenu() {
             if !picker.isHittable { app.swipeUp() }
             XCTAssertTrue(picker.isHittable)
@@ -25,7 +22,12 @@ final class PlaybackPanelTests: XCTestCase {
         openVoiceMenu()
         let deviceDefault = app.buttons["Device default"]
         XCTAssertTrue(deviceDefault.isSelected)
-        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        let prefix = "details.voice.choice."
+        let choices = NSPredicate(format: "identifier BEGINSWITH %@", prefix)
+        let first = app.buttons.matching(choices).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let option = app.buttons[first.identifier]
+        let voiceID = String(first.identifier.dropFirst(prefix.count))
         option.tap()
         app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
 
@@ -45,7 +47,7 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
         app.buttons["Device voice"].tap()
-        XCTAssertTrue(app.buttons["voice.choice." + preferred.identifier].isSelected)
+        XCTAssertTrue(app.buttons["voice.choice." + voiceID].isSelected)
         app.buttons["voice.default"].tap()
         app.buttons["Apply"].tap()
         app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
