@@ -1011,10 +1011,15 @@ final class EPUBReaderTests: XCTestCase {
         let follow = app.buttons["reader.follow"]
         XCTAssertEqual(follow.label, "Following audio")
         let previous = app.buttons["Previous passage"]
-        while previous.isEnabled { previous.tap() }
         let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
+        options.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
         app.buttons["Next passage"].tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        let spoken = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 2 stands")).firstMatch
+        XCTAssertTrue(spoken.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(position.label.hasPrefix("Passage 2 of "))
         XCTAssertEqual(app.staticTexts["reader.narrationPassage"].value as? String, position.label)
         options.tap()
