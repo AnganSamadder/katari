@@ -1668,3 +1668,43 @@ extension EPUBImportTests {
         XCTAssertEqual(book.returnPosition, sea)
     }
 }
+
+extension EPUBImportTests {
+    @MainActor func testRestoringAnEdgeSentenceLeavesTheNextBrowseInControl() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+        let navigation = EPUBTestNavigation()
+        web.navigationDelegate = navigation
+        web.loadHTMLString("""
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>:root { --katari-passage-ready: 1 } body, p { margin: 0 } .space { block-size: 1200px }</style></head>
+            <body><p id="first">First.</p><div class="space"></div><p id="middle">Middle.</p>
+            <div class="space"></div><p id="last">Last.</p></body></html>
+            """, baseURL: nil)
+        await fulfillment(of: [navigation.ready], timeout: 10)
+        _ = try await web.evaluateJavaScript("""
+            window.readium = {link: {href: 'chapter.xhtml'}};
+            window.moves = 0;
+            const scroll = window.scrollBy.bind(window);
+            window.scrollBy = (...args) => { moves++; scroll(...args); };
+            true
+            """)
+        for mode in ["vertical-rl", "vertical-lr", "horizontal-tb"] {
+            _ = try await web.evaluateJavaScript("document.documentElement.style.writingMode = '\(mode)'")
+            for id in ["first", "last", "middle"] {
+                // Start with the edge sentence on screen. The middle sentence must still be sought from the end.
+                if id != "middle" {
+                    _ = try await web.evaluateJavaScript("document.getElementById('\(id)').scrollIntoView({block:'nearest'})")
+                }
+                let quote = id.capitalized + "."
+                let anchor = BookAnchor(editionID: "book", href: "chapter.xhtml", spineIndex: 0, selector: "#" + id,
+                                        offset: 0, length: quote.utf16.count, quote: quote)
+                _ = try await web.evaluateJavaScript("moves = 0")
+                let script = try SavedPassage.script(for: anchor)
+                let restored = try await web.evaluateJavaScript(script)
+                XCTAssertEqual(restored as? Bool, true, "\(mode) \(id)")
+                let count = try await web.evaluateJavaScript("moves")
+                XCTAssertEqual(count as? Int, id == "middle" ? 1 : 0, "\(mode) \(id)")
+            }
+        }
+    }
+}
