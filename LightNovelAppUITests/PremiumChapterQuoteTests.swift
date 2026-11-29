@@ -115,7 +115,9 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
             XCTAssertEqual(approve.label, label)
             approve.tap()
         }
-        XCTAssertTrue(app.staticTexts["Characters to send: 1204"].waitForExistence(timeout: 15))
+        let characters = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Characters to send:")).firstMatch
+        XCTAssertTrue(characters.waitForExistence(timeout: 15))
+        XCTAssertEqual(characters.label.filter(\.isNumber), "1204", characters.label)
         tapApproval("Approve and play chapter")
         let rejection = app.staticTexts["premium.status"]
         XCTAssertTrue(rejection.waitForExistence(timeout: 15))
