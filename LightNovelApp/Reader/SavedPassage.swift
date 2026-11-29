@@ -6,6 +6,7 @@ enum SavedPassage {
     // Readium installs decoration styles after its initial chapter scroll has finished.
     static let stylesheet = """
         :root { --katari-passage-ready: 1; }
+        html.katari-text-only body :is(img, svg, picture, video, canvas, [data-katari-svg-fallback]) { display: none !important; }
         /* Scale glyphs, including publisher-sized spans, without scaling images or replacing the book's type hierarchy. */
         :root:root[style*="--USER__fontSize"] {
           font-size: 100% !important;
