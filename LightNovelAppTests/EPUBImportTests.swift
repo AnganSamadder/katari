@@ -1900,6 +1900,9 @@ extension EPUBImportTests {
                      return r && r.top < innerHeight && r.bottom > 0 ? window.readium.link.href : ''; })()
             """).get() as? String
         XCTAssertEqual(shown, plate.figureHref)
+        // The companion stays open. Repeating the action on an aligned figure must keep the first return.
+        await book.openFigure(plate, in: edition, store: store)
+        XCTAssertNil(book.notice)
         XCTAssertEqual(store.position(in: edition), start)
         await book.jumpBack(in: edition, store: store)
         XCTAssertNil(book.notice)
