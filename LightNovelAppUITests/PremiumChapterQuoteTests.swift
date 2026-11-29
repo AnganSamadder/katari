@@ -76,6 +76,48 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         app.navigationBars["Settings"].buttons["Done"].tap()
     }
 
+    @MainActor func testBackgroundStopsSubmittedChapterWithoutOfferingAnotherCharge() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library", "--premium-qa", "--qa-delay-narration-response"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        let demo = app.buttons["shelf.demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        configureVoice(in: app)
+        app.buttons["shelf.read"].tap()
+        let menu = app.buttons["reader.chapters"]
+        XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        menu.tap()
+        app.buttons["Premium voice"].tap()
+        let list = app.collectionViews["premium.chapterEstimate"]
+        let approve = app.buttons["premium.approve"]
+        XCTAssertTrue(app.staticTexts["The last crossing"].waitForExistence(timeout: 15))
+        for _ in 0..<3 where !approve.isHittable { list.swipeUp() }
+        approve.tap()
+        let submitted = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Preparing request 1 of 1")).firstMatch
+        XCTAssertTrue(submitted.waitForExistence(timeout: 10))
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        let stopped = app.staticTexts["premium.status"]
+        for _ in 0..<3 where !stopped.exists { list.swipeUp() }
+        XCTAssertTrue(stopped.waitForExistence(timeout: 5))
+        XCTAssertTrue(stopped.label.contains("stopped"), stopped.label)
+        let recorded = app.staticTexts["premium.recordedAttempt"]
+        for _ in 0..<3 where !recorded.isHittable { list.swipeDown() }
+        XCTAssertTrue(recorded.exists)
+        for _ in 0..<3 where !stopped.isHittable { list.swipeUp() }
+        XCTAssertFalse(approve.exists)
+        app.navigationBars["Premium voice"].buttons["Done"].tap()
+        XCTAssertNotEqual(app.buttons["reader.toggle"].label, "Pause")
+    }
+
     @MainActor func testApproveOnlyRemainingRequestAfterPartialRejection() async throws {
         continueAfterFailure = false
         let app = XCUIApplication()

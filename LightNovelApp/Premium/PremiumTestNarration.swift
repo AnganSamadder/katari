@@ -16,6 +16,9 @@ enum PremiumTestNarration {
                 return Task {
                     if CommandLine.arguments.contains("--qa-reject-second-narration"), approved.cachedRequestIDs.isEmpty,
                        approved.chunks.dropFirst().first == chunk { throw PremiumDispatchError.quotaLimited }
+                    if CommandLine.arguments.contains("--qa-delay-narration-response") {
+                        try await Task.sleep(for: .seconds(30))
+                    }
                     return try await response(for: chunk)
                 }
             }
