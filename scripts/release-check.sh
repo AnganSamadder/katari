@@ -60,6 +60,7 @@ for name in ("Assets.car", "LanternFerry.epub", "LanternFerryJA.epub", "PrivacyI
 # controls specific to the fixture implementations instead.
 qa_controls = (
     b"UITestLibrary",
+    b"--qa-unresolved-bookmark",
     b"KATARI_QA_NARRATION_RUN",
     b"KATARI_QA_BUDGET_JSON",
     b"--qa-delay-narration-response",

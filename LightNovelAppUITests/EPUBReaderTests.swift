@@ -2,6 +2,70 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class EPUBReaderTests: XCTestCase {
+    #if READER_QA && targetEnvironment(simulator)
+    @MainActor func testRecoveringBookmarkOpensChosenChapterAndRestoresItAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let imported = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 15))
+        imported.tap()
+        app.terminate()
+        app.launchArguments = ["--qa-library", "--qa-unresolved-bookmark"]
+        app.launch()
+        let read = app.buttons["shelf.read"]
+        XCTAssertTrue(read.waitForExistence(timeout: 15))
+        read.tap()
+
+        let opening = "A folded ticket lay beneath the lantern."
+        let target = "In the morning, Mira unfolded the ticket."
+        let menu = app.buttons["reader.chapters"]
+        let bookmarks = app.navigationBars["Bookmarks"]
+        let recovery = app.navigationBars["Recover passage"]
+        let lost = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recover saved bookmark")).firstMatch
+        func openBookmarks() {
+            XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+            menu.tap()
+            app.buttons["Bookmarks"].tap()
+            XCTAssertTrue(bookmarks.waitForExistence(timeout: 8))
+        }
+        openBookmarks()
+        lost.tap()
+        recovery.buttons["Cancel"].tap()
+        XCTAssertTrue(recovery.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(lost.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.cells.staticTexts[opening].exists)
+        bookmarks.buttons["Done"].tap()
+        XCTAssertTrue(bookmarks.waitForNonExistence(timeout: 8))
+        let openingPage = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", opening)).firstMatch
+        XCTAssertTrue(openingPage.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        openBookmarks()
+        lost.tap()
+        app.buttons["The morning ticket"].tap()
+        XCTAssertTrue(recovery.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(bookmarks.waitForNonExistence(timeout: 8))
+        let page = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", target)).firstMatch
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["Done"].tap()
+        let saved = app.staticTexts["shelf.savedPassage"]
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: target, timeout: 10))
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: target, timeout: 15))
+        read.tap()
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        openBookmarks()
+        let repaired = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                         "bookmarks.passage.", target)).firstMatch
+        XCTAssertTrue(repaired.waitForExistence(timeout: 8))
+        XCTAssertFalse(lost.exists)
+    }
+    #endif
+
     @MainActor func testReadAndBrowseWithoutMovingNarration() {
         checkReader(demo: "shelf.demo", opening: "A folded ticket lay beneath the lantern.",
                     chapter: "The morning ticket", passage: "In the morning, Mira unfolded the ticket.")
