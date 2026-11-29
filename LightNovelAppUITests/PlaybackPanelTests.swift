@@ -2,6 +2,61 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class PlaybackPanelTests: XCTestCase {
+    @MainActor func testBookDetailsVoicePersistsAndMatchesListen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.buttons["shelf.demo"].tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        let book = app.buttons["shelf.book-details"]
+        let picker = app.buttons["details.voice"]
+        func openVoiceMenu() {
+            if !picker.isHittable { app.swipeUp() }
+            XCTAssertTrue(picker.isHittable)
+            picker.tap()
+        }
+        book.tap()
+        openVoiceMenu()
+        let deviceDefault = app.buttons["Device default"]
+        XCTAssertTrue(deviceDefault.isSelected)
+        let prefix = "details.voice.choice."
+        let choices = NSPredicate(format: "identifier BEGINSWITH %@", prefix)
+        let first = app.buttons.matching(choices).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let option = app.buttons[first.identifier]
+        let voiceID = String(first.identifier.dropFirst(prefix.count))
+        option.tap()
+        app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        book.tap()
+        openVoiceMenu()
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        XCTAssertTrue(option.isSelected)
+        option.tap()
+        let listen = app.buttons["details.listen"]
+        if !listen.isHittable { app.swipeDown() }
+        listen.tap()
+        let toggle = app.buttons["player.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        app.buttons["Device voice"].tap()
+        XCTAssertTrue(app.buttons["voice.choice." + voiceID].isSelected)
+        app.buttons["voice.default"].tap()
+        app.buttons["Apply"].tap()
+        app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+        book.tap()
+        openVoiceMenu()
+        XCTAssertTrue(deviceDefault.isSelected)
+        XCTAssertFalse(option.isSelected)
+    }
+
     @MainActor func testDeviceVoiceAppliesOnlyConfirmedChoicesAndRestoresThem() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -13,6 +13,11 @@ final class BookPlaybackSession {
         return player
     }
 
+    func setBookVoice(_ id: String?, for edition: Edition, store: LibraryStore) {
+        guard store.voice(in: edition) != id, store.setVoice(id, in: edition) else { return }
+        existingPlayer(for: edition)?.didApplyVoice(preferenceChanged: true)
+    }
+
     func prepare(_ edition: Edition, store: LibraryStore, privateLockScreen: Bool) -> PlaybackCoordinator {
         if let existing = existingPlayer(for: edition) { return existing }
         close()
@@ -118,6 +123,14 @@ final class PlaybackCoordinator {
         let code = language.replacingOccurrences(of: "_", with: "-").lowercased().split(separator: "-").first
         return AVSpeechSynthesisVoice.speechVoices().filter {
             $0.language.lowercased().split(separator: "-").first == code
+        }
+    }
+
+    static func voiceChoices(language: String) -> [AVSpeechSynthesisVoice] {
+        let preferred = AVSpeechSynthesisVoice(language: language.replacingOccurrences(of: "_", with: "-"))?.identifier
+        return compatibleVoices(language: language).sorted {
+            if ($0.identifier == preferred) != ($1.identifier == preferred) { return $0.identifier == preferred }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
     }
 

@@ -87,6 +87,58 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testBookVoiceUpdatesOnlyItsExistingPlayerAfterSave() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var rejectNextSave = false
+        let store = try LibraryStore(root: root, saveContext: { context in
+            if rejectNextSave {
+                rejectNextSave = false
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try context.save()
+        }) { source, stage in
+            var edition = try await Self.prepare(source, stage)
+            edition.language = "qaa"
+            return edition
+        }
+        let ferry = try await store.importBook(source("Ferry")).edition
+        let harbor = try await store.importBook(source("Harbor")).edition
+        let session = BookPlaybackSession()
+        defer { session.close() }
+
+        session.setBookVoice("former-voice", for: ferry, store: store)
+        XCTAssertNil(session.player)
+        let player = session.prepare(ferry, store: store, privateLockScreen: true)
+        XCTAssertTrue(player.seek(to: 1))
+        player.setSleep(minutes: 5)
+        let timer = player.sleepTimer
+        player.play()
+        XCTAssertTrue(player.needsDeviceVoice, "The fixture language has no installed voice")
+
+        session.setBookVoice("harbor-voice", for: harbor, store: store)
+        session.setBookVoice("former-voice", for: ferry, store: store)
+        XCTAssertTrue(session.player === player)
+        XCTAssertTrue(player.needsDeviceVoice)
+        rejectNextSave = true
+        session.setBookVoice(nil, for: ferry, store: store)
+        XCTAssertFalse(rejectNextSave)
+        XCTAssertEqual(store.voice(in: ferry), "former-voice")
+        XCTAssertTrue(player.needsDeviceVoice)
+
+        session.setBookVoice(nil, for: ferry, store: store)
+        XCTAssertFalse(player.needsDeviceVoice)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(player.sleepTimer, timer)
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertNil(reopened.voice(in: ferry))
+        XCTAssertEqual(reopened.voice(in: harbor), "harbor-voice")
+        XCTAssertEqual(reopened.position(in: ferry), 1)
+        XCTAssertEqual(reopened.position(in: harbor), 0)
+    }
+
+    @MainActor
     func testShelfPreviewUsesTheCurrentBookOrCommittedProgress() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

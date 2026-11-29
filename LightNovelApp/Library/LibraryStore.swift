@@ -295,9 +295,11 @@ final class LibraryStore {
 
     func voice(in edition: Edition) -> String? { books[edition.id]?.voice }
 
-    func setVoice(_ value: String?, in edition: Edition) {
-        guard let book = books[edition.id], book.voice != value else { return }
-        change { book.voice = value }
+    @discardableResult
+    func setVoice(_ value: String?, in edition: Edition) -> Bool {
+        guard let book = books[edition.id] else { return false }
+        guard book.voice != value else { return true }
+        return change { book.voice = value }
     }
 
     func markOpened(_ edition: Edition) {

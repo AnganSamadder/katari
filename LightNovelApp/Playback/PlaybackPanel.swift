@@ -255,8 +255,7 @@ struct VoiceSelection: View {
                         refreshVoices()
                         guard !voices.isEmpty, selectionAvailable else { return }
                         let previous = store.voice(in: player.edition)
-                        store.setVoice(selection, in: player.edition)
-                        guard store.voice(in: player.edition) == selection else {
+                        guard store.setVoice(selection, in: player.edition) else {
                             saveFailed = true
                             return
                         }
@@ -280,11 +279,7 @@ struct VoiceSelection: View {
     }
 
     private func refreshVoices() {
-        let preferred = AVSpeechSynthesisVoice(language: language.replacingOccurrences(of: "_", with: "-"))?.identifier
-        voices = PlaybackCoordinator.compatibleVoices(language: language).sorted {
-            if ($0.identifier == preferred) != ($1.identifier == preferred) { return $0.identifier == preferred }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
+        voices = PlaybackCoordinator.voiceChoices(language: language)
         if let id = player.previewVoiceID, !voices.contains(where: { $0.identifier == id }) {
             player.stopVoicePreview()
         }
