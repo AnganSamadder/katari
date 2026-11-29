@@ -19,6 +19,8 @@ struct EPUBReader: View {
 
     @State private var book: ReaderBook
     private var preferences = ReadingPreferences()
+    @ScaledMetric(relativeTo: .body) private var systemTextScale = 1.0
+    private var pageFontSize: Double { ReaderTextSetting.size.normalized(preferences.fontScale) * systemTextScale }
     @AppStorage("audio.private") private var privateLockScreen = true
     private enum PassageList: String, Identifiable {
         case bookmarks, find
@@ -365,7 +367,11 @@ struct EPUBReader: View {
                 ReaderTextSheet(setting: setting, step: setting.step(for: preference.wrappedValue)) { value in
                     guard value != preference.wrappedValue else { return }
                     preference.wrappedValue = value
-                    await book.applyTextSetting(setting, value: value, in: edition)
+                    if setting == .size {
+                        await book.updateFontSize(pageFontSize, in: edition)?.value
+                    } else {
+                        await book.applyTextSetting(setting, value: value, in: edition)
+                    }
                 }
             case .typeface:
                 ReaderTypefaceSheet(publisherFont: preferences.publisherFont) { choice in
@@ -427,9 +433,12 @@ struct EPUBReader: View {
             guard book.navigator == nil else { return }
             if mode == .artOnly { book.suspendPageFollow() }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
-                                         position: openingPosition, fontScale: preferences.fontScale, lineSpacing: preferences.lineSpacing,
+                                         position: openingPosition, fontSize: pageFontSize, lineSpacing: preferences.lineSpacing,
                                          pageMargins: preferences.pageMargins, publisherFont: preferences.publisherFont, textOnly: textOnly)
             if opened { store.markOpened(edition) }
+        }
+        .onChange(of: canBrowse ? pageFontSize : nil) { _, size in
+            if let size { book.updateFontSize(size, in: edition) }
         }
         .onChange(of: preferences.layoutPreference) { companion.restoreDefaults() }
         .onChange(of: preferences.automaticallyFollowsAudio, initial: true) { _, enabled in
@@ -979,6 +988,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     var notice: String?
     private let pageMedia = ReaderPageMedia()
     private var rules: WKContentRuleList?
+    @ObservationIgnored private var fontSizeUpdate: Task<Void, Never>?
     private var openingAnchor: BookAnchor?
     private var restoration: Task<Void, Never>?
 
@@ -988,6 +998,9 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func close() {
+        fontSizeUpdate?.cancel()
+        fontSizeUpdate = nil
+        changingChapter = false
         sizeTransition = nil
         suspendedPageFollow = nil
         restoringFollowAttachment = nil
@@ -1019,6 +1032,25 @@ final class ReaderBook: EPUBNavigatorDelegate {
         preferences.backgroundColor = background
         preferences.textColor = text
         navigator?.submitPreferences(preferences)
+    }
+
+    // Keep navigation out of the anchored reflow. When it finishes, the view reconciles
+    // the latest system size and reader percentage, including edits received mid-reflow.
+    @discardableResult
+    func updateFontSize(_ size: Double, in edition: Edition) -> Task<Void, Never>? {
+        if let fontSizeUpdate { return fontSizeUpdate }
+        guard ready, !changingChapter, !savingPlace, let reader = navigator, preferences.fontSize != size else { return nil }
+        changingChapter = true
+        let task = Task { @MainActor in
+            guard navigator === reader, !Task.isCancelled else { return }
+            await applyTextSetting(.size, value: size, in: edition)
+            if navigator === reader {
+                fontSizeUpdate = nil
+                changingChapter = false
+            }
+        }
+        fontSizeUpdate = task
+        return task
     }
 
     func applyTextSetting(_ setting: ReaderTextSetting, value: Double, in edition: Edition) async {
@@ -1132,7 +1164,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         if navigator === reader, wasFollowing { followAudio() }
     }
 
-    func open(edition: Edition, files: EditionFiles, position: Int, fontScale: Double = 1.0,
+    func open(edition: Edition, files: EditionFiles, position: Int, fontSize: Double = 1.0,
               lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true,
               textOnly: Bool = false) async -> Bool {
         openFailed = false
@@ -1161,7 +1193,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             templates["katari-current"] = HTMLDecorationTemplate(layout: .boxes, element: "<span/>",
                                                                    stylesheet: SavedPassage.stylesheet)
             preferences.fontFamily = publisherFont ? nil : .serif
-            preferences.fontSize = ReaderTextSetting.size.normalized(fontScale)
+            preferences.fontSize = fontSize
             preferences.lineHeight = ReaderTextSetting.lineSpacing.normalized(lineSpacing)
             preferences.pageMargins = ReaderTextSetting.pageMargins.normalized(pageMargins) / Self.pageGutter
             let configuration = EPUBNavigatorViewController.Configuration(

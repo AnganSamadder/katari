@@ -468,6 +468,15 @@ extension EPUBImportTests {
 
 extension EPUBImportTests {
     @MainActor
+    private func readerPane(in controller: UIViewController) -> UIView? {
+        if let pane = controller as? ReaderPageController { return pane.viewIfLoaded }
+        for child in controller.children {
+            if let pane = readerPane(in: child) { return pane }
+        }
+        return nil
+    }
+
+    @MainActor
     func testReaderThemeChangesRenderedColorsWithSystemAndKeepsTextSize() async throws {
         let store = try LibraryStore(root: staging(), importer: EPUBImporter())
         let html = """
@@ -493,18 +502,11 @@ extension EPUBImportTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
+        window.traitOverrides.preferredContentSizeCategory = .large
         let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: 0, mode: .constant(.illustrated)))
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
-
-        func readerPane(in controller: UIViewController) -> UIView? {
-            if let pane = controller as? ReaderPageController { return pane.viewIfLoaded }
-            for child in controller.children {
-                if let pane = readerPane(in: child) { return pane }
-            }
-            return nil
-        }
 
         func expectPage(_ surface: String, _ ink: String, file: StaticString = #filePath, line: UInt = #line) async throws {
             let expected = [surface, ink, "underline", "130%", "32px", "32px", "serif"]
@@ -536,6 +538,86 @@ extension EPUBImportTests {
         window.overrideUserInterfaceStyle = .light
         defaults.set("ink", forKey: "reading.theme")
         try await expectPage("rgb(23, 27, 37)", "rgb(242, 236, 226)")
+    }
+
+    @MainActor
+    func testSystemTextSizeReflowsPublisherGlyphsAndKeepsTheReaderPercentage() async throws {
+        let store = try LibraryStore(root: staging(), importer: EPUBImporter())
+        let lines = (1...80).map { "<p id='line-\($0)' style='font-size:18px'>The ferry arrived at landing \($0).</p>" }.joined()
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data("<html><body>\(lines)</body></html>".utf8)])
+        let edition = try await store.importBook(source).edition
+        let saved = try XCTUnwrap(edition.passages.firstIndex { $0.anchor.selector == "#line-40" })
+        XCTAssertTrue(store.setPosition(saved, in: edition))
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "reading.scale")
+        defaults.set(1.6, forKey: "reading.scale")
+        defer { defaults.set(previous, forKey: "reading.scale") }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        let host = UIHostingController(rootView: EPUBReader(edition: edition, store: store, openingPosition: saved, mode: .constant(.illustrated)))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        // Read the glyph geometry after both WebKit and its native scrolling viewport settle.
+        var inspectedAnchor = edition.passages[saved].anchor
+        func glyphWidth(where accepts: (Double) -> Bool, line: UInt = #line) async throws -> Double {
+            var previous: [Double]?
+            var confirmations = 0
+            let deadline = ContinuousClock.now + .seconds(12)
+            repeat {
+                if let pane = readerPane(in: host), let page = VisiblePassage.settledPage(in: pane),
+                   let metrics = try? await page.evaluateJavaScript("""
+                       (() => {
+                           const node = document.querySelector("\(inspectedAnchor.selector)")?.firstChild;
+                           if (!node) return null;
+                           const range = new Range();
+                           range.setStart(node, \(inspectedAnchor.offset)); range.setEnd(node, \(inspectedAnchor.offset + 1));
+                           const r = range.getBoundingClientRect();
+                           // Measure the same letter regardless of which glyph marks the reading position.
+                           range.setStart(node, 0); range.setEnd(node, 1);
+                           return [range.getBoundingClientRect().width, r.top, r.bottom, innerHeight, scrollY];
+                       })()
+                       """) as? [Double], metrics.count == 5 {
+                    let visible = metrics[2] > 0 && metrics[1] < metrics[3]
+                    confirmations = visible && accepts(metrics[0]) && previous == metrics ? confirmations + 1 : 0
+                    if confirmations >= 4 { return metrics[0] }
+                    previous = metrics
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected visible, settled glyph geometry for \(inspectedAnchor.selector) at \(inspectedAnchor.offset); last sample \(String(describing: previous))", line: line)
+            throw CocoaError(.coderReadCorrupt)
+        }
+
+        let largeAtOpen = try await glyphWidth { $0 > 0 }
+        window.traitOverrides.preferredContentSizeCategory = .large
+        let ordinary = try await glyphWidth { $0 < largeAtOpen / 1.5 }
+        XCTAssertEqual(defaults.double(forKey: "reading.scale"), 1.6)
+        // Browse away from the saved narration position before resizing again.
+        let pane = try XCTUnwrap(readerPane(in: host))
+        let page = try XCTUnwrap(VisiblePassage.settledPage(in: pane))
+        _ = try await page.evaluateJavaScript("document.querySelector('#line-60').scrollIntoView({block:'center', behavior:'instant'})")
+        inspectedAnchor = try XCTUnwrap(edition.passages.first { $0.anchor.selector == "#line-60" }?.anchor)
+        _ = try await glyphWidth { abs($0 - ordinary) < 1 }
+        let passage = try await VisiblePassage.sample(in: page)
+        inspectedAnchor = try XCTUnwrap(passage.characterAnchor(in: edition))
+        XCTAssertNotEqual(inspectedAnchor.selector, edition.passages[saved].anchor.selector)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        _ = try await glyphWidth { abs($0 - largeAtOpen) < 1 }
+        // The saved reader percentage composes with the system size, including above 260% effective.
+        let enlargedPassage = try await VisiblePassage.sample(in: page)
+        inspectedAnchor = try XCTUnwrap(enlargedPassage.characterAnchor(in: edition))
+        defaults.set(2.0, forKey: "reading.scale")
+        _ = try await glyphWidth { $0 > largeAtOpen * 1.18 }
+        let finalPassage = try await VisiblePassage.sample(in: page)
+        inspectedAnchor = try XCTUnwrap(finalPassage.characterAnchor(in: edition))
+        window.traitOverrides.preferredContentSizeCategory = .large
+        _ = try await glyphWidth { abs($0 - ordinary * 1.25) <= 1 }
+        XCTAssertEqual(defaults.double(forKey: "reading.scale"), 2.0)
+        XCTAssertEqual(store.position(in: edition), saved)
     }
 
     @MainActor
