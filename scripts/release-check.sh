@@ -83,7 +83,7 @@ if [[ "$(git rev-parse HEAD)" != "$revision" || -n "$status_after" ]]; then
 fi
 (
     cd "$root/products"
-    shopt -s nullglob
+    shopt -s nullglob dotglob
     shasum -a 256 LightNovelApp.app/LightNovelApp LightNovelApp.app/*.debug.dylib
 ) > "$root/executable.sha256"
 printf '%s\n' "$revision" > "$root/revision.txt"
