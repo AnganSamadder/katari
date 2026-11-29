@@ -90,6 +90,59 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: ledger), record)
     }
 
+    @MainActor func testOfflineReplayIdentifiesVerifiedAnonymousDownloads() async throws {
+        let root = try directory().resolvingSymlinksInPath(), folder = root.appending(path: "Downloads")
+        let edition = book(["One"])
+        let plan = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let audio = NarrationFixtureAudio.wave()
+        let url = try writeSavedClip(plan, index: 0, root: root, audio: audio)
+        let metadata = url.deletingLastPathComponent().appending(path: "alignment.json")
+        let original = try JSONSerialization.data(withJSONObject: [
+            "duration": 1, "bytes": audio.count, "indices": [["index": 0, "start": 0]], "extension": ["format": 7]
+        ] as [String: Any])
+        try original.write(to: metadata)
+        let ledger = root.appending(path: "authorization.json")
+        let record = Data(#"{"retain":true,"consent":false,"spent":120,"attempts":[]}"#.utf8)
+        try record.write(to: ledger)
+        let downloads = PremiumDownloads(directory: folder)
+        let session = PremiumSessionAudio(downloads: downloads)
+        let before = try await downloads.clips()
+        XCTAssertEqual(before.first?.book, "Unknown book")
+        try Data(#"{"retain":false,"consent":false,"spent":120,"attempts":[]}"#.utf8).write(to: ledger)
+        let denied = try await session.replay(plan)
+        XCTAssertNil(denied)
+        XCTAssertEqual(try Data(contentsOf: metadata), original)
+        try record.write(to: ledger)
+        try Data(repeating: 0, count: audio.count).write(to: url)
+        let damaged = try await session.replay(plan)
+        XCTAssertNil(damaged)
+        XCTAssertEqual(try Data(contentsOf: metadata), original)
+        try audio.write(to: url)
+        let quote = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: .init())
+        XCTAssertEqual(quote.microdollars, 0)
+        let sample = try await session.sample(quote)
+        XCTAssertNotNil(sample)
+        XCTAssertEqual(try Data(contentsOf: metadata), original)
+
+        let chapter = try await session.replay(quote)
+        XCTAssertEqual(chapter?.clips.count, 1)
+        let reopened = PremiumDownloads(directory: folder)
+        let listed = try await reopened.clips()
+        XCTAssertEqual(listed.first?.book, "Demo")
+        XCTAssertEqual(listed.first?.chapter, "Chapter 1 · One")
+        let identified = try Data(contentsOf: metadata)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: identified) as? [String: Any])
+        XCTAssertEqual((fields["identity"] as? [String: Any])?["editionID"] as? String, edition.id)
+        XCTAssertEqual(fields["extension"] as? [String: Int], ["format": 7])
+        var renamed = edition
+        renamed.title = "Changed shelf title"
+        let later = try await session.estimate(edition: renamed, position: 0, voice: "V", model: .flash, history: .init())
+        _ = try await session.replay(later)
+        XCTAssertEqual(try Data(contentsOf: metadata), identified)
+        XCTAssertEqual(try Data(contentsOf: url), audio)
+        XCTAssertEqual(try Data(contentsOf: ledger), record)
+    }
+
     @MainActor func testSavedHitsRequireRecordedPermissionAndMatchingPlayableAudio() async throws {
         let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
         let edition = book(["One"])
