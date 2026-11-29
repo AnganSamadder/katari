@@ -641,11 +641,26 @@ extension EPUBImportTests {
         XCTAssertTrue(book.ready)
         XCTAssertNil(book.notice)
         XCTAssertTrue(reader.view.isHidden)
+        book.suspendPageFollow()
+        book.preparePlayer(in: edition, store: store, privateLockScreen: true)
+        let player = try XCTUnwrap(book.player)
+        XCTAssertTrue(player.seek(to: 2))
+        book.followAudio()
         host.unmountNavigator()
         window.rootViewController = ReaderPageController(navigator: reader, book: book)
         window.layoutIfNeeded()
         XCTAssertFalse(reader.view.isHidden)
         XCTAssertFalse(reader.view.accessibilityElementsHidden)
+        book.restorePageFollow(resume: true)
+        let markDeadline = ContinuousClock.now + .seconds(12)
+        var shown: String?
+        repeat {
+            shown = try? await reader.evaluateJavaScript("Array.from(CSS.highlights.get('katari-current') ?? [], String).join('')").get() as? String
+            if shown == edition.passages[2].anchor.quote { break }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < markDeadline
+        XCTAssertEqual(shown, edition.passages[2].anchor.quote)
+        XCTAssertFalse(player.isPlaying)
     }
 
     @MainActor
@@ -1318,7 +1333,11 @@ extension EPUBImportTests {
         XCTAssertEqual(player.position, target + 2)
         try await expectMark("", ruby: false, href: edition.passages[target + 2].anchor.href)
 
+        // Transport commands can settle in one reader update. The final explicit seek should win.
+        player.play()
+        player.pause()
         player.seek(to: target)
+        try await expectMark(spoken, ruby: true)
         player.play()
         try await expectMark(spoken, ruby: true)
         let pane = try XCTUnwrap(readerPane(in: host))

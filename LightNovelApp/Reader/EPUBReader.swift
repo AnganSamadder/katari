@@ -467,10 +467,11 @@ struct EPUBReader: View {
             }
             // Chapter-end sleep stops and saves the next position in one transport update.
             // Playback can start and stop between two reader updates.
-            let stopped = !next.isPlaying && previous?.pauseRevision != next.pauseRevision
+            let stopped = !next.isPlaying && previous.map { $0.pauseRevision != next.pauseRevision } == true
             if stopped { book.follow.clearNarrationMark() }
-            if !stopped || previous?.position != next.position {
-                book.follow.update(in: reader, player: player, markWhenPaused: !stopped)
+            let markPosition = !stopped || player.hasExplicitPausedSeek
+            if markPosition || previous?.position != next.position {
+                book.follow.update(in: reader, player: player, markWhenPaused: markPosition)
             }
         }
         .interactiveDismissDisabled(book.savingPlace || audioScreen != nil)
@@ -1720,7 +1721,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(60))
             } while ContinuousClock.now < deadline
             guard self.navigator === navigator, follow.attachment == attachment else { return }
-            followAudio(markWhenPaused: false)
+            followAudio(markWhenPaused: player?.hasExplicitPausedSeek == true)
         }
     }
 
