@@ -154,6 +154,10 @@ struct VisiblePassage: Decodable {
     private static let documentOffsets = #"""
       const href = window.readium?.link?.href;
       if (!href || getComputedStyle(document.documentElement).getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
+      \#(textOffsets)
+    """#
+
+    private static let textOffsets = #"""
       const blockNames = "\#(EPUBTimeline.blockNames.replacingOccurrences(of: " ", with: ","))";
       const selectors = new Map(), runs = new Map(), hits = [];
       function selector(element) {
@@ -190,13 +194,8 @@ struct VisiblePassage: Decodable {
       }
     """#
 
-    // Resolve the ordered native selection against the imported base text and pronunciations.
-    static let selection = #"""
-    (() => {
-      \#(documentOffsets)
-      const selected = getSelection();
-      if (!selected?.rangeCount || selected.isCollapsed) return null;
-      const range = selected.getRangeAt(0);
+    // Map a DOM range to the imported base text and pronunciation slices.
+    private static let rangeHits = #"""
       const recorded = new Set(), shared = new Map();
       function recordReading(rt, node, start, end) {
         if (recorded.has(rt) || !node.data.slice(start, end).trim()) return;
@@ -261,9 +260,77 @@ struct VisiblePassage: Decodable {
         let node;
         while ((node = walker.nextNode())) record(node);
       }
+    """#
+
+    // Resolve the ordered native selection against the imported base text and pronunciations.
+    static let selection = #"""
+    (() => {
+      \#(documentOffsets)
+      const selected = getSelection();
+      if (!selected?.rangeCount || selected.isCollapsed) return null;
+      const range = selected.getRangeAt(0);
+      \#(rangeHits)
       return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
     })()
     """#
+
+    // Hit-test inside the document so native insets and vertical writing do not shift the point.
+    static let tappedRange = #"""
+      function tapHit(x, y) {
+        if (!getSelection()?.isCollapsed ||
+            getComputedStyle(document.documentElement).getPropertyValue("--katari-passage-ready").trim() !== "1") return null;
+        const target = document.elementFromPoint(x, y);
+        const excluded = "a[href],button,input,select,textarea,label,summary,[contenteditable]:not([contenteditable=false]),audio,rp,rtc,[aria-hidden=true i],\#(pageMediaSelector)";
+        if (!target || target.closest(excluded)) return null;
+        function glyph(node, offset) {
+          if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node) || node.parentElement.closest(excluded) ||
+              offset < 0 || offset >= node.length || !node.data[offset].trim()) return null;
+          const range = new Range();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + 1);
+          return [...range.getClientRects()].some(r => x >= r.left && x < r.right && y >= r.top && y < r.bottom) ? range : null;
+        }
+        const caret = document.caretRangeFromPoint(x, y);
+        let range = caret && (glyph(caret.startContainer, caret.startOffset) || glyph(caret.startContainer, caret.startOffset - 1));
+        // WebKit can place the caret in the base even when the point is on its pronunciation.
+        const rt = target.closest("rt");
+        if (!range && rt) {
+          const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+          let node;
+          while (!range && (node = walker.nextNode())) {
+            for (let i = 0; !range && i < node.length; i++) range = glyph(node, i);
+          }
+        }
+        if (!range) return null;
+        \#(textOffsets)
+        \#(rangeHits)
+        if (!hits.length) return null;
+        return {documentURL: location.href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
+      }
+    """#
+
+    static let tapListener = #"""
+    (() => {
+      \#(tappedRange)
+      let dismissingSelection = false;
+      document.addEventListener("pointerdown", () => { dismissingSelection = !getSelection()?.isCollapsed; }, true);
+      document.addEventListener("click", event => {
+        if (!event.isTrusted || event.detail !== 1 || dismissingSelection) return;
+        const tap = tapHit(event.clientX, event.clientY);
+        if (tap) webkit.messageHandlers.readerSentenceTapped.postMessage(tap);
+      }, true);
+    })()
+    """#
+
+    @MainActor static func tapped(_ message: WKScriptMessage, in page: WKWebView) async throws -> Self? {
+        guard var snapshot = message.body as? [String: Any], let source = snapshot["documentURL"] as? String else { return nil }
+        // Readium publishes the spine href in its own JavaScript world.
+        guard let href = try await page.callAsyncJavaScript("return location.href === source ? window.readium?.link?.href : null",
+                                                            arguments: ["source": source], in: message.frameInfo, contentWorld: .page) as? String
+        else { return nil }
+        snapshot["href"] = href
+        return try decode(snapshot)
+    }
 
     // Rank visible base characters by distance from the reading band.
     static let sample = #"""
