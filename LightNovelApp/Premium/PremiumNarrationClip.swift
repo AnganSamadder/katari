@@ -154,7 +154,8 @@ final class PremiumStoredClip: Sendable {
               timings.allSatisfy({ $0.start.isFinite && $0.start >= 0 && $0.start < duration }),
               zip(timings, timings.dropFirst()).allSatisfy({ $0.start < $1.start }),
               let player = try? AVAudioPlayer(data: audio), player.duration.isFinite,
-              abs(player.duration - duration) < 0.05, player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
+              abs(player.duration - duration) < 0.05, let last = timings.last, last.start < player.duration,
+              player.prepareToPlay() else { throw PremiumAudioError.malformedResponse }
         let clip = try PremiumNarrationClip.store(audio, duration: player.duration, timings: timings, directory: directory)
         return PremiumStoredClip(requestID: requestID, editionID: editionID, clip: clip)
     }

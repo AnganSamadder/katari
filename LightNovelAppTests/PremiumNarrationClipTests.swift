@@ -48,6 +48,111 @@ final class PremiumNarrationClipTests: XCTestCase {
         ["characters": pieces, "character_start_times_seconds": starts, "character_end_times_seconds": ends]
     }
 
+    private func writeSavedClip(_ quote: PremiumChapterQuote, index: Int, root: URL,
+                                audio: Data, duration: Double = 1, firstPassage: Int? = nil) throws -> URL {
+        let folder = root.appending(path: "Downloads/" + quote.requestIDs[index])
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let passage = firstPassage ?? quote.chunks[index].passages.lowerBound
+        let meta: [String: Any] = ["bytes": audio.count, "duration": duration, "indices": [["index": passage, "start": 0]]]
+        try JSONSerialization.data(withJSONObject: meta).write(to: folder.appending(path: "alignment.json"))
+        let url = folder.appending(path: "audio")
+        try audio.write(to: url)
+        return url
+    }
+
+    @MainActor func testSavedChapterReopensWithoutSubmissionAndDeletionKeepsActivePlayback() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let edition = book([String(repeating: "X", count: 1_200), "Two"])
+        let original = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let wave = NarrationFixtureAudio.wave()
+        for i in original.chunks.indices { _ = try writeSavedClip(original, index: i, root: root, audio: wave) }
+        let record = try JSONSerialization.data(withJSONObject: ["retain": true, "consent": false, "spent": 100,
+                                                                 "attempts": original.requestIDs, "excerptAttempts": []] as [String: Any])
+        try record.write(to: ledger)
+        let downloads = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        let session = PremiumSessionAudio(downloads: downloads)
+        let history = PremiumAttemptHistory(attempts: Set(original.requestIDs))
+        let quote = try await session.estimate(edition: edition, position: 1, voice: "V", model: .flash, history: history)
+        XCTAssertTrue(quote.missingIndices.isEmpty)
+        XCTAssertEqual(quote.microdollars, 0)
+        XCTAssertEqual(quote.cachedByteCount, 2 * wave.count)
+        let played = try await session.replay(quote)
+        let chapter = try XCTUnwrap(played)
+        XCTAssertEqual(chapter.clips.flatMap { $0.timings.map(\.passage) }, [0, 1])
+        let listed = try await downloads.clips()
+        try await downloads.remove(listed)
+        for clip in chapter.clips { XCTAssertEqual(try Data(contentsOf: clip.url), wave) }
+        let afterDelete = try await session.replay(quote)
+        XCTAssertNil(afterDelete)
+        XCTAssertEqual(try Data(contentsOf: ledger), record)
+    }
+
+    @MainActor func testSavedHitsRequireRecordedPermissionAndMatchingPlayableAudio() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let edition = book(["One"])
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let wave = NarrationFixtureAudio.wave()
+        let url = try writeSavedClip(quote, index: 0, root: root, audio: wave)
+        let session = PremiumSessionAudio(downloads: PremiumDownloads(directory: root.appending(path: "Downloads")))
+        func expectMiss(_ current: PremiumChapterQuote) async throws {
+            let sample = try await session.sample(current)
+            XCTAssertNil(sample)
+        }
+        try await expectMiss(quote)
+        for record in [#"{"retain":false,"consent":true,"spent":0,"attempts":[]}"#, #"{"retain":true}"#] {
+            try Data(record.utf8).write(to: ledger)
+            try await expectMiss(quote)
+        }
+        try Data(#"{"retain":true,"consent":false,"spent":0,"attempts":[]}"#.utf8).write(to: ledger)
+        let valid = try await session.sample(quote)
+        XCTAssertNotNil(valid)
+        let wrong = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Other", model: .flash)
+        try await expectMiss(wrong)
+        _ = try writeSavedClip(quote, index: 0, root: root, audio: wave, firstPassage: 1)
+        try await expectMiss(quote)
+        _ = try writeSavedClip(quote, index: 0, root: root, audio: wave, duration: 9)
+        try await expectMiss(quote)
+        _ = try writeSavedClip(quote, index: 0, root: root, audio: wave)
+        try Data(repeating: 0, count: wave.count).write(to: url)
+        try await expectMiss(quote)
+    }
+
+    @MainActor func testPartialSavedAudioIsPinnedBeforeApprovingOnlyRemainingText() async throws {
+        let root = try directory().resolvingSymlinksInPath(), ledger = root.appending(path: "authorization.json")
+        let edition = book([String(repeating: "X", count: 1_200), "Two"])
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        let wave = NarrationFixtureAudio.wave(), payload = try response(wave)
+        let url = try writeSavedClip(quote, index: 0, root: root, audio: wave)
+        let record = try JSONSerialization.data(withJSONObject: ["retain": true, "consent": true, "spent": 48_000,
+                                                                 "attempts": [quote.requestIDs[0]], "excerptAttempts": []] as [String: Any])
+        try record.write(to: ledger)
+        let history = PremiumAttemptHistory(attempts: [quote.requestIDs[0]])
+        let session = PremiumSessionAudio(downloads: PremiumDownloads(directory: root.appending(path: "Downloads")))
+        let approved = try await session.estimate(edition: edition, position: 0, voice: "V", model: .flash, history: history)
+        XCTAssertEqual(approved.missingIndices, [1])
+        XCTAssertEqual(approved.microdollars, 120)
+        try FileManager.default.removeItem(at: url)
+        do {
+            _ = try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
+                                                          cache: session, checkAuthorization: {}) { _ in
+                XCTFail("Missing approved audio must invalidate the quote before dispatch")
+                return Task { payload }
+            }
+            XCTFail("Expected stale approval")
+        } catch PremiumReservationError.stale {}
+        XCTAssertEqual(try Data(contentsOf: ledger), record)
+        try wave.write(to: url)
+        let played = try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
+                                                               cache: session, checkAuthorization: {}) { chunk in
+            XCTAssertEqual(chunk.text, "Two")
+            return Task { payload }
+        }
+        XCTAssertEqual(played.clips.count, 2)
+        let balance = await PremiumLocalBudget.read(from: ledger)
+        XCTAssertEqual(balance, .available(microdollars: PremiumLocalBudget.limit - 48_120,
+                                           history: .init(attempts: Set(quote.requestIDs))))
+    }
+
     func testApprovedChapterProducesPlayableClipsWithExactPassageBoundariesAndReleasesFiles() async throws {
         let root = try directory(), edition = book(["A\n灯", "é", String(repeating: "Z", count: 1_200)])
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 1, voice: "V", model: .flash)
