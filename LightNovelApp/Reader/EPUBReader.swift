@@ -23,6 +23,7 @@ struct EPUBReader: View {
     @State private var companion: Companion?
     @State private var artState = ArtPanelState()
     @State private var fitsCompanion = false
+    @State private var measuredCompanionFits = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
@@ -249,10 +250,19 @@ struct EPUBReader: View {
                 }
             }
             .onChange(of: layout.fitsBesideReader, initial: true) { _, beside in
-                // The window is already resizing. Move the companion once, without a second sheet animation.
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { fitsCompanion = beside }
+                measuredCompanionFits = beside
+                func applyLayout() {
+                    guard measuredCompanionFits == beside, fitsCompanion != beside else { return }
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { fitsCompanion = beside }
+                }
+                // Presenting a sheet during UIKit's rotation can leave its animation unfinished.
+                if companion != nil, let transition = book.navigator?.transitionCoordinator,
+                   transition.animate(alongsideTransition: nil, completion: { _ in applyLayout() }) {
+                    return
+                }
+                applyLayout()
             }
         }
         .sheet(item: $editingText, onDismiss: {
