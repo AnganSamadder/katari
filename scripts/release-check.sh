@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 : "${RUN_ID:?choose a new output directory name}"
 case "$RUN_ID" in *[![:alnum:]_-]*|packages) echo "Invalid RUN_ID" >&2; exit 2;; esac
 
-if [[ -n "$(git status --porcelain)" ]]; then
+status_before="$(git status --porcelain)"
+if [[ -n "$status_before" ]]; then
     echo "Commit the candidate changes before verifying its Release package." >&2
     exit 1
 fi
@@ -75,11 +76,16 @@ for binary in [executable, *app.glob("*.debug.dylib")]:
             raise SystemExit(f"Found QA control {control.decode()} in {binary.name}")
 PY
 
-if [[ "$(git rev-parse HEAD)" != "$revision" || -n "$(git status --porcelain)" ]]; then
+status_after="$(git status --porcelain)"
+if [[ "$(git rev-parse HEAD)" != "$revision" || -n "$status_after" ]]; then
     echo "The checkout changed during verification." >&2
     exit 1
 fi
-(cd "$root/products" && shasum -a 256 LightNovelApp.app/LightNovelApp) > "$root/executable.sha256"
+(
+    cd "$root/products"
+    shopt -s nullglob
+    shasum -a 256 LightNovelApp.app/LightNovelApp LightNovelApp.app/*.debug.dylib
+) > "$root/executable.sha256"
 printf '%s\n' "$revision" > "$root/revision.txt"
 # The final bundle path is the success marker. Publish it only after both receipts exist.
 mv "$app" "$root/LightNovelApp.app"
