@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import WebKit
+import struct ReadiumShared.Link
 import ReadiumZIPFoundation
 import XCTest
 @testable import LightNovelApp
@@ -582,8 +583,7 @@ extension EPUBImportTests {
             """
         _ = try await expectPage(arrivalVisible)
         let destination = try XCTUnwrap(edition.chapters.last?.href)
-        let url = try XCTUnwrap(AnyURL(string: destination + "#arrival"))
-        let moved = await reader.go(to: Locator(href: url, mediaType: .xhtml, locations: .init(fragments: ["arrival"])))
+        let moved = await reader.go(to: ReadiumShared.Link(href: destination + "#arrival", mediaType: .xhtml))
         XCTAssertTrue(moved)
         _ = try await expectPage("window.readium?.link?.href === '\(destination)' && " + arrivalVisible)
     }
