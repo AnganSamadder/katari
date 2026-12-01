@@ -250,7 +250,21 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
     }
 
     @MainActor func testApproveChapterFromReader() { approveChapter(fromReader: true) }
-    @MainActor func testApproveChapterFromShelfListen() { approveChapter(fromReader: false) }
+    @MainActor func testApproveChapterFromShelfListen() {
+        let app = XCUIApplication()
+        approveChapter(fromReader: false, app: app)
+        let toggle = app.buttons["player.toggle"]
+        toggle.tap()
+        let slider = app.sliders["player.clipPosition"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.75)
+        XCTAssertEqual(toggle.label, "Play")
+        let elapsed = app.staticTexts["player.clipElapsed"]
+        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:13", timeout: 4))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 4))
+        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:15", timeout: 5))
+    }
 
     @MainActor func testConfirmAndSavePreparedChapterForOfflineReplay() {
         let app = XCUIApplication()

@@ -69,9 +69,14 @@ final class PlaybackCoordinator {
         let resumeBook: Bool
     }
 
-    private(set) var premiumChapter: PremiumGeneratedChapter?
-    @ObservationIgnored private var clipIndex = 0
-    @ObservationIgnored private var clipOffset = 0.0
+    private(set) var premiumChapter: PremiumGeneratedChapter? { didSet { system?.publish() } }
+    private var clipIndex = 0
+    private(set) var clipOffset = 0.0
+
+    var currentClip: PremiumNarrationClip? {
+        guard !hasPreview, let chapter = premiumChapter, chapter.clips.indices.contains(clipIndex) else { return nil }
+        return chapter.clips[clipIndex]
+    }
     private var preview: Preview? { didSet { system?.publish() } }
     var hasPreview: Bool { preview != nil }
     var previewVoiceID: String? {
@@ -226,10 +231,14 @@ final class PlaybackCoordinator {
         let clip = chapter.clips[clipIndex]
         generation += 1
         let token = generation
+        system?.publish()
         output.playClip(clip.url, at: clipOffset, rate: rate) { [weak self] seconds in
-            guard let self, self.generation == token, !self.expireSleep(),
-                  let timing = clip.timings.last(where: { $0.start <= seconds }), timing.passage != self.position else { return }
-            self.saveClipPosition(timing.passage, in: chapter)
+            guard let self, self.generation == token, !self.expireSleep(), seconds.isFinite,
+                  seconds >= 0, seconds < clip.duration else { return }
+            self.clipOffset = seconds
+            if let timing = clip.timings.last(where: { $0.start <= seconds }), timing.passage != self.position {
+                self.saveClipPosition(timing.passage, in: chapter)
+            }
         } finished: { [weak self, weak chapter] success in
             guard let self, let chapter, self.generation == token, !self.expireSleep() else { return }
             guard success, let last = clip.timings.last else {
@@ -268,6 +277,7 @@ final class PlaybackCoordinator {
         pause()
         // Retry from the last saved passage, including after the final clip.
         if let saved = clipLocation(position, in: chapter) { (clipIndex, clipOffset) = saved }
+        system?.publish()
         return false
     }
 
@@ -417,8 +427,24 @@ final class PlaybackCoordinator {
         }
         if case .chapterEnd = sleepTimer { clearSleep() }
         hasExplicitPausedSeek = !isPlaying && !resume
-        if resume { play() }
+        if resume { play() } else { system?.publish() }
         return true
+    }
+
+    func seekClip(to seconds: Double, in url: URL) {
+        guard seconds.isFinite, let clip = currentClip, clip.url == url,
+              let first = clip.timings.first, let chapter = premiumChapter, !expireSleep() else { return }
+        let target = min(clip.duration.nextDown, max(first.start, seconds))
+        let passage = clip.timings.last(where: { $0.start <= target })?.passage ?? first.passage
+        guard saveClipPosition(passage, in: chapter) else { return }
+        clipOffset = target
+        message = nil
+        hasExplicitPausedSeek = !isPlaying
+        if isPlaying {
+            startClip(chapter)
+        } else {
+            system?.publish()
+        }
     }
 
     static let speedPresets = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2]
