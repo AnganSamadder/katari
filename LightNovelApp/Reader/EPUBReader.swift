@@ -377,6 +377,10 @@ struct EPUBReader: View {
                                               canGoToFigure: canBrowse, closeCompanion: closePanel) { plate in
                                 Task { await showFigure(plate) }
                             }
+                            .safeAreaInset(edge: .bottom) {
+                                illustrationPlayback(inSheet: false)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
                         }
                     }
                 }
@@ -445,17 +449,7 @@ struct EPUBReader: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { closeCompanion(in: placement) } }
                         ToolbarItem(placement: .bottomBar) {
-                            let playing = book.player?.isPlaying == true
-                            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
-                                // Starting narration adds controls and reflows the page behind this sheet.
-                                if book.player?.hasStartedNarration != true {
-                                    book.suspendPageFollow()
-                                    deferredIllustrationFollow = true
-                                }
-                                toggleNarration()
-                            }
-                            .accessibilityIdentifier("illustrations.playback")
-                            .disabled(book.savingPlace || edition.passages.isEmpty)
+                            illustrationPlayback(inSheet: true)
                         }
                     }
                 }
@@ -539,6 +533,20 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private func illustrationPlayback(inSheet: Bool) -> some View {
+        let playing = book.player?.isPlaying == true
+        return Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+            // The covered page reflows when its first narration controls appear.
+            if inSheet && book.player?.hasStartedNarration != true {
+                book.suspendPageFollow()
+                deferredIllustrationFollow = true
+            }
+            toggleNarration()
+        }
+        .accessibilityIdentifier("illustrations.playback")
+        .disabled(book.savingPlace || edition.passages.isEmpty)
     }
 
     private func toggleNarration() {
