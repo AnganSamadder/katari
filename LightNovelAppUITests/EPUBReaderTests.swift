@@ -1674,11 +1674,12 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testTextOnlyHidesChapterImagesAndRestoresTheReachedFigure() async throws {
+        let departure = "The ferry departs" + String(repeating: " into the morning mist", count: 35) + "."
         let app = try await openMarkerReader(firstChapter: """
             <p>The ferry waits.</p>
             <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
-            <p>The ferry departs.</p>
-            """)
+            <p>\(departure)</p>
+            """, automaticFollow: true)
         let menu = app.buttons["reader.chapters"]
         func choose(_ control: String) {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
@@ -1711,15 +1712,25 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Done"].tap()
         app.buttons["shelf.read"].tap()
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
-        let savedSentence = app.webViews.staticTexts["The ferry departs."].firstMatch
+        let savedSentence = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The ferry departs")).firstMatch
         XCTAssertTrue(savedSentence.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(firstFigure.exists)
+        choose("The morning ticket")
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         choose("Illustrations")
         XCTAssertTrue(app.staticTexts["Harbor ropes"].waitForExistence(timeout: 10))
         app.buttons["Inspect"].tap()
+        let playback = app.buttons["illustrations.playback"]
+        playback.tap()
+        XCTAssertTrue(playback.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        playback.tap()
+        XCTAssertTrue(playback.wait(for: \.label, toEqual: "Play", timeout: 10))
         app.buttons["Go to figure"].tap()
         XCTAssertTrue(firstFigure.wait(for: \.isHittable, toEqual: true, timeout: 15))
-        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        let back = app.buttons["reader.jumpBack"]
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        back.tap()
+        XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
     }
 
     @MainActor func testReaderLayoutChoiceSurvivesRelaunchAndAdaptsToTheWindow() async throws {

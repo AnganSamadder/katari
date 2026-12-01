@@ -47,6 +47,7 @@ struct EPUBReader: View {
         mode != .artOnly && presentedCompanion.inline(in: placement, settled: placement, preference: preferences.layoutPreference, textOnly: textOnly) != nil
     }
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var deferredIllustrationFollow = false
     @State private var selectedFigure: ReachedArtwork.Plate?
     @State private var showingContents = false
     @State private var showingPremium = false
@@ -410,9 +411,14 @@ struct EPUBReader: View {
             }
         }
         .sheet(item: compactCompanionSheet, onDismiss: {
-            guard let plate = selectedFigure else { return }
-            selectedFigure = nil
-            Task { await showFigure(plate) }
+            let restoreFollow = deferredIllustrationFollow
+            deferredIllustrationFollow = false
+            if let plate = selectedFigure {
+                selectedFigure = nil
+                Task { await showFigure(plate, endingFollowSuspension: restoreFollow) }
+            } else if restoreFollow {
+                book.restorePageFollow(resume: true)
+            }
         }) { presented in
             if presented == .audio {
                 NavigationStack {
@@ -438,10 +444,16 @@ struct EPUBReader: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { closeCompanion(in: placement) } }
                         ToolbarItem(placement: .bottomBar) {
                             let playing = book.player?.isPlaying == true
-                            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill",
-                                   action: toggleNarration)
-                                .accessibilityIdentifier("illustrations.playback")
-                                .disabled(book.savingPlace || edition.passages.isEmpty)
+                            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                                // Starting narration adds controls and reflows the page behind this sheet.
+                                if book.player?.hasStartedNarration != true {
+                                    book.suspendPageFollow()
+                                    deferredIllustrationFollow = true
+                                }
+                                toggleNarration()
+                            }
+                            .accessibilityIdentifier("illustrations.playback")
+                            .disabled(book.savingPlace || edition.passages.isEmpty)
                         }
                     }
                 }
@@ -640,13 +652,13 @@ struct EPUBReader: View {
         if leavingArt { book.restorePageFollow(resume: true) }
     }
 
-    private func showFigure(_ plate: ReachedArtwork.Plate) async {
+    private func showFigure(_ plate: ReachedArtwork.Plate, endingFollowSuspension: Bool = false) async {
         if mode == .artOnly {
             returnToPage()
         } else if textOnly {
             await changeMode(to: .illustrated)
         }
-        await book.openFigure(plate, in: edition, store: store)
+        await book.openFigure(plate, in: edition, store: store, endingFollowSuspension: endingFollowSuspension)
     }
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
@@ -1343,7 +1355,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }?.value
     }
 
-    func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore) async {
+    func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore,
+                    endingFollowSuspension: Bool = false) async {
+        // Text Only has finished reflowing. An explicit browse below supersedes the
+        // scheduled restore; an unavailable figure leaves that restore in place.
+        if endingFollowSuspension { restorePageFollow(resume: true) }
         guard let reader = navigator else { return }
         guard ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.contains(plate),
               let figureHref = plate.figureHref, let href = AnyURL(string: figureHref),
@@ -1352,7 +1368,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             return
         }
         let chapter = reader.publication.readingOrder[index]
-        let wasFollowing = follow.active
+        let wasFollowing = follow.active || restoringFollowAttachment == follow.attachment
         await browse(in: reader, failure: "This illustration could not be opened.") {
             let attachment = self.follow.attachment
             @MainActor func eligible() -> Bool {
