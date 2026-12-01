@@ -350,12 +350,18 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 8))
         func toggleMembership(_ collectionName: String, from oldValue: String, to newValue: String) {
             book.tap()
-            let member = app.switches[collectionName]
-            if !member.isHittable { app.swipeUp() }
+            let done = app.navigationBars["The Lantern Ferry"].buttons["Done"]
+            XCTAssertTrue(done.waitForExistence(timeout: 8))
+            let details = app.collectionViews.firstMatch
+            let member = details.switches[collectionName]
+            for _ in 0..<6 where !(member.exists && member.isHittable) {
+                details.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(member.isHittable)
             XCTAssertEqual(member.value as? String, oldValue)
             member.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
             XCTAssertEqual(member.value as? String, newValue)
-            app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
+            done.tap()
         }
         toggleMembership("Crossings", from: "0", to: "1")
         all.tap()
