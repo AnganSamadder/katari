@@ -30,6 +30,7 @@ private struct LibraryRoot: View {
                 ProgressView("Opening library")
             }
         }
+        .tint(Color("ControlAccent"))
         .task { if store == nil && !openFailed { load() } }
         .onPlaybackInterruption { playback.player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
