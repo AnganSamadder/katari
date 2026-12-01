@@ -110,7 +110,7 @@ final class ShelfImportTests: XCTestCase {
         let contents = app.buttons["reader.chapters"]
         XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         contents.tap()
-        app.buttons["Find in book"].tap()
+        app.tapReaderOption("Find in book")
         let query = app.textFields["find.query"]
         query.tap()
         query.typeText("blue stamp\n")
@@ -123,7 +123,7 @@ final class ShelfImportTests: XCTestCase {
         let visible = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", quote)).firstMatch
         XCTAssertTrue(visible.wait(for: \.isHittable, toEqual: true, timeout: 20))
         contents.tap()
-        app.buttons["Bookmarks"].tap()
+        app.tapReaderOption("Bookmarks")
         app.buttons["bookmarks.add"].tap()
         let saved = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "bookmarks.passage.", quote)
         let bookmark = app.buttons.matching(saved).firstMatch
@@ -158,7 +158,7 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(visible.wait(for: \.isHittable, toEqual: true, timeout: 20))
         XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         contents.tap()
-        app.buttons["Bookmarks"].tap()
+        app.tapReaderOption("Bookmarks")
         XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
     }
 
@@ -560,7 +560,7 @@ final class ShelfImportTests: XCTestCase {
         let contents = app.buttons["reader.chapters"]
         XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 30))
         contents.tap()
-        app.buttons["Find in book"].tap()
+        app.tapReaderOption("Find in book")
         let query = app.textFields["find.query"]
         query.tap()
         query.typeText("blue stamp\n")
@@ -587,7 +587,7 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(passage.wait(for: \.isHittable, toEqual: true, timeout: 20))
         XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         contents.tap()
-        app.buttons["Bookmarks"].tap()
+        app.tapReaderOption("Bookmarks")
         let bookmarks = app.navigationBars["Bookmarks"]
         XCTAssertTrue(bookmarks.waitForExistence(timeout: 10))
         XCTAssertTrue(app.cells.staticTexts[quote].exists)
@@ -645,7 +645,7 @@ final class ShelfImportTests: XCTestCase {
         read.tap()
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 30))
         options.tap()
-        app.buttons["Find in book"].tap()
+        app.tapReaderOption("Find in book")
         let query = app.textFields["find.query"]
         query.tap()
         query.typeText("In the morning\n")
