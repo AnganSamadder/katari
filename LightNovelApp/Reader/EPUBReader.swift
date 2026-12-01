@@ -528,12 +528,11 @@ struct EPUBReader: View {
     }
 
     private func toggleNarration() {
-        if let player = book.player, player.isPlaying {
-            player.pause()
-        } else {
-            book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
-            book.player?.play()
+        guard let player = book.player else {
+            book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen)
+            return
         }
+        if player.isPlaying { player.pause() } else { player.play() }
     }
 
     private var audioControls: some View {
