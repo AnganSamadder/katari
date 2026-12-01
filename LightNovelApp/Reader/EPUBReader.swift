@@ -528,7 +528,7 @@ struct EPUBReader: View {
     }
 
     private func toggleNarration() {
-        guard let player = book.player else {
+        guard let player = book.player, player.hasStartedNarration else {
             book.playSavedPassage(in: edition, store: store, privateLockScreen: privateLockScreen)
             return
         }

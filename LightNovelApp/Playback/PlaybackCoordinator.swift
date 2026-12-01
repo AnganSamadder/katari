@@ -90,6 +90,7 @@ final class PlaybackCoordinator {
 
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var pauseRevision = 0
+    var hasStartedNarration: Bool { isPlaying || pauseRevision > 0 }
     private(set) var hasExplicitPausedSeek = false
     private(set) var isPlaying = false {
         didSet {

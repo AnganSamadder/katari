@@ -1402,6 +1402,32 @@ final class EPUBReaderTests: XCTestCase {
         transport.tap()
     }
 
+    @MainActor func testIllustrationsStartFollowingAfterPreparingAnIdlePlayer() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: true)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Premium voice"].tap()
+        app.navigationBars["Premium voice"].buttons["Done"].tap()
+        let transport = app.buttons["reader.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let follow = app.buttons["reader.follow"]
+        XCTAssertEqual(follow.label, "Follow audio")
+        options.tap()
+        app.buttons["Illustrations"].tap()
+        let toggle = app.buttons["illustrations.playback"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        transport.tap()
+    }
+
     @MainActor func testInspectReachedIllustrationsAndReturnToTheSavedPassage() async throws {
         let device = XCUIDevice.shared
         let original = device.orientation
