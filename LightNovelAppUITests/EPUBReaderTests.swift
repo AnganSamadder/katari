@@ -107,6 +107,7 @@ final class EPUBReaderTests: XCTestCase {
         listen.tap()
         let transport = app.buttons["reader.toggle"]
         XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 15))
+        XCTAssertTrue(readHere.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         XCTAssertTrue(listen.isHittable)
         XCTAssertTrue(readHere.isHittable)
         readHere.tap()
