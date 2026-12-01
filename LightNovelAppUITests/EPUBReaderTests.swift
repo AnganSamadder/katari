@@ -92,18 +92,25 @@ final class EPUBReaderTests: XCTestCase {
         let done = app.navigationBars["Import Results"].buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 15))
         done.tap()
-        let read = app.buttons["shelf.read"]
-        reveal(read)
-        read.tap()
+        let readHere = app.buttons["reader.readHere"]
+        func openReader() {
+            let read = app.buttons["shelf.read"]
+            reveal(read)
+            read.tap()
+            XCTAssertTrue(readHere.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        }
+        openReader()
         let prose = app.webViews.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "A folded ticket lay beneath the lantern.")
         ).firstMatch
-        XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 30))
         XCTAssertTrue(prose.wait(for: \.isHittable, toEqual: true, timeout: 30))
         try app.performAccessibilityAudit(for: [.contrast, .dynamicType, .textClipped])
 
+        // The audit cycles content sizes. Exercise transport in a fresh reader at the requested size.
+        app.terminate()
+        app.launch()
+        openReader()
         let listen = app.buttons["reader.listenHere"]
-        let readHere = app.buttons["reader.readHere"]
         listen.tap()
         let transport = app.buttons["reader.toggle"]
         XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 15))
