@@ -104,9 +104,7 @@ struct EPUBReader: View {
         }
         Spacer()
         if let player = book.player {
-            Button {
-                if player.isPlaying { player.pause() } else { player.play() }
-            } label: {
+            Button(action: toggleNarration) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
@@ -134,7 +132,7 @@ struct EPUBReader: View {
             Group {
                 if showsPrimaryArt {
                     IllustrationsView(edition: edition, store: store, state: artState,
-                                      canGoToFigure: canBrowse, presentation: .primary) { plate in
+                                      canGoToFigure: canBrowse) { plate in
                         Task { await showFigure(plate) }
                     }
                 } else if let navigator = book.navigator {
@@ -375,7 +373,7 @@ struct EPUBReader: View {
                             }
                         } else {
                             IllustrationsView(edition: edition, store: store, state: artState,
-                                              canGoToFigure: canBrowse, presentation: .companion(close: closePanel)) { plate in
+                                              canGoToFigure: canBrowse, closeCompanion: closePanel) { plate in
                                 Task { await showFigure(plate) }
                             }
                         }
@@ -424,9 +422,28 @@ struct EPUBReader: View {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { closeCompanion(in: placement) } } }
                 }
             } else {
-                IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
-                    selectedFigure = plate
-                    closeCompanion(in: placement)
+                NavigationStack {
+                    IllustrationsView(edition: edition, store: store, state: artState, canGoToFigure: canBrowse) { plate in
+                        selectedFigure = plate
+                        closeCompanion(in: placement)
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        if let message = book.player?.message {
+                            Text(message).font(.callout).padding(6)
+                        }
+                    }
+                    .navigationTitle("Illustrations")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { closeCompanion(in: placement) } }
+                        ToolbarItem(placement: .bottomBar) {
+                            let playing = book.player?.isPlaying == true
+                            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill",
+                                   action: toggleNarration)
+                                .accessibilityIdentifier("illustrations.playback")
+                                .disabled(book.savingPlace || edition.passages.isEmpty)
+                        }
+                    }
                 }
                 .onAppear {
                     // A transferred inspection can navigate back inside its sheet.
@@ -508,6 +525,15 @@ struct EPUBReader: View {
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private func toggleNarration() {
+        if let player = book.player, player.isPlaying {
+            player.pause()
+        } else {
+            book.preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
+            book.player?.play()
+        }
     }
 
     private var audioControls: some View {
