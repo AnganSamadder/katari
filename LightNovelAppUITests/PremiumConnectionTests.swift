@@ -22,6 +22,27 @@ final class PremiumConnectionSettingsTests: XCTestCase {
         XCTAssertFalse(app.buttons["Delete all saved clips"].exists)
     }
 
+    @MainActor func testManageDownloadedNarrationFromStorageWithoutConnecting() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-library"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        app.buttons["On-device storage"].tap()
+        let manage = app.buttons["Manage downloaded narration"]
+        XCTAssertTrue(manage.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        manage.tap()
+        XCTAssertTrue(app.staticTexts["No saved premium clips"].waitForExistence(timeout: 10))
+        let downloads = app.navigationBars["Premium downloads"]
+        XCTAssertTrue(downloads.exists)
+        downloads.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["On-device storage"].waitForExistence(timeout: 10))
+        XCTAssertTrue(manage.isHittable)
+    }
+
     @MainActor func testQAConnectionRejectsThenConnectsAndConfirmsDisconnect() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -325,7 +325,9 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["player.premium"].waitForExistence(timeout: 10))
         if toggle.label == "Pause" { toggle.tap() }
         app.buttons["Done"].tap()
-        openDownloads()
+        app.buttons["shelf.settings"].tap()
+        app.buttons["On-device storage"].tap()
+        app.buttons["Manage downloaded narration"].tap()
         let saved = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete The Lantern Ferry, Chapter 1")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         permission.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()

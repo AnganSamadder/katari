@@ -22,6 +22,9 @@ struct LibraryStorage: View {
                     Text("The size of one or more book files could not be read.")
                 }
             }
+            NavigationLink("Manage downloaded narration") {
+                PremiumDownloadsScreen(store: PremiumEnvironment.downloads)
+            }
         }
         .navigationTitle("On-device storage")
         .task(id: files.map(\.directory), priority: .utility) {
