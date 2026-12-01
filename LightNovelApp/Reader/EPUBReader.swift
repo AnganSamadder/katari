@@ -86,6 +86,49 @@ struct EPUBReader: View {
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
 
+    @ViewBuilder private var transportActions: some View {
+        if mode == .artOnly {
+            Button("Return to reading") {
+                Task {
+                    book.player?.pause()
+                    returnToPage()
+                    await book.showPlaybackPosition(in: edition, store: store)
+                }
+            }
+            .disabled(!canBrowse)
+        } else {
+            Button("Read Here") { choose(.read) }
+                .accessibilityHint("Pause and save a sentence near the center of the page.")
+                .accessibilityIdentifier("reader.readHere")
+                .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+        }
+        Spacer()
+        if let player = book.player {
+            Button {
+                if player.isPlaying { player.pause() } else { player.play() }
+            } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Resume")
+            .accessibilityIdentifier("reader.toggle")
+            .accessibilityValue(edition.passages[player.position].anchor.quote)
+            .accessibilityHint("Controls narration at the saved passage.")
+            .disabled(book.savingPlace)
+            Spacer()
+        }
+        if mode == .artOnly {
+            Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
+        } else {
+            Button("Listen Here") { choose(.listen) }
+                .accessibilityHint("Start narration from a sentence near the center of the page.")
+                .accessibilityIdentifier("reader.listenHere")
+                .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+        }
+    }
+
     private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
         NavigationStack {
             Group {
@@ -156,12 +199,30 @@ struct EPUBReader: View {
                     Text(messages.joined(separator: "\n")).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if typeSize.isAccessibilitySize, !controlsHidden {
+                    HStack(spacing: 4) { transportActions }
+                        .font(.body)
+                        .buttonStyle(.bordered)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(6)
+                        .background(.background)
+                }
+            }
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+                    Button {
                         if book.savingPlace { dismissAfterSave = true } else { dismiss() }
+                    } label: {
+                        if typeSize.isAccessibilitySize {
+                            Label("Done", systemImage: "xmark").labelStyle(.iconOnly)
+                        } else {
+                            Text("Done")
+                        }
                     }
                 }
                 if book.canJumpBack {
@@ -174,47 +235,8 @@ struct EPUBReader: View {
                         .disabled(!canBrowse)
                     }
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    if mode == .artOnly {
-                        Button("Return to reading") {
-                            Task {
-                                book.player?.pause()
-                                returnToPage()
-                                await book.showPlaybackPosition(in: edition, store: store)
-                            }
-                        }
-                        .disabled(!canBrowse)
-                    } else {
-                        Button("Read Here") { choose(.read) }
-                            .accessibilityHint("Pause and save a sentence near the center of the page.")
-                            .accessibilityIdentifier("reader.readHere")
-                            .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
-                    }
-                    Spacer()
-                    if let player = book.player {
-                        Button {
-                            if player.isPlaying { player.pause() } else { player.play() }
-                        } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(player.isPlaying ? "Pause" : "Resume")
-                        .accessibilityIdentifier("reader.toggle")
-                        .accessibilityValue(edition.passages[player.position].anchor.quote)
-                        .accessibilityHint("Controls narration at the saved passage.")
-                        .disabled(book.savingPlace)
-                        Spacer()
-                    }
-                    if mode == .artOnly {
-                        Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
-                    } else {
-                        Button("Listen Here") { choose(.listen) }
-                            .accessibilityHint("Start narration from a sentence near the center of the page.")
-                            .accessibilityIdentifier("reader.listenHere")
-                            .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
-                    }
+                if !typeSize.isAccessibilitySize {
+                    ToolbarItemGroup(placement: .bottomBar) { transportActions }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Reader options", systemImage: "list.bullet") {

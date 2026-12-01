@@ -66,6 +66,63 @@ final class EPUBReaderTests: XCTestCase {
     }
     #endif
 
+    @MainActor func testShelfAndRenderedReaderAtAccessibilityExtraLarge() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+        let heading = app.staticTexts["Your first book"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 15))
+        let standardHeight = heading.frame.height
+        app.terminate()
+        app.launchArguments = ["--qa-library", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        XCTAssertTrue(heading.waitForExistence(timeout: 15))
+        XCTAssertGreaterThan(heading.frame.height, standardHeight)
+        XCTAssertTrue(app.buttons["shelf.import"].wait(for: \.isHittable, toEqual: true, timeout: 15))
+        try app.performAccessibilityAudit(for: [.contrast, .dynamicType, .hitRegion, .textClipped])
+
+        func reveal(_ button: XCUIElement) {
+            for _ in 0..<6 where !button.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            XCTAssertTrue(button.isHittable)
+        }
+        let demo = app.buttons["shelf.demo"]
+        reveal(demo)
+        demo.tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        let readHere = app.buttons["reader.readHere"]
+        func openReader() {
+            let read = app.buttons["shelf.read"]
+            reveal(read)
+            read.tap()
+            XCTAssertTrue(readHere.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        }
+        openReader()
+        let prose = app.webViews.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "A folded ticket lay beneath the lantern.")
+        ).firstMatch
+        XCTAssertTrue(prose.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        try app.performAccessibilityAudit(for: [.contrast, .dynamicType, .textClipped])
+
+        // The audit cycles content sizes. Exercise transport in a fresh reader at the requested size.
+        app.terminate()
+        app.launch()
+        openReader()
+        let listen = app.buttons["reader.listenHere"]
+        listen.tap()
+        let transport = app.buttons["reader.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 15))
+        XCTAssertTrue(readHere.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertTrue(listen.isHittable)
+        XCTAssertTrue(readHere.isHittable)
+        readHere.tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.import"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testReadAndBrowseWithoutMovingNarration() {
         checkReader(demo: "shelf.demo", opening: "A folded ticket lay beneath the lantern.",
                     chapter: "The morning ticket", passage: "In the morning, Mira unfolded the ticket.")
