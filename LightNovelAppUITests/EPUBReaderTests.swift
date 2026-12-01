@@ -1821,7 +1821,7 @@ final class EPUBReaderTests: XCTestCase {
         device.orientation = .portrait
         let app = try await openMarkerReader(longFirstMarker: true, nestedContents: true, automaticFollow: true)
         // Unfolded Duo can have a wide reader window even in device portrait.
-        let initialWindow = app.frame
+        let initialWindow = app.windows.firstMatch.frame
         let startsBesideReader = initialWindow.width >= 601 && initialWindow.width > initialWindow.height
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
