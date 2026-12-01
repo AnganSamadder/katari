@@ -1429,6 +1429,9 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
         toggle.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        if app.buttons["Close illustrations"].exists {
+            XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        }
         app.closeIllustrations()
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         transport.tap()
