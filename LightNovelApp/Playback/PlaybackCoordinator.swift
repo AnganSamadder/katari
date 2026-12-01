@@ -90,6 +90,7 @@ final class PlaybackCoordinator {
 
     private(set) var position: Int { didSet { system?.publish() } }
     private(set) var pauseRevision = 0
+    private(set) var hasStartedNarration = false
     private(set) var hasExplicitPausedSeek = false
     private(set) var isPlaying = false {
         didSet {
@@ -186,6 +187,8 @@ final class PlaybackCoordinator {
 
     func play() {
         guard !isPlaying, edition.passages.indices.contains(position), !expireSleep() else { return }
+        // Output can reject a clip or voice synchronously and pause during startup.
+        defer { if isPlaying { hasStartedNarration = true } }
         let replacingPreview = preview != nil
         if replacingPreview { stopOutput(deactivate: false) }
         if let premiumChapter {

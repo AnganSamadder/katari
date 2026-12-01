@@ -7,6 +7,7 @@ final class PlaybackTests: XCTestCase {
     final class Output: PlaybackOutput {
         var active = false
         var failActivation = false
+        var rejectSpeech = false
         var sampleFinished: (@MainActor @Sendable (PlaybackResult) -> Void)?
         var sampleURL: URL?
         func previewClip(_ url: URL, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
@@ -37,6 +38,7 @@ final class PlaybackTests: XCTestCase {
         func stop() { sampleFinished = nil; finished = nil; clipTime = nil; clipProgress = nil; clipFinished = nil }
         func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
             XCTAssertTrue(active)
+            if rejectSpeech { finished(.unavailable); return }
             voices.append(voiceID)
             spoken.append(text)
             rates.append(rate)
@@ -708,6 +710,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.position, 2)
         XCTAssertTrue(player.message?.contains("ja") == true)
         XCTAssertTrue(player.needsDeviceVoice)
+        XCTAssertFalse(player.hasStartedNarration)
         XCTAssertFalse(output.active)
         player.seek(to: 1)
         XCTAssertNil(player.message)
@@ -721,9 +724,17 @@ final class PlaybackTests: XCTestCase {
         player.play()
         XCTAssertTrue(player.message?.contains("Audio output") == true)
         XCTAssertFalse(player.needsDeviceVoice)
+        XCTAssertFalse(player.hasStartedNarration)
         output.failActivation = false
+        output.rejectSpeech = true
         player.play()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.hasStartedNarration)
+        output.rejectSpeech = false
+        player.play()
+        XCTAssertTrue(player.hasStartedNarration)
         output.finished?(.cancelled)
+        XCTAssertTrue(player.hasStartedNarration)
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(output.active)
         player.play()

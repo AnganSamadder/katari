@@ -1347,6 +1347,87 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, paused)
     }
 
+    @MainActor func testPlayAndPauseWhileInspectingAnIllustration() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let passage = "The gate opens" + String(repeating: " beside the quiet river", count: 35) + "."
+        let app = try await openMarkerReader(firstChapter: """
+            <p>The ferry waits.</p>
+            <figure><img src="../Images/landing.jpg" alt="Harbor ropes"/></figure>
+            <p>\(passage)</p>
+            """, automaticFollow: true)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Find in book"].tap()
+        let query = app.textFields["find.query"]
+        query.tap()
+        query.typeText("gate opens\n")
+        app.buttons["find.passage.1"].tap()
+        XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Illustrations"].tap()
+        app.buttons["Inspect"].tap()
+        let toggle = app.buttons["illustrations.playback"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(toggle.label, "Play")
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Play", timeout: 10))
+        XCTAssertTrue(app.buttons["Zoom in"].isHittable)
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        let transport = app.buttons["reader.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertTrue((transport.value as? String)?.hasPrefix("The gate opens") == true)
+        let follow = app.buttons["reader.follow"]
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 8))
+        transport.tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+
+        app.webViews.firstMatch.swipeUp()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Follow audio", timeout: 10))
+        options.tap()
+        app.buttons["Illustrations"].tap()
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        XCTAssertEqual(follow.label, "Follow audio")
+        transport.tap()
+    }
+
+    @MainActor func testIllustrationsStartFollowingAfterPreparingAnIdlePlayer() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: true)
+        let options = app.buttons["reader.chapters"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        options.tap()
+        app.buttons["Premium voice"].tap()
+        app.navigationBars["Premium voice"].buttons["Done"].tap()
+        let transport = app.buttons["reader.toggle"]
+        XCTAssertTrue(transport.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let follow = app.buttons["reader.follow"]
+        XCTAssertEqual(follow.label, "Follow audio")
+        options.tap()
+        app.buttons["Illustrations"].tap()
+        let toggle = app.buttons["illustrations.playback"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        transport.tap()
+    }
+
     @MainActor func testInspectReachedIllustrationsAndReturnToTheSavedPassage() async throws {
         let device = XCUIDevice.shared
         let original = device.orientation

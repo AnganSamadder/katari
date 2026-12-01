@@ -185,18 +185,11 @@ struct IllustrationsView: View {
     let store: LibraryStore
     let state: ArtPanelState
     let canGoToFigure: Bool
-    enum Presentation {
-        case primary, sheet, companion(close: () -> Void)
-    }
-    var presentation: Presentation = .sheet
+    var closeCompanion: (() -> Void)? = nil
     let goToFigure: (ReachedArtwork.Plate) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        switch presentation {
-        case .primary:
-            content
-        case let .companion(closeCompanion):
+        if let closeCompanion {
             VStack(spacing: 0) {
                 HStack {
                     Text("Illustrations").font(.headline).accessibilityAddTraits(.isHeader)
@@ -208,15 +201,8 @@ struct IllustrationsView: View {
                 .padding(.horizontal)
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        case .sheet:
-            NavigationStack {
-                content
-                    .navigationTitle("Illustrations")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                    }
-            }
+        } else {
+            content
         }
     }
 
