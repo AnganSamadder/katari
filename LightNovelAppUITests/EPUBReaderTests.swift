@@ -1820,12 +1820,22 @@ final class EPUBReaderTests: XCTestCase {
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
         let app = try await openMarkerReader(longFirstMarker: true, nestedContents: true, automaticFollow: true)
+        // Unfolded Duo can have a wide reader window even in device portrait.
+        let initialWindow = app.frame
+        let startsBesideReader = initialWindow.width >= 601 && initialWindow.width > initialWindow.height
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
         app.buttons["Audio controls"].tap()
         let sheet = app.navigationBars["Audio controls"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let close = app.buttons["Close audio controls"]
+        if startsBesideReader {
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertFalse(sheet.exists)
+            XCTAssertTrue(app.webViews.firstMatch.isHittable)
+        } else {
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        }
         let play = app.buttons["Play from saved passage"]
         XCTAssertTrue(play.isHittable)
         XCTAssertFalse(app.buttons["player.toggle"].exists)
@@ -1833,8 +1843,7 @@ final class EPUBReaderTests: XCTestCase {
         play.tap()
         let toggle = app.buttons["player.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        device.orientation = .landscapeLeft
-        let close = app.buttons["Close audio controls"]
+        if !startsBesideReader { device.orientation = .landscapeLeft }
         XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertFalse(sheet.exists)
         XCTAssertTrue(app.webViews.firstMatch.isHittable)
@@ -1873,10 +1882,11 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Audio controls"].tap()
         XCTAssertTrue(position.waitForExistence(timeout: 10))
         XCTAssertEqual(toggle.label, "Play")
-        device.orientation = .portrait
-        XCTAssertTrue(sheet.buttons["Done"].wait(for: \.isHittable, toEqual: true, timeout: 10))
+        if !startsBesideReader { device.orientation = .portrait }
+        let dismiss = startsBesideReader ? close : sheet.buttons["Done"]
+        XCTAssertTrue(dismiss.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
-        sheet.buttons["Done"].tap()
+        dismiss.tap()
         XCTAssertTrue(position.waitForNonExistence(timeout: 10))
         XCTAssertEqual(readerToggle.label, "Resume")
     }
