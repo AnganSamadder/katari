@@ -1038,13 +1038,19 @@ final class EPUBReaderTests: XCTestCase {
         }
         let reset = app.buttons["Reset preferences"]
         let confirmation = app.alerts["Reset reading and audio defaults?"]
+        app.revealSettingsRow(reset)
         reset.tap()
         confirmation.buttons["Cancel"].tap()
+        app.revealSettingsRow(rate, towardTop: true)
         XCTAssertTrue(rate.label.hasSuffix("1.75×"))
+        app.revealSettingsRow(privacy)
         XCTAssertEqual(privacy.value as? String, "0")
+        app.revealSettingsRow(reset)
         reset.tap()
         confirmation.buttons["Reset preferences"].tap()
+        app.revealSettingsRow(rate, towardTop: true)
         XCTAssertTrue(rate.wait(for: \.label, toEqual: "Default speech rate, 1×", timeout: 10))
+        app.revealSettingsRow(privacy)
         XCTAssertEqual(privacy.value as? String, "1")
         app.buttons["Done"].tap()
 
@@ -2145,6 +2151,16 @@ final class EPUBReaderTests: XCTestCase {
 }
 
 extension XCUIApplication {
+    @MainActor func revealSettingsRow(_ row: XCUIElement, towardTop: Bool = false) {
+        let form = collectionViews["settings.form"]
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        for _ in 0..<6 {
+            if row.exists && row.isHittable { return }
+            if towardTop { form.swipeDown(velocity: .slow) } else { form.swipeUp(velocity: .slow) }
+        }
+        XCTAssertTrue(row.isHittable)
+    }
+
     @MainActor func tapReaderOption(_ title: String) {
         let option = buttons[title]
         if !(option.exists && option.isHittable),

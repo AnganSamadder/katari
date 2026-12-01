@@ -60,6 +60,7 @@ struct ShelfSettings: View {
                     Button("Reset preferences", role: .destructive) { confirmingReset = true }
                 }
             }
+            .accessibilityIdentifier("settings.form")
             .alert("Reset reading and audio defaults?", isPresented: $confirmingReset) {
                 Button("Cancel", role: .cancel) {}
                 Button("Reset preferences", role: .destructive) { ReadingPreferences.resetReadingAndAudio() }
