@@ -411,13 +411,14 @@ struct EPUBReader: View {
             }
         }
         .sheet(item: compactCompanionSheet, onDismiss: {
-            if deferredIllustrationFollow {
-                deferredIllustrationFollow = false
+            let restoreFollow = deferredIllustrationFollow
+            deferredIllustrationFollow = false
+            if let plate = selectedFigure {
+                selectedFigure = nil
+                Task { await showFigure(plate, endingFollowSuspension: restoreFollow) }
+            } else if restoreFollow {
                 book.restorePageFollow(resume: true)
             }
-            guard let plate = selectedFigure else { return }
-            selectedFigure = nil
-            Task { await showFigure(plate) }
         }) { presented in
             if presented == .audio {
                 NavigationStack {
@@ -651,13 +652,13 @@ struct EPUBReader: View {
         if leavingArt { book.restorePageFollow(resume: true) }
     }
 
-    private func showFigure(_ plate: ReachedArtwork.Plate) async {
+    private func showFigure(_ plate: ReachedArtwork.Plate, endingFollowSuspension: Bool = false) async {
         if mode == .artOnly {
             returnToPage()
         } else if textOnly {
             await changeMode(to: .illustrated)
         }
-        await book.openFigure(plate, in: edition, store: store)
+        await book.openFigure(plate, in: edition, store: store, endingFollowSuspension: endingFollowSuspension)
     }
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
@@ -1354,7 +1355,11 @@ final class ReaderBook: EPUBNavigatorDelegate {
         }?.value
     }
 
-    func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore) async {
+    func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore,
+                    endingFollowSuspension: Bool = false) async {
+        // Text Only has finished reflowing. An explicit browse below supersedes the
+        // scheduled restore; an unavailable figure leaves that restore in place.
+        if endingFollowSuspension { restorePageFollow(resume: true) }
         guard let reader = navigator else { return }
         guard ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.contains(plate),
               let figureHref = plate.figureHref, let href = AnyURL(string: figureHref),
