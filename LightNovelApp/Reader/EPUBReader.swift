@@ -388,6 +388,8 @@ struct EPUBReader: View {
                 withTransaction(transaction) { placement = next }
             }
         }
+        // A menu's keyboard must not turn an inline companion into a presented sheet.
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(item: $editingText, onDismiss: {
             if let revision = followBeforeEditing {
                 Task { await book.finishTextEditing(followingAt: revision) }
