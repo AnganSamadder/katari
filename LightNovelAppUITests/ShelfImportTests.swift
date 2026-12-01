@@ -47,10 +47,19 @@ final class ShelfImportTests: XCTestCase {
         privacy.tap()
         let page = app.navigationBars["Data and privacy"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
-        for phrase in ["stored on this device", "voice installed on this device", "source EPUB in Files is kept"] {
-            let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
+        let disclosures = [
+            ["stored on this device"],
+            ["voice installed on this device"],
+            ["When you approve the chapter, Katari sends the passage text to ElevenLabs",
+             "Allow cloud text submission", "estimated cost"],
+            ["Manage downloaded narration", "On-device storage", "Premium voice", "Disconnect"],
+            ["source EPUB in Files is kept"]
+        ]
+        for terms in disclosures {
+            let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", terms[0])).firstMatch
             if !row.isHittable { app.swipeUp() }
-            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(row.isHittable, terms[0])
+            for term in terms.dropFirst() { XCTAssertTrue(row.label.contains(term), term) }
         }
         page.buttons.element(boundBy: 0).tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
