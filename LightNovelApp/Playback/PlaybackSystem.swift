@@ -67,12 +67,17 @@ final class PlaybackSystem {
         remote.togglePlayPauseCommand.isEnabled = hasBook
         remote.previousTrackCommand.isEnabled = player.position > 0
         remote.nextTrackCommand.isEnabled = player.position + 1 < player.edition.passages.count
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = hasBook ? [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: privateLockScreen ? BrandConfig.displayName : title,
             MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? player.rate : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: player.rate,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
-        ] : nil
+        ]
+        if let clip = player.currentClip {
+            info[MPMediaItemPropertyPlaybackDuration] = clip.duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = player.clipOffset
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = hasBook ? info : nil
     }
 
     func disconnect() {

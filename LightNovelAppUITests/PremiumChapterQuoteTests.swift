@@ -250,7 +250,24 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
     }
 
     @MainActor func testApproveChapterFromReader() { approveChapter(fromReader: true) }
-    @MainActor func testApproveChapterFromShelfListen() { approveChapter(fromReader: false) }
+    @MainActor func testApproveChapterFromShelfListen() {
+        let app = XCUIApplication()
+        approveChapter(fromReader: false, app: app)
+        let toggle = app.buttons["player.toggle"]
+        toggle.tap()
+        let slider = app.sliders["player.clipPosition"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.45)
+        XCTAssertEqual(toggle.label, "Play")
+        let elapsed = app.staticTexts["player.clipElapsed"]
+        let pausedAt = elapsed.label
+        XCTAssertTrue(["0:07", "0:08", "0:09"].contains(pausedAt), "Paused at " + pausedAt)
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 4))
+        let advances = NSPredicate(format: "label IN %@", (10...17).map { "0:" + String($0) })
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advances, object: elapsed)],
+                                     timeout: 7), .completed)
+    }
 
     @MainActor func testConfirmAndSavePreparedChapterForOfflineReplay() {
         let app = XCUIApplication()

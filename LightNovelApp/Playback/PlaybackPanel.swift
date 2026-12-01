@@ -34,6 +34,10 @@ struct PlaybackPanel: View {
                         Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
                         if player.premiumChapter != nil {
                             Text("Premium narration").accessibilityIdentifier("player.premium")
+                            if let clip = player.currentClip {
+                                ClipScrubber(player: player, clip: clip)
+                                    .id(clip.url)
+                            }
                         }
                         if let message = player.message { Text(message) }
                         if player.needsDeviceVoice {
@@ -109,6 +113,45 @@ struct PlaybackPanel: View {
         SleepTimerMenu(player: player).frame(minHeight: 44)
         Button("Device voice") { choosingVoice = true }
             .frame(minHeight: 44)
+    }
+}
+
+private struct ClipScrubber: View {
+    let player: PlaybackCoordinator
+    let clip: PremiumNarrationClip
+    @State private var draft: Double?
+
+    private var elapsed: Double { draft ?? player.clipOffset }
+
+    var body: some View {
+        VStack {
+            let range = (clip.timings.first?.start ?? 0)...clip.duration
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, elapsed)) }, set: { draft = $0 }),
+                   in: range) {
+                Text("Audio position")
+            } onEditingChanged: { editing in
+                if !editing, let draft {
+                    player.seekClip(to: draft, in: clip.url)
+                    self.draft = nil
+                }
+            }
+            .accessibilityValue("\(Int(elapsed)) of \(Int(clip.duration)) seconds")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: player.seekClip(to: player.clipOffset + 5, in: clip.url)
+                case .decrement: player.seekClip(to: player.clipOffset - 5, in: clip.url)
+                @unknown default: break
+                }
+            }
+            .accessibilityIdentifier("player.clipPosition")
+            HStack {
+                Text(Duration.seconds(Int(elapsed)).formatted(.time(pattern: .minuteSecond)))
+                    .accessibilityIdentifier("player.clipElapsed")
+                Spacer()
+                Text(Duration.seconds(Int(clip.duration)).formatted(.time(pattern: .minuteSecond)))
+            }
+            .font(.caption.monospacedDigit())
+        }
     }
 }
 

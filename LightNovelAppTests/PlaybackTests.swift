@@ -124,6 +124,90 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(saves.isEmpty)
     }
 
+    func testSeekWithinGeneratedClipKeepsPlaybackStateAndPublishesItsTimeline() async throws {
+        let book = edition
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: 0, voice: "V", model: .flash)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chapter = try await PremiumGeneratedChapter.generate(approved: quote, edition: book,
+            ledger: root.appending(path: "ledger"), workspace: .init(temporaryRoot: root), checkAuthorization: {}) { chunk in
+            Task { try await PremiumTestNarration.response(for: chunk) }
+        }
+        let clip = try XCTUnwrap(chapter.clips.first)
+        XCTAssertEqual(clip.timings.count, 3)
+        let output = Output()
+        var saves: [Int] = []
+        var canSave = true
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output, selectVoice: { "device" }) {
+            guard canSave else { return false }
+            saves.append($0)
+            return true
+        }
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        defer { player.close() }
+        let center = MPNowPlayingInfoCenter.default()
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration])
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double, clip.duration)
+        let staleProgress = try XCTUnwrap(output.clipProgress)
+        let staleEnd = try XCTUnwrap(output.clipFinished)
+        output.clipTime = 1.5
+        staleProgress(1.5)
+        XCTAssertEqual(player.clipOffset, 1.5)
+        let mid = clip.timings[1].start + 0.5
+        player.seekClip(to: mid, in: clip.url)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(output.clipStarts.last, mid)
+        staleProgress(0)
+        staleEnd(true)
+        XCTAssertEqual(player.position, 1)
+        XCTAssertEqual(player.clipOffset, mid)
+        player.pause()
+        let starts = output.clipStarts
+        player.seekClip(to: .infinity, in: clip.url)
+        player.seekClip(to: 0, in: root)
+        XCTAssertEqual(player.clipOffset, mid)
+        player.seekClip(to: 100, in: clip.url)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.hasExplicitPausedSeek)
+        XCTAssertEqual(player.position, 2)
+        XCTAssertEqual(player.clipOffset, clip.duration.nextDown)
+        XCTAssertEqual(output.clipStarts, starts)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, player.clipOffset)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        player.seekClip(to: -5, in: clip.url)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(player.clipOffset, clip.timings[0].start)
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, clip.timings[0].start)
+        output.clipTime = 1.25
+        output.clipProgress?(1.25)
+        canSave = false
+        player.seekClip(to: mid, in: clip.url)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(player.clipOffset, 1.25)
+        XCTAssertNotNil(player.message)
+        XCTAssertEqual(saves, [1, 2, 0])
+        output.failActivation = true
+        XCTAssertFalse(player.playPremiumChapter(chapter))
+        XCTAssertEqual(player.clipOffset, clip.timings[0].start)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, player.clipOffset)
+        canSave = true
+        output.failActivation = false
+        player.play()
+        output.failActivation = true
+        XCTAssertTrue(player.seek(to: 1))
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.clipOffset, clip.timings[1].start)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, player.clipOffset)
+        player.didApplyVoice(preferenceChanged: true)
+        XCTAssertNil(player.currentClip)
+        XCTAssertNil(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime])
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration])
+    }
+
     func testGeneratedPlaybackKeepsPositionAcrossClipsPauseSpeedSeekAndChapterSleep() async throws {
         var book = edition
         book.passages[0].spokenText = String(repeating: "字", count: 2_401)
