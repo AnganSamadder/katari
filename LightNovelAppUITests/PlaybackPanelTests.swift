@@ -169,7 +169,7 @@ final class PlaybackPanelTests: XCTestCase {
         let chapters = app.buttons["reader.chapters"]
         XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         chapters.tap()
-        app.buttons["The morning ticket"].tap()
+        app.tapReaderOption("The morning ticket")
         let chapterOpening = app.webViews.staticTexts[firstLine]
         XCTAssertTrue(chapterOpening.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(paragraph.isHittable, "The target should be below the fold at the chapter opening")
@@ -205,7 +205,7 @@ final class PlaybackPanelTests: XCTestCase {
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 20))
         // Browse away without changing the saved audio position, then recover inside the reader.
         chapters.tap()
-        app.buttons["The last crossing"].tap()
+        app.tapReaderOption("The last crossing")
         XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "folded ticket"))
             .firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
         chapters.tap()
