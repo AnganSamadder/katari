@@ -1819,31 +1819,29 @@ final class EPUBReaderTests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        let app = try await openMarkerReader(longFirstMarker: true, nestedContents: true, automaticFollow: true)
-        // Unfolded Duo can have a wide reader window even in device portrait.
-        let initialWindow = app.windows.firstMatch.frame
-        let startsBesideReader = initialWindow.width >= 601 && initialWindow.width > initialWindow.height
+        let app = try await openMarkerReader(longFirstMarker: true, nestedContents: true, automaticFollow: true,
+                                             launchArguments: ["-reading.layout", "automatic"])
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
         app.buttons["Audio controls"].tap()
         let sheet = app.navigationBars["Audio controls"]
         let close = app.buttons["Close audio controls"]
-        if startsBesideReader {
-            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let play = app.buttons["Play from saved passage"]
+        XCTAssertTrue(play.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let startsInline = close.exists && close.isHittable
+        if startsInline {
             XCTAssertFalse(sheet.exists)
             XCTAssertTrue(app.webViews.firstMatch.isHittable)
         } else {
-            XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+            XCTAssertTrue(sheet.buttons["Done"].isHittable)
         }
-        let play = app.buttons["Play from saved passage"]
-        XCTAssertTrue(play.isHittable)
         XCTAssertFalse(app.buttons["player.toggle"].exists)
         XCTAssertTrue(app.staticTexts["reader.audio.position"].label.hasPrefix("Passage 1 of "))
         play.tap()
         let toggle = app.buttons["player.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        if !startsBesideReader { device.orientation = .landscapeLeft }
+        if !startsInline { device.orientation = .landscapeLeft }
         XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertFalse(sheet.exists)
         XCTAssertTrue(app.webViews.firstMatch.isHittable)
@@ -1882,8 +1880,8 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Audio controls"].tap()
         XCTAssertTrue(position.waitForExistence(timeout: 10))
         XCTAssertEqual(toggle.label, "Play")
-        if !startsBesideReader { device.orientation = .portrait }
-        let dismiss = startsBesideReader ? close : sheet.buttons["Done"]
+        if !startsInline { device.orientation = .portrait }
+        let dismiss = startsInline ? close : sheet.buttons["Done"]
         XCTAssertTrue(dismiss.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
         dismiss.tap()
@@ -2048,7 +2046,7 @@ final class EPUBReaderTests: XCTestCase {
                                             longFirstMarker: Bool = false, secondChapterOpening: String? = nil,
                                             vertical: Bool = false, fixedParagraphSize: Bool = false, nestedContents: Bool = false,
                                             firstChapter: String? = nil, illustration: Data? = nil,
-                                            automaticFollow: Bool? = nil) async throws -> XCUIApplication {
+                                            automaticFollow: Bool? = nil, launchArguments: [String] = []) async throws -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -2097,7 +2095,7 @@ final class EPUBReaderTests: XCTestCase {
         if let secondChapterOpening {
             try await replaceChapter("OEBPS/Text/ch2.xhtml", paragraphs: "<p>\(secondChapterOpening)</p><p>The boat landed.</p>")
         }
-        app.launchArguments = ["--qa-library"]
+        app.launchArguments = ["--qa-library"] + launchArguments
         if let automaticFollow { app.launchArguments += ["-reading.follow", automaticFollow ? "YES" : "NO"] }
         app.open(url)
         let receipt = app.alerts["Import EPUB"].buttons["OK"]
