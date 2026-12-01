@@ -11,7 +11,7 @@ final class ShelfImportTests: XCTestCase {
         settings.tap()
         let name = app.label
         let about = app.buttons["About \(name)"]
-        if !about.isHittable { app.swipeUp() }
+        app.revealSettingsRow(about)
         about.tap()
         let page = app.navigationBars["About"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
