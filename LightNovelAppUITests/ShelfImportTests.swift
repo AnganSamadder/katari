@@ -50,7 +50,8 @@ final class ShelfImportTests: XCTestCase {
         let disclosures = [
             ["stored on this device"],
             ["voice installed on this device"],
-            ["passage text to ElevenLabs", "Allow cloud text submission", "estimated cost", "approve"],
+            ["When you approve the chapter, Katari sends the passage text to ElevenLabs",
+             "Allow cloud text submission", "estimated cost"],
             ["Manage downloaded narration", "On-device storage", "Premium voice", "Disconnect"],
             ["source EPUB in Files is kept"]
         ]

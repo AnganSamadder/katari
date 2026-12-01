@@ -44,7 +44,7 @@ struct ShelfSettings: View {
                                 Text("Device narration reads passages aloud using a voice installed on this device.")
                             }
                             Section("Premium narration") {
-                                Text("Katari sends passage text to ElevenLabs to generate narration. Turn on Allow cloud text submission in Premium voice, then review the passage range and estimated cost before you approve each chapter.")
+                                Text("Turn on Allow cloud text submission in Premium voice, then review the passage range and estimated cost for each chapter. When you approve the chapter, Katari sends the passage text to ElevenLabs to generate audio.")
                                 Text("To disconnect your key, choose Disconnect in Premium voice. To manage saved audio, choose Manage downloaded narration in On-device storage.")
                             }
                             Section("Remove a book") {
