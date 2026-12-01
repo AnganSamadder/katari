@@ -214,8 +214,8 @@ final class PlaybackCoordinator {
     func playPremiumChapter(_ chapter: PremiumGeneratedChapter) -> Bool {
         guard edition.id == chapter.editionID, let start = clipLocation(position, in: chapter), !expireSleep() else { return false }
         pause()
-        premiumChapter = chapter
         (clipIndex, clipOffset) = start
+        premiumChapter = chapter
         play()
         return isPlaying
     }
@@ -427,21 +427,25 @@ final class PlaybackCoordinator {
         }
         if case .chapterEnd = sleepTimer { clearSleep() }
         hasExplicitPausedSeek = !isPlaying && !resume
-        if resume { play() } else { system?.publish() }
+        if resume { play() }
+        if !isPlaying { system?.publish() }
         return true
     }
 
     func seekClip(to seconds: Double, in url: URL) {
         guard seconds.isFinite, let clip = currentClip, clip.url == url,
-              let first = clip.timings.first, let chapter = premiumChapter, !expireSleep() else { return }
+              let first = clip.timings.first, !expireSleep() else { return }
         let target = min(clip.duration.nextDown, max(first.start, seconds))
         let passage = clip.timings.last(where: { $0.start <= target })?.passage ?? first.passage
-        guard saveClipPosition(passage, in: chapter) else { return }
+        if passage != position, !commitPosition(passage) {
+            pause()
+            return
+        }
         clipOffset = target
         message = nil
         hasExplicitPausedSeek = !isPlaying
-        if isPlaying {
-            startClip(chapter)
+        if isPlaying, let premiumChapter {
+            startClip(premiumChapter)
         } else {
             system?.publish()
         }

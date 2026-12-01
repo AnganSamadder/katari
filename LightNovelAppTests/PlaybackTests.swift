@@ -181,13 +181,27 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(player.clipOffset, clip.timings[0].start)
         player.play()
         XCTAssertEqual(output.clipStarts.last, clip.timings[0].start)
+        output.clipTime = 1.25
+        output.clipProgress?(1.25)
         canSave = false
         player.seekClip(to: mid, in: clip.url)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.position, 0)
-        XCTAssertEqual(player.clipOffset, clip.timings[0].start)
+        XCTAssertEqual(player.clipOffset, 1.25)
         XCTAssertNotNil(player.message)
         XCTAssertEqual(saves, [1, 2, 0])
+        output.failActivation = true
+        XCTAssertFalse(player.playPremiumChapter(chapter))
+        XCTAssertEqual(player.clipOffset, clip.timings[0].start)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, player.clipOffset)
+        canSave = true
+        output.failActivation = false
+        player.play()
+        output.failActivation = true
+        XCTAssertTrue(player.seek(to: 1))
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.clipOffset, clip.timings[1].start)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, player.clipOffset)
         player.didApplyVoice(preferenceChanged: true)
         XCTAssertNil(player.currentClip)
         XCTAssertNil(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime])

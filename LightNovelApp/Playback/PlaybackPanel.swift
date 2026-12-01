@@ -125,8 +125,9 @@ private struct ClipScrubber: View {
 
     var body: some View {
         VStack {
-            Slider(value: Binding(get: { elapsed }, set: { draft = $0 }),
-                   in: (clip.timings.first?.start ?? 0)...clip.duration) {
+            let range = (clip.timings.first?.start ?? 0)...clip.duration
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, elapsed)) }, set: { draft = $0 }),
+                   in: range) {
                 Text("Audio position")
             } onEditingChanged: { editing in
                 if !editing, let draft {
