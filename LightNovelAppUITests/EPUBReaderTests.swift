@@ -1386,7 +1386,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.buttons["Zoom in"].isHittable)
         toggle.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        app.closeIllustrations()
         let transport = app.buttons["reader.toggle"]
         XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
         XCTAssertTrue((transport.value as? String)?.hasPrefix("The gate opens") == true)
@@ -1402,7 +1402,7 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
         toggle.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        app.closeIllustrations()
         XCTAssertTrue(transport.wait(for: \.label, toEqual: "Pause", timeout: 10))
         XCTAssertEqual(follow.label, "Follow audio")
         transport.tap()
@@ -1429,7 +1429,10 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
         toggle.tap()
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        app.navigationBars["Illustrations"].buttons["Done"].tap()
+        if app.buttons["Close illustrations"].exists {
+            XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
+        }
+        app.closeIllustrations()
         XCTAssertTrue(follow.wait(for: \.label, toEqual: "Following audio", timeout: 10))
         transport.tap()
     }
@@ -2151,6 +2154,13 @@ final class EPUBReaderTests: XCTestCase {
 }
 
 extension XCUIApplication {
+    @MainActor fileprivate func closeIllustrations() {
+        let sheet = navigationBars["Illustrations"]
+        let close = sheet.exists ? sheet.buttons["Done"] : buttons["Close illustrations"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        close.tap()
+    }
+
     @MainActor func revealSettingsRow(_ row: XCUIElement, towardTop: Bool = false) {
         let form = collectionViews["settings.form"]
         XCTAssertTrue(form.waitForExistence(timeout: 5))
