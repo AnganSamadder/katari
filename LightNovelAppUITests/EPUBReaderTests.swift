@@ -801,7 +801,8 @@ final class EPUBReaderTests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false)
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false,
+                                             launchArguments: ["-reading.layout", "automatic"])
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
@@ -814,19 +815,40 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(enter.wait(for: \.isHittable, toEqual: true, timeout: 10))
         // Accessibility converts window coordinates to points and can introduce rounding error.
         XCTAssertGreaterThanOrEqual(enter.frame.height, 44 - 0.001)
+        let audioSheet = app.navigationBars["Audio controls"]
+        let closePane = app.buttons["Close audio controls"]
+        let startsInSheet = audioSheet.exists
+        let controlsWindow = app.windows.containing(.button, identifier: "Nightstand").firstMatch
+        XCTAssertTrue(controlsWindow.exists)
+        if controlsWindow.horizontalSizeClass == .compact && controlsWindow.frame.height > controlsWindow.frame.width {
+            XCTAssertTrue(startsInSheet, "A compact portrait reader should open audio controls in a sheet.")
+        }
+        let portraitClose = startsInSheet ? audioSheet.buttons["Done"] : closePane
+        XCTAssertTrue(portraitClose.isHittable)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
+        let nightstandWindow = app.windows.containing(.scrollView, identifier: "nightstand.scroll").firstMatch
         let toggle = screen.buttons["player.toggle"]
         let timer = screen.buttons["player.sleep"]
         let exit = screen.buttons["Exit nightstand"]
         func rotate(to orientation: UIDeviceOrientation) async {
             let previous = screen.frame.size
             device.orientation = orientation
+            var lastFrame: CGRect?
             let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let window = app.frame
-                guard screen.exists, (window.width > window.height) == orientation.isLandscape else { return false }
+                let previousSample = lastFrame
+                lastFrame = nil
+                guard device.orientation == orientation, nightstandWindow.exists else { return false }
+                // The app and its rotated window can report different coordinate spaces on Duo.
+                let window = nightstandWindow.frame
                 let frame = screen.frame
-                return !frame.isEmpty && frame.size != previous && window.insetBy(dx: -1, dy: -1).contains(frame)
+                guard !frame.isEmpty, window.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+                // An unfolded reader can already be wide before the device turns.
+                if startsInSheet && ((window.width > window.height) != orientation.isLandscape || frame.size == previous) {
+                    return false
+                }
+                lastFrame = frame
+                return frame == previousSample
             }, object: nil)
             await fulfillment(of: [laidOut], timeout: 10)
         }
@@ -849,8 +871,8 @@ final class EPUBReaderTests: XCTestCase {
         reveal(exit)
         exit.tap()
 
-        XCTAssertTrue(app.buttons["Close audio controls"].wait(for: \.isHittable, toEqual: true, timeout: 15))
-        XCTAssertFalse(app.navigationBars["Audio controls"].exists)
+        XCTAssertTrue(closePane.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(audioSheet.exists)
         let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 15))
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
@@ -864,10 +886,13 @@ final class EPUBReaderTests: XCTestCase {
         toggle.tap()
         XCTAssertEqual(toggle.label, "Play")
         await rotate(to: .portrait)
+        reveal(timer)
+        XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
         reveal(exit)
         exit.tap()
-        XCTAssertTrue(app.navigationBars["Audio controls"].waitForExistence(timeout: 10))
-        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(portraitClose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["player.sleep"].label.contains("5 min"))
+        portraitClose.tap()
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Resume", timeout: 10))
         XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
         XCTAssertTrue(browsed.wait(for: \.isHittable, toEqual: true, timeout: 15))
