@@ -1058,6 +1058,7 @@ final class EPUBReaderTests: XCTestCase {
         rate.tap()
         app.buttons["1.75×"].tap()
         let privacy = app.switches["settings.private-lock-screen"]
+        app.revealSettingsRow(privacy)
         if privacy.value as? String != "0" {
             privacy.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         }
@@ -1082,7 +1083,7 @@ final class EPUBReaderTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--qa-library"]
         app.launch()
-        app.buttons["shelf.read"].tap()
+        app.tapShelfAction("shelf.read")
         openOptions()
         XCTAssertTrue(theme.label.contains("Follow system"))
         app.tapReaderOption("Bookmarks")
@@ -1108,6 +1109,7 @@ final class EPUBReaderTests: XCTestCase {
         defaultRate.tap()
         app.buttons[rate].tap()
         let privacy = app.switches["settings.private-lock-screen"]
+        app.revealSettingsRow(privacy)
         let previousPrivacy = try XCTUnwrap(privacy.value as? String)
         privacy.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertEqual(privacy.value as? String, previousPrivacy == "1" ? "0" : "1")
@@ -1116,7 +1118,7 @@ final class EPUBReaderTests: XCTestCase {
         app.launchArguments = ["--qa-library"]
         app.launch()
 
-        app.buttons["shelf.listen"].tap()
+        app.tapShelfAction("shelf.listen")
         let speed = app.buttons["player.speed"]
         XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · " + rate, timeout: 10))
         app.buttons["player.toggle"].tap()
@@ -1127,13 +1129,14 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Hide book details on Lock Screen"].tap()
         app.buttons["Done"].tap()
 
-        app.buttons["shelf.read"].tap()
+        app.tapShelfAction("shelf.read")
         XCTAssertTrue(listenHere.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         listenHere.tap()
         let toggle = app.buttons["reader.toggle"]
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
         app.buttons["reader.chapters"].tap()
+        app.revealReaderOption(speed)
         XCTAssertTrue(speed.wait(for: \.label, toEqual: "Speed · 0.5×", timeout: 10))
         speed.tap()
         app.buttons[rate].tap()
@@ -1141,7 +1144,9 @@ final class EPUBReaderTests: XCTestCase {
 
         settings.tap()
         XCTAssertTrue(defaultRate.label.hasSuffix(" " + rate), defaultRate.label)
+        app.revealSettingsRow(privacy)
         XCTAssertEqual(privacy.value as? String, previousPrivacy)
+        app.revealSettingsRow(defaultRate, towardTop: true)
         defaultRate.tap()
         app.buttons[previousRate].tap()
         app.buttons["Done"].tap()
@@ -2229,6 +2234,27 @@ final class EPUBReaderTests: XCTestCase {
 }
 
 extension XCUIApplication {
+    @MainActor fileprivate func tapShelfAction(_ identifier: String) {
+        let shelf = scrollViews.containing(.button, identifier: "shelf.import").firstMatch
+        let action = shelf.buttons[identifier]
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10))
+        func isVisible() -> Bool {
+            guard action.exists, !action.frame.isEmpty else { return false }
+            let center = CGPoint(x: action.frame.midX, y: action.frame.midY)
+            return shelf.frame.contains(center) && action.isHittable
+        }
+        for _ in 0..<4 {
+            if isVisible() { break }
+            if action.exists && action.frame.midY < shelf.frame.minY {
+                shelf.swipeDown(velocity: .slow)
+            } else {
+                shelf.swipeUp(velocity: .slow)
+            }
+        }
+        XCTAssertTrue(isVisible(), identifier)
+        action.tap()
+    }
+
     @MainActor fileprivate func closeIllustrations() {
         let sheet = navigationBars["Illustrations"]
         let close = sheet.exists ? sheet.buttons["Done"] : buttons["Close illustrations"]
@@ -2246,15 +2272,31 @@ extension XCUIApplication {
         XCTAssertTrue(row.isHittable)
     }
 
-    @MainActor func tapReaderOption(_ title: String) {
-        let option = buttons[title]
-        if !(option.exists && option.isHittable),
-           let menu = collectionViews.allElementsBoundByIndex.first(where: { $0.buttons["reader.layout"].exists }) {
-            for _ in 0..<5 {
-                if option.exists && option.isHittable { break }
+    @MainActor fileprivate func revealReaderOption(_ option: XCUIElement) {
+        guard !(option.exists && option.isHittable),
+              let menu = collectionViews.allElementsBoundByIndex.first(where: { $0.buttons["reader.layout"].exists })
+        else { return }
+
+        for _ in 0..<5 {
+            if option.exists && option.isHittable { return }
+            let keyboard = keyboards.firstMatch
+            if keyboard.exists && menu.frame.intersects(keyboard.frame) {
+                // Keep the drag inside the part of the menu above the keyboard.
+                let height = keyboard.frame.minY - menu.frame.minY
+                guard height > 0 else { break }
+                let top = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                let start = top.withOffset(CGVector(dx: 0, dy: height * 0.8))
+                let end = top.withOffset(CGVector(dx: 0, dy: height * 0.2))
+                start.press(forDuration: 0.1, thenDragTo: end)
+            } else {
                 menu.swipeUp(velocity: .slow)
             }
         }
+    }
+
+    @MainActor func tapReaderOption(_ title: String) {
+        let option = buttons[title]
+        revealReaderOption(option)
         option.tap()
     }
 }
