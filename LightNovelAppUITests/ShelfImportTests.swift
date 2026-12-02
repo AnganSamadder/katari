@@ -533,6 +533,7 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(edited.waitForNonExistence(timeout: 8))
         app.buttons["shelf.import"].tap()
         let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "Files did not present its Cancel button")
         // Files exposes Cancel while its sheet is still scaling into place on Duo.
         var previousFrame: CGRect?
         let cancelIsReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -544,7 +545,7 @@ final class ShelfImportTests: XCTestCase {
             defer { previousFrame = frame }
             return !frame.isEmpty && frame == previousFrame
         }, object: nil)
-        wait(for: [cancelIsReady], timeout: 15)
+        wait(for: [cancelIsReady], timeout: 10)
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
         XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 8))
