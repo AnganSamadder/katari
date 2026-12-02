@@ -133,7 +133,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         }
     }
 
-    public weak var delegate: EPUBNavigatorDelegate?
+    public weak var delegate: EPUBNavigatorDelegate? {
+        didSet {
+            if oldValue !== delegate { viewModel.discardRenderer() }
+        }
+    }
 
     /// Information about the visible portion of the publication, when rendered.
     public private(set) var viewport: NavigatorViewport? {
@@ -393,8 +397,14 @@ open class EPUBNavigatorViewController: InputObservableViewController,
 
     private var isActive = true
 
+    override open func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        viewModel.discardRenderer()
+    }
+
     @objc private func willResignActive() {
         isActive = false
+        viewModel.discardRenderer()
     }
 
     @objc private func didBecomeActive() {
@@ -1261,8 +1271,10 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
         )
         spreadView.delegate = self
 
-        let userContentController = spreadView.webView.configuration.userContentController
-        delegate?.navigator(self, setupUserScripts: userContentController)
+        if !spreadView.reusedRenderer {
+            let userContentController = spreadView.webView.configuration.userContentController
+            delegate?.navigator(self, setupUserScripts: userContentController)
+        }
 
         return spreadView
     }

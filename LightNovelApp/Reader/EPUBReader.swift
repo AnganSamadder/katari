@@ -1302,7 +1302,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             preferences.fontSize = fontSize
             preferences.lineHeight = ReaderTextSetting.lineSpacing.normalized(lineSpacing)
             preferences.pageMargins = ReaderTextSetting.pageMargins.normalized(pageMargins) / Self.pageGutter
-            let configuration = EPUBNavigatorViewController.Configuration(
+            var configuration = EPUBNavigatorViewController.Configuration(
                 preferences: preferences,
                 editingActions: EditingAction.defaultActions + [
                     EditingAction(title: "Listen from here", action: #selector(ReaderPageController.listenFromSelection))
@@ -1311,6 +1311,10 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 decorationTemplates: templates,
                 readiumCSSRSProperties: CSSRSProperties(pageGutter: CSSPxLength(Self.pageGutter))
             )
+            if publication.metadata.layout != .fixed {
+                // Reserve one forward preload position for the detached renderer.
+                configuration.preloadNextPositionCount -= 1
+            }
             let reader = try EPUBNavigatorViewController(publication: publication, initialLocation: start, config: configuration)
             pageMedia.setTextOnly(textOnly)
             rules = restrictions

@@ -25,5 +25,9 @@ let package = Package(
             ],
             resources: [.copy("EPUB/Assets"), .process("Resources")]
         ),
+        .testTarget(
+            name: "KatariEPUBNavigatorTests",
+            dependencies: ["KatariEPUBNavigator", .product(name: "ReadiumShared", package: "swift-toolkit")]
+        ),
     ]
 )

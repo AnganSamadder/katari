@@ -49,6 +49,11 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     private(set) var focusedResource: ReadingOrder.Index?
 
     let webView: WebView
+    let reusedRenderer: Bool
+    private let rendererGeneration: UInt
+    private var mayRetainRenderer = true
+    private var awaitingReusedDocument = false
+    var documentNavigation: WKNavigation?
 
     private var lastClick: ClickEvent?
 
@@ -71,17 +76,25 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         self.spread = spread
         self.animatedLoad = animatedLoad
 
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
-        config.mediaTypesRequiringUserActionForPlayback = .all
+        rendererGeneration = viewModel.rendererGeneration
+        if viewModel.publication.metadata.layout != .fixed, let spare = viewModel.takeRenderer() {
+            webView = spare
+            reusedRenderer = true
+            awaitingReusedDocument = true
+        } else {
+            let config = WKWebViewConfiguration()
+            config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
+            config.mediaTypesRequiringUserActionForPlayback = .all
 
-        // Disable the Apple Intelligence Writing tools in the web views.
-        // See https://github.com/readium/swift-toolkit/issues/509#issuecomment-2577780749
-        if #available(iOS 18.0, *) {
-            config.writingToolsBehavior = .none
+            // Disable the Apple Intelligence Writing tools in the web views.
+            // See https://github.com/readium/swift-toolkit/issues/509#issuecomment-2577780749
+            if #available(iOS 18.0, *) {
+                config.writingToolsBehavior = .none
+            }
+
+            webView = WebView(editingActions: viewModel.editingActions, configuration: config)
+            reusedRenderer = false
         }
-
-        webView = WebView(editingActions: viewModel.editingActions, configuration: config)
 
         super.init(frame: .zero)
 
@@ -93,7 +106,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         addSubview(webView)
         setupWebView()
 
-        for script in scripts {
+        for script in scripts where !reusedRenderer {
             webView.configuration.userContentController.addUserScript(script)
         }
         registerJSMessages()
@@ -107,6 +120,14 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     deinit {
         NotificationCenter.default.removeObserver(self)
         clear()
+        guard mayRetainRenderer, viewModel.publication.metadata.layout != .fixed else { return }
+        // UIKit removes the renderer from this dying spread after deinit returns.
+        let renderer = webView
+        let generation = rendererGeneration
+        Task { @MainActor [weak viewModel] in
+            guard UIApplication.shared.applicationState == .active else { return }
+            viewModel?.retainRenderer(renderer, from: generation)
+        }
     }
 
     /// Called when the spread view is removed from the view hierarchy, to
@@ -632,7 +653,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 extension EPUBSpreadView: WKScriptMessageHandler {
     /// Handles incoming calls from JS.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let handler = JSMessages[message.name] else {
+        guard !awaitingReusedDocument, let handler = JSMessages[message.name] else {
             return
         }
         handler(message.body)
@@ -640,6 +661,13 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 }
 
 extension EPUBSpreadView: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let navigation, navigation === documentNavigation {
+            awaitingReusedDocument = false
+            documentNavigation = nil
+        }
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
     }
@@ -668,6 +696,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        mayRetainRenderer = false
         delegate?.spreadViewDidTerminate()
     }
 }

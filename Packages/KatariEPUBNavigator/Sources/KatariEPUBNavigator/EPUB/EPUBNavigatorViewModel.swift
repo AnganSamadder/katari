@@ -21,6 +21,29 @@ enum EPUBScriptScope {
 }
 
 @MainActor final class EPUBNavigatorViewModel: Loggable {
+    // Keep one retired renderer within the publication that owns its scheme handler and scripts.
+    private var spareRenderer: WebView?
+    private(set) var rendererGeneration: UInt = 0
+
+    func takeRenderer() -> WebView? {
+        defer { spareRenderer = nil }
+        return spareRenderer
+    }
+
+    func retainRenderer(_ renderer: WebView, from generation: UInt) {
+        guard generation == rendererGeneration, spareRenderer == nil,
+              renderer.superview == nil else { return }
+        renderer.navigationDelegate = nil
+        renderer.uiDelegate = nil
+        renderer.scrollView.delegate = nil
+        spareRenderer = renderer
+    }
+
+    func discardRenderer() {
+        rendererGeneration &+= 1
+        spareRenderer = nil
+    }
+
     let publication: Publication
     let config: EPUBNavigatorViewController.Configuration
     let editingActions: EditingActionsController

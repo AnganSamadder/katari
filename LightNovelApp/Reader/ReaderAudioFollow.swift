@@ -94,9 +94,13 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
 
     // WebKit can round the offset by one CSS pixel after a programmatic scroll settles.
     private static let offsetTolerance = 1.0
+    // A recycled web view can display a different document at identical scroll coordinates.
+    private static let viewportScript = "[scrollX, scrollY, innerWidth, innerHeight, performance.timeOrigin]"
 
     private func movedWithinViewport(_ current: [Double], since previous: [Double]) -> Bool {
-        guard current.count == 4, previous.count == 4, current.suffix(2) == previous.suffix(2) else { return false }
+        guard current.count == 5, previous.count == 5 else { return false }
+        if current[4] != previous[4] { return true }
+        guard current[2] == previous[2], current[3] == previous[3] else { return false }
         return abs(current[0] - previous[0]) > Self.offsetTolerance || abs(current[1] - previous[1]) > Self.offsetTolerance
     }
 
@@ -112,7 +116,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                 guard !Task.isCancelled, active, rendering == nil, let lastPage, let lastViewport else { return }
                 guard let page = VisiblePassage.settledPage(in: reader.view) else { continue }
                 let observedRevision = revision
-                let current = try? await page.evaluateJavaScript("[scrollX, scrollY, innerWidth, innerHeight]") as? [Double]
+                let current = try? await page.evaluateJavaScript(Self.viewportScript) as? [Double]
                 guard !Task.isCancelled, revision == observedRevision, let current else { return }
                 if page !== lastPage || movedWithinViewport(current, since: lastViewport) {
                     detach()
@@ -160,7 +164,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
             guard request.revision == revision, request.player.position == request.index,
                   request.player.isPlaying == request.narrating else { return }
             if let page = VisiblePassage.settledPage(in: reader.view) {
-                let viewportJS = "[scrollX, scrollY, innerWidth, innerHeight]"
+                let viewportJS = Self.viewportScript
                 // A keyboard or accessibility scroll can move the page without starting a pan.
                 if let lastViewport, !request.recenter, !jumped {
                     let current = try? await page.evaluateJavaScript(viewportJS) as? [Double]
@@ -181,6 +185,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                         let move = """
                         (() => {
                           const expected = \(expected), now = \(viewportJS);
+                          if (expected && expected[4] !== now[4]) return "browsing";
                           if (expected && expected[2] === now[2] && expected[3] === now[3] &&
                               (Math.abs(expected[0] - now[0]) > \(Self.offsetTolerance) || Math.abs(expected[1] - now[1]) > \(Self.offsetTolerance))) return "browsing";
                           if (!(\(script))) return null;
@@ -195,7 +200,7 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
                         guard request.attachment == attachment else { return }
                         if request.narrating && !request.player.isPlaying { clearNarrationMark() }
                         if result as? String == "browsing" { detach(); return }
-                        if let result = result as? [Double], result.count == 4 {
+                        if let result = result as? [Double], result.count == 5 {
                             // Even a superseded spoken index may have moved this page.
                             lastPage = page
                             lastViewport = result

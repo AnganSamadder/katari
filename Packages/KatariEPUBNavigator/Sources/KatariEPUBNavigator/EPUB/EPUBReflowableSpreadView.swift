@@ -84,7 +84,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
         let url = viewModel.url(to: spread.first.link)
-        webView.load(URLRequest(url: url.url))
+        documentNavigation = webView.load(URLRequest(url: url.url))
     }
 
     override func applySettings() {
