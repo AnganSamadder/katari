@@ -1306,7 +1306,8 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testFollowAudioShowsTheNextSpokenChapter() async throws {
-        let quote = "As the fog lifted, Mira waited on the quay for the last ferry to cross the bay and return with her brother."
+        // Keep narration on this sentence while XCTest checks the newly visible chapter.
+        let quote = "As the fog lifted, Mira waited on the quay" + String(repeating: " and watched the distant ferry", count: 30) + "."
         let markup = quote.replacingOccurrences(of: "quay", with: "<ruby>quay<rt>key</rt></ruby>")
         let app = try await openMarkerReader(markerCount: 2, secondChapterOpening: markup, automaticFollow: true)
         let listen = app.buttons["reader.listenHere"]
