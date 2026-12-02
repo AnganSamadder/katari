@@ -618,7 +618,8 @@ final class EPUBReaderTests: XCTestCase {
         preview.tap()
         let passage = app.navigationBars["Passage"]
         XCTAssertTrue(passage.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[quote].exists, "The full sentence remains available from its preview")
+        let fullPassage = app.staticTexts.matching(NSPredicate(format: "label == %@", quote)).firstMatch
+        XCTAssertTrue(fullPassage.waitForExistence(timeout: 5), "The full sentence remains available from its preview")
         passage.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Bookmarks"].waitForExistence(timeout: 5))
         let add = app.buttons["bookmarks.add"]
