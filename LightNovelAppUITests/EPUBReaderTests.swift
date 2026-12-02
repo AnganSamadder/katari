@@ -801,7 +801,8 @@ final class EPUBReaderTests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false)
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: false,
+                                             launchArguments: ["-reading.layout", "automatic"])
         let options = app.buttons["reader.chapters"]
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         options.tap()
@@ -816,7 +817,8 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(enter.frame.height, 44 - 0.001)
         let audioSheet = app.navigationBars["Audio controls"]
         let closePane = app.buttons["Close audio controls"]
-        let portraitClose = audioSheet.exists ? audioSheet.buttons["Done"] : closePane
+        let startsInSheet = audioSheet.exists
+        let portraitClose = startsInSheet ? audioSheet.buttons["Done"] : closePane
         XCTAssertTrue(portraitClose.isHittable)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
@@ -826,11 +828,18 @@ final class EPUBReaderTests: XCTestCase {
         func rotate(to orientation: UIDeviceOrientation) async {
             let previous = screen.frame.size
             device.orientation = orientation
+            var lastFrame: CGRect?
             let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let window = app.frame
                 guard device.orientation == orientation, screen.exists else { return false }
                 let frame = screen.frame
-                return !frame.isEmpty && frame.size != previous && window.insetBy(dx: -1, dy: -1).contains(frame)
+                guard !frame.isEmpty, window.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+                // An unfolded reader can already be wide before the device turns.
+                if startsInSheet && ((window.width > window.height) != orientation.isLandscape || frame.size == previous) {
+                    return false
+                }
+                defer { lastFrame = frame }
+                return frame == lastFrame
             }, object: nil)
             await fulfillment(of: [laidOut], timeout: 10)
         }
@@ -868,9 +877,12 @@ final class EPUBReaderTests: XCTestCase {
         toggle.tap()
         XCTAssertEqual(toggle.label, "Play")
         await rotate(to: .portrait)
+        reveal(timer)
+        XCTAssertTrue(try XCTUnwrap(timer.value as? String).contains("minute"))
         reveal(exit)
         exit.tap()
         XCTAssertTrue(portraitClose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["player.sleep"].label.contains("5 min"))
         portraitClose.tap()
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Resume", timeout: 10))
         XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
