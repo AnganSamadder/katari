@@ -2003,17 +2003,25 @@ final class EPUBReaderTests: XCTestCase {
             // share the image's usable pane and have equal padding on its two edges.
             let paneMidX = (back.frame.minX + figure.frame.maxX) / 2
             let frame = canvas.frame
-            XCTAssertGreaterThan(frame.width, 0)
-            let shot = try XCTUnwrap(canvas.screenshot().image.cgImage)
-            let x = ((paneMidX - frame.minX) / frame.width * CGFloat(shot.width)).rounded(.down)
-            let center = CGRect(x: x, y: CGFloat(shot.height / 2), width: 1, height: 1)
-            let pixel = try XCTUnwrap(shot.cropping(to: center))
+            let screenshot = canvas.screenshot()
+            let image = screenshot.image
+            // UIKit draws the oriented image; a raw CGImage can have its axes rotated.
+            let sample = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
+                image.draw(in: CGRect(x: 0.5 - (paneMidX - frame.minX), y: 0.5 - frame.height / 2,
+                                      width: frame.width, height: frame.height))
+            }
+            let pixel = try XCTUnwrap(sample.cgImage)
             let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
             let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
                                                   bytesPerRow: 4, space: space,
                                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
             context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             let rgb = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            if abs(Int(rgb[1]) - 51) > 5 || abs(Int(rgb[2]) - 153) > 5 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = "Canvas \(frame), sampling x \(paneMidX), image \(image.size), orientation \(image.imageOrientation.rawValue)"
+                add(attachment)
+            }
             XCTAssertEqual(Int(rgb[1]), 51, accuracy: 5)
             XCTAssertEqual(Int(rgb[2]), 153, accuracy: 5)
             return Int(rgb[0])
