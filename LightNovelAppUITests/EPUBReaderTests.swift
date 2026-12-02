@@ -818,10 +818,16 @@ final class EPUBReaderTests: XCTestCase {
         let audioSheet = app.navigationBars["Audio controls"]
         let closePane = app.buttons["Close audio controls"]
         let startsInSheet = audioSheet.exists
+        let controlsWindow = app.windows.containing(.button, identifier: "Nightstand").firstMatch
+        XCTAssertTrue(controlsWindow.exists)
+        if controlsWindow.horizontalSizeClass == .compact && controlsWindow.frame.height > controlsWindow.frame.width {
+            XCTAssertTrue(startsInSheet, "A compact portrait reader should open audio controls in a sheet.")
+        }
         let portraitClose = startsInSheet ? audioSheet.buttons["Done"] : closePane
         XCTAssertTrue(portraitClose.isHittable)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
+        let nightstandWindow = app.windows.containing(.scrollView, identifier: "nightstand.scroll").firstMatch
         let toggle = screen.buttons["player.toggle"]
         let timer = screen.buttons["player.sleep"]
         let exit = screen.buttons["Exit nightstand"]
@@ -830,16 +836,19 @@ final class EPUBReaderTests: XCTestCase {
             device.orientation = orientation
             var lastFrame: CGRect?
             let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let window = app.frame
-                guard device.orientation == orientation, screen.exists else { return false }
+                let previousSample = lastFrame
+                lastFrame = nil
+                guard device.orientation == orientation, nightstandWindow.exists else { return false }
+                // The app and its rotated window can report different coordinate spaces on Duo.
+                let window = nightstandWindow.frame
                 let frame = screen.frame
                 guard !frame.isEmpty, window.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
                 // An unfolded reader can already be wide before the device turns.
                 if startsInSheet && ((window.width > window.height) != orientation.isLandscape || frame.size == previous) {
                     return false
                 }
-                defer { lastFrame = frame }
-                return frame == lastFrame
+                lastFrame = frame
+                return frame == previousSample
             }, object: nil)
             await fulfillment(of: [laidOut], timeout: 10)
         }
