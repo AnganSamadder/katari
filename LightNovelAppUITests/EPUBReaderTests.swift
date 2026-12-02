@@ -2027,18 +2027,27 @@ final class EPUBReaderTests: XCTestCase {
         let panned = try redAtCenter()
         XCTAssertGreaterThan(panned, initial + 15)
         let portraitSize = canvas.frame.size
+        let portraitWindowSize = canvasWindow.frame.size
         func rotate(to orientation: UIDeviceOrientation) async {
             device.orientation = orientation
+            var lastFrame: CGRect?
             let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let previous = lastFrame
+                lastFrame = nil
                 guard device.orientation == orientation, canvasWindow.exists else { return false }
-                let frame = canvasWindow.frame
-                if !startsInSheet {
-                    return closeCompanion.isHittable && frame.insetBy(dx: -1, dy: -1).contains(canvas.frame)
-                        && (orientation != .portrait || canvas.frame.size == portraitSize)
+                let window = canvasWindow.frame
+                let frame = canvas.frame
+                guard !frame.isEmpty, window.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+                if orientation == .portrait {
+                    guard window.size == portraitWindowSize, frame.size == portraitSize, portraitClose.isHittable else {
+                        return false
+                    }
+                } else {
+                    guard closeCompanion.isHittable else { return false }
+                    if startsInSheet && (window.width <= window.height || frame.size == portraitSize) { return false }
                 }
-                return orientation == .portrait
-                    ? frame.height > frame.width && canvas.frame.size == portraitSize
-                    : frame.width > frame.height && canvas.frame.size != portraitSize
+                lastFrame = frame
+                return frame == previous
             }, object: nil)
             await fulfillment(of: [resized], timeout: 10)
         }
@@ -2085,9 +2094,11 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Text size"].tap()
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        let editorWindow = app.windows.containing(.button, identifier: "Cancel").firstMatch
         device.orientation = .portrait
         let portraitEditor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            device.orientation == .portrait && cancel.isHittable
+            device.orientation == .portrait && editorWindow.exists &&
+                editorWindow.frame.size == portraitWindowSize && cancel.isHittable
         }, object: nil)
         await fulfillment(of: [portraitEditor], timeout: 10)
         XCTAssertFalse(done.exists && done.isHittable)
