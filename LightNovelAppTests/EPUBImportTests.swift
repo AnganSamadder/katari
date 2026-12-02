@@ -970,6 +970,7 @@ extension EPUBImportTests {
                 XCTAssertFalse(book.follow.active)
                 let dismissEditor = Task.immediate { @MainActor in
                     await book.finishTextEditing(followingAt: editingRevision)
+                    XCTAssertFalse(book.changingChapter, "Dismissing the editor must also await the queued edit")
                 }
                 book.follow.beginBrowsing()
                 await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
