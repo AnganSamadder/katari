@@ -960,18 +960,25 @@ extension EPUBImportTests {
         book.playSavedPassage(in: edition, store: store, privateLockScreen: true)
         XCTAssertTrue(book.follow.active)
         let editingRevision = book.follow.browseRevision
-        let resize = Task { await book.applyTextSetting(.size, value: 2, in: edition) }
-        let detachDeadline = ContinuousClock.now + .seconds(5)
-        while (!book.changingChapter || book.follow.active) && ContinuousClock.now < detachDeadline {
-            try await Task.sleep(for: .milliseconds(5))
+        let browsedDuringResize = expectation(description: "Browse and confirm a second edit during reflow")
+        withObservationTracking {
+            _ = book.follow.active
+        } onChange: {
+            // Observation announces the change before it is applied. Check it on the next main-actor turn.
+            Task { @MainActor in
+                XCTAssertTrue(book.changingChapter)
+                XCTAssertFalse(book.follow.active)
+                let dismissEditor = Task.immediate { @MainActor in
+                    await book.finishTextEditing(followingAt: editingRevision)
+                }
+                book.follow.beginBrowsing()
+                await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
+                await dismissEditor.value
+                browsedDuringResize.fulfill()
+            }
         }
-        XCTAssertTrue(book.changingChapter)
-        XCTAssertFalse(book.follow.active)
-        let dismissEditor = Task { await book.finishTextEditing(followingAt: editingRevision) }
-        book.follow.beginBrowsing()
-        await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
-        await resize.value
-        await dismissEditor.value
+        await book.applyTextSetting(.size, value: 2, in: edition)
+        await fulfillment(of: [browsedDuringResize], timeout: 10)
         let settings = try await page.evaluateJavaScript("""
             ["--USER__fontSize", "--USER__lineHeight"].map(key =>
                 parseFloat(getComputedStyle(document.documentElement).getPropertyValue(key)))
