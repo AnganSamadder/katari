@@ -1,4 +1,4 @@
-import ReadiumNavigator
+import KatariEPUBNavigator
 import ReadiumShared
 import SwiftUI
 import WebKit

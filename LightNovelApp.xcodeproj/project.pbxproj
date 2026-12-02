@@ -39,7 +39,7 @@
 		5918ED644E2E27DDC804CBD9 /* ArtworkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1AC835D0DA02531796E3C2 /* ArtworkTests.swift */; };
 		5C73BEE74B9A72CCD564579E /* KatariTestWide.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C383DBFBE834F0827ACC29EC /* KatariTestWide.ttf */; };
 		5E6BBBB9573A5F0B8606757D /* Edition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C95E571F536B5F94E890F5 /* Edition.swift */; };
-		6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = 6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */; };
+		6015DD6AE75FB9ECAEEC9FA4 /* KatariEPUBNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = 78F8C71BF9819078FE859E2A /* KatariEPUBNavigator */; };
 		678CE41B385E44B4356E890C /* PremiumChapterQuoteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27799283A594F31480DFEBEE /* PremiumChapterQuoteTests.swift */; };
 		6F0BFF25C48062EE53852A3C /* EPUBImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */; };
 		7955B52E489DFA509D0E903C /* PremiumRequestReservations.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB9600E5161E86B4069ECA0 /* PremiumRequestReservations.swift */; };
@@ -210,6 +210,7 @@
 		F1FA444D1922AC725ED59688 /* PremiumQuoteScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumQuoteScreen.swift; sourceTree = "<group>"; };
 		F2809BF83612FCC78991D25B /* ArtPanelRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtPanelRenderTests.swift; sourceTree = "<group>"; };
 		FC1B927C5D57E756C973EA92 /* AnchorRecoverySchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorRecoverySchema.swift; sourceTree = "<group>"; };
+		FFF429982858D0F6A7D24E36 /* KatariEPUBNavigator */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KatariEPUBNavigator; path = Packages/KatariEPUBNavigator; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -226,7 +227,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9C778C1C72B56D395482B220 /* ReadiumShared in Frameworks */,
-				6015DD6AE75FB9ECAEEC9FA4 /* ReadiumNavigator in Frameworks */,
+				6015DD6AE75FB9ECAEEC9FA4 /* KatariEPUBNavigator in Frameworks */,
 				1A6B660A094814DF01ACC1EB /* ReadiumStreamer in Frameworks */,
 				C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */,
 				EEA16640152491B5EF9A8007 /* ReadiumZIPFoundation in Frameworks */,
@@ -435,6 +436,14 @@
 			path = LightNovelApp;
 			sourceTree = "<group>";
 		};
+		C03DFDE7D0FEBEB72FEA13C3 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				FFF429982858D0F6A7D24E36 /* KatariEPUBNavigator */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
 		C6DEA2749C3698AB1D60B32A = {
 			isa = PBXGroup;
 			children = (
@@ -442,6 +451,7 @@
 				AE5FF030C986D6058756BC0F /* LightNovelApp */,
 				0A243E81ABF21631D5961D9E /* LightNovelAppTests */,
 				28F2F3F1B7D27ACD66BEFE7A /* LightNovelAppUITests */,
+				C03DFDE7D0FEBEB72FEA13C3 /* Packages */,
 				4DEE5D7A4CDDE96B274D895B /* ReaderPerformanceTests */,
 				9D454FCB69642ED0EC174BE9 /* ReaderPerformanceUITests */,
 				26C3F29A965AC2E64EDE3345 /* Products */,
@@ -576,7 +586,7 @@
 			name = LightNovelApp;
 			packageProductDependencies = (
 				819E39CC0813E94C51E53DE1 /* ReadiumShared */,
-				6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */,
+				78F8C71BF9819078FE859E2A /* KatariEPUBNavigator */,
 				51E91EEE5C2F7F62CEF25608 /* ReadiumStreamer */,
 				9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */,
 				856089FBE2BE9FC649D795D8 /* ReadiumZIPFoundation */,
@@ -614,6 +624,7 @@
 			packageReferences = (
 				2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */,
 				D637FC20BEED8F3593B3E4ED /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+				ECC6DD8109E09B7FB449BA25 /* XCLocalSwiftPackageReference "Packages/KatariEPUBNavigator" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 26C3F29A965AC2E64EDE3345 /* Products */;
@@ -1364,6 +1375,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		ECC6DD8109E09B7FB449BA25 /* XCLocalSwiftPackageReference "Packages/KatariEPUBNavigator" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KatariEPUBNavigator;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -1389,10 +1407,9 @@
 			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
 			productName = ReadiumStreamer;
 		};
-		6CF11D6D819BBA020CE9C9EB /* ReadiumNavigator */ = {
+		78F8C71BF9819078FE859E2A /* KatariEPUBNavigator */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */;
-			productName = ReadiumNavigator;
+			productName = KatariEPUBNavigator;
 		};
 		819E39CC0813E94C51E53DE1 /* ReadiumShared */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -8,6 +8,8 @@ configs:
   Release: release
   ReleaseQA: release
 packages:
+  KatariEPUBNavigator:
+    path: Packages/KatariEPUBNavigator
   Readium:
     url: https://github.com/readium/swift-toolkit.git
     exactVersion: 3.11.1
@@ -63,8 +65,7 @@ targets:
     dependencies:
       - package: Readium
         product: ReadiumShared
-      - package: Readium
-        product: ReadiumNavigator
+      - package: KatariEPUBNavigator
       - package: Readium
         product: ReadiumStreamer
       - package: Readium
