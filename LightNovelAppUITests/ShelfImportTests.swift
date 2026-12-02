@@ -559,7 +559,10 @@ final class ShelfImportTests: XCTestCase {
         app.buttons["shelf.demo"].tap()
         let results = app.navigationBars["Import Results"]
         let done = results.buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        let added = app.staticTexts["Added to your Shelf."]
+        XCTAssertTrue(added.waitForExistence(timeout: 15))
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(done.isEnabled)
         done.tap()
         XCTAssertTrue(results.waitForNonExistence(timeout: 10))
         let book = app.buttons["shelf.book-details"]
