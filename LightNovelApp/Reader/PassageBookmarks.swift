@@ -17,7 +17,11 @@ struct PassageBookmarks: View {
             List {
                 if edition.passages.indices.contains(current) {
                     Section("Current passage") {
-                        Text(edition.passages[current].anchor.quote)
+                        let quote = edition.passages[current].anchor.quote
+                        NavigationLink(value: quote) {
+                            Text(quote).lineLimit(3, reservesSpace: true)
+                        }
+                        .accessibilityIdentifier("bookmarks.current-passage")
                         Button("Bookmark this passage", systemImage: "bookmark") {
                             if !store.bookmarks(in: edition).contains(current) { store.toggleBookmark(current, in: edition) }
                         }
@@ -58,6 +62,15 @@ struct PassageBookmarks: View {
                         .swipeActions { removeButton(index) }
                     }
                 }
+            }
+            .navigationDestination(for: String.self) { quote in
+                ScrollView {
+                    Text(quote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle("Passage")
+                .navigationBarTitleDisplayMode(.inline)
             }
             .navigationTitle("Bookmarks")
             .toolbar {

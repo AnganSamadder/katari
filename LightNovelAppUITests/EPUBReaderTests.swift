@@ -612,6 +612,16 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         openBookmarks()
         XCTAssertTrue(app.staticTexts["No bookmarks"].exists)
+        let preview = app.buttons["bookmarks.current-passage"]
+        let quote = preview.label
+        XCTAssertTrue(quote.hasPrefix("Marker 1 ") && quote.hasSuffix("and watch the tide."))
+        preview.tap()
+        let passage = app.navigationBars["Passage"]
+        XCTAssertTrue(passage.waitForExistence(timeout: 5))
+        let fullPassage = app.staticTexts.matching(NSPredicate(format: "label == %@", quote)).firstMatch
+        XCTAssertTrue(fullPassage.waitForExistence(timeout: 5), "The full sentence remains available from its preview")
+        passage.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Bookmarks"].waitForExistence(timeout: 5))
         let add = app.buttons["bookmarks.add"]
         add.tap()
         let first = app.buttons["bookmarks.passage.0"]
@@ -649,9 +659,16 @@ final class EPUBReaderTests: XCTestCase {
         app.tapReaderOption("The morning ticket")
         XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         openBookmarks()
+        let savedRowCenter = first.frame.midY
         XCTAssertFalse(add.isEnabled, "The audible sentence is already bookmarked")
         first.swipeLeft()
-        app.buttons["Remove bookmark"].tap()
+        let remove = app.buttons["Remove bookmark"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 90),
+                      "Narration must advance to an unbookmarked sentence with the swipe action open")
+        XCTAssertEqual(first.frame.midY, savedRowCenter, accuracy: 2,
+                       "A new current sentence must keep the saved row under the user's finger")
+        remove.tap()
         XCTAssertTrue(app.staticTexts["No bookmarks"].waitForExistence(timeout: 5))
         app.navigationBars["Bookmarks"].buttons["Done"].tap()
         app.buttons["Done"].tap()
