@@ -5,7 +5,6 @@
 //
 
 import Foundation
-import KatariNavigatorSupport
 import ReadiumShared
 import WebKit
 

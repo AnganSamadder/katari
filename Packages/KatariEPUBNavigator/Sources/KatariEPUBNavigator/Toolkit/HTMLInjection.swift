@@ -5,7 +5,6 @@
 //
 
 import Foundation
-import KatariNavigatorSupport
 import ReadiumShared
 
 /// An object that can be injected into an HTML document.
@@ -221,14 +220,14 @@ private func escapeAttribute(_ value: String) -> String {
     value.replacingOccurrences(of: "\"", with: "&quot;")
 }
 
-private let regexCache: Cache<NSString, NSRegularExpression> = Cache()
+private let regexCache = NSCache<NSString, NSRegularExpression>()
 
 private func regex(for pattern: String) -> NSRegularExpression {
     let key = pattern as NSString
-    if let cached = regexCache[key] {
+    if let cached = regexCache.object(forKey: key) {
         return cached
     }
     let regex = NSRegularExpression(pattern, options: [.caseInsensitive])
-    regexCache[key] = regex
+    regexCache.setObject(regex, forKey: key)
     return regex
 }

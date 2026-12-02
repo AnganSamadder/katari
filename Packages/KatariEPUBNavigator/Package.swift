@@ -14,11 +14,9 @@ let package = Package(
         .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
     ],
     targets: [
-        .target(name: "KatariNavigatorSupport"),
         .target(
             name: "KatariEPUBNavigator",
             dependencies: [
-                "KatariNavigatorSupport",
                 .product(name: "ReadiumShared", package: "swift-toolkit"),
                 .product(name: "DifferenceKit", package: "DifferenceKit"),
                 .product(name: "SwiftSoup", package: "SwiftSoup"),

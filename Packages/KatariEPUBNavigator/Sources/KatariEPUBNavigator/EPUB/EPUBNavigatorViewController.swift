@@ -4,7 +4,6 @@
 //  available in the top-level LICENSE file of the project.
 //
 
-import KatariNavigatorSupport
 import ReadiumShared
 import SafariServices
 import SwiftSoup
@@ -562,6 +561,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             frame: .zero,
             preloadPreviousPositionCount: hasPositions ? config.preloadPreviousPositionCount : 0,
             preloadNextPositionCount: hasPositions ? config.preloadNextPositionCount : 0,
+            reservesDistantPreloadSlot: publication.metadata.layout != .fixed,
             isScrollEnabled: isPaginationViewScrollingEnabled
         )
         view.delegate = self

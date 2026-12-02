@@ -10,6 +10,13 @@ final class RendererLifetimeTests: XCTestCase {
         return EPUBNavigatorViewModel(publication: publication, readingOrder: [], config: .init())
     }
 
+    func testSpareReplacesOneDistantSpreadAndKeepsImmediateNeighbors() {
+        XCTAssertEqual(PaginationView.rangeWithRendererSpare(0...8, current: 2), 0...7)
+        XCTAssertEqual(PaginationView.rangeWithRendererSpare(7...9, current: 9), 8...9)
+        XCTAssertEqual(PaginationView.rangeWithRendererSpare(3...5, current: 4), 3...5)
+        XCTAssertEqual(PaginationView.rangeWithRendererSpare(0...0, current: 0), 0...0)
+    }
+
     func testOnlyOneDetachedRendererReturnsToItsOwnPublication() {
         let first = reader()
         let second = reader()

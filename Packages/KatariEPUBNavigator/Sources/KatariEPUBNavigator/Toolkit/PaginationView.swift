@@ -64,6 +64,7 @@ final class PaginationView: UIView, Loggable {
     /// current page.
     private let preloadPreviousPositionCount: Int
     private let preloadNextPositionCount: Int
+    private let reservesDistantPreloadSlot: Bool
 
     /// Queue of page index to be loaded next.
     private var loadingIndexQueue: [(index: Int, location: PageLocation)] = []
@@ -107,10 +108,12 @@ final class PaginationView: UIView, Loggable {
         frame: CGRect,
         preloadPreviousPositionCount: Int,
         preloadNextPositionCount: Int,
+        reservesDistantPreloadSlot: Bool,
         isScrollEnabled: Bool
     ) {
         self.preloadPreviousPositionCount = preloadPreviousPositionCount
         self.preloadNextPositionCount = preloadNextPositionCount
+        self.reservesDistantPreloadSlot = reservesDistantPreloadSlot
         self.isScrollEnabled = isScrollEnabled
 
         super.init(frame: frame)
@@ -229,9 +232,14 @@ final class PaginationView: UIView, Loggable {
         let lastIndex = scheduleLoadPages(from: index, upToPositionCount: preloadNextPositionCount, direction: .forward, location: .start)
         let firstIndex = scheduleLoadPages(from: index, upToPositionCount: preloadPreviousPositionCount, direction: .backward, location: .end)
 
+        let originalRange = firstIndex ... lastIndex
+        let retainedRange = reservesDistantPreloadSlot ? Self.rangeWithRendererSpare(originalRange, current: index) : originalRange
+        if reservesDistantPreloadSlot {
+            loadingIndexQueue.removeAll { !retainedRange.contains($0.index) }
+        }
         for (i, view) in loadedViews {
             // Flushes the views that are not needed anymore.
-            guard firstIndex ... lastIndex ~= i else {
+            guard retainedRange.contains(i) else {
                 view.removeFromSuperview()
                 loadedViews.removeValue(forKey: i)
                 continue
@@ -246,6 +254,15 @@ final class PaginationView: UIView, Loggable {
             await loadNextPage()
             delegate?.paginationViewDidUpdateViews(self)
         }
+    }
+
+    /// Trade a distant preloaded spread for a reusable renderer while keeping both immediate neighbors.
+    static func rangeWithRendererSpare(_ range: ClosedRange<Int>, current: Int) -> ClosedRange<Int> {
+        let ahead = range.upperBound - current
+        let behind = current - range.lowerBound
+        if ahead > 1 && ahead >= behind { return range.lowerBound ... (range.upperBound - 1) }
+        if behind > 1 { return (range.lowerBound + 1) ... range.upperBound }
+        return range
     }
 
     private var loadPagesTask: Task<Void, Never>?
