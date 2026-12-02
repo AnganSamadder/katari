@@ -327,7 +327,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         )
     }
 
-    private init(
+    init(
         viewModel: EPUBNavigatorViewModel,
         initialLocation: Locator?,
         readingOrder: [Link],

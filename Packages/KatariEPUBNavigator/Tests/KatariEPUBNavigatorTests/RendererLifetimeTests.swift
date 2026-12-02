@@ -35,6 +35,31 @@ final class RendererLifetimeTests: XCTestCase {
         XCTAssertNil(first.takeRenderer())
     }
 
+    func testMemoryWarningAndLeavingTheForegroundReleaseTheSpare() {
+        let model = reader()
+        let navigator = EPUBNavigatorViewController(
+            viewModel: model,
+            initialLocation: nil,
+            readingOrder: [],
+            positionsByReadingOrder: { .success([]) }
+        )
+        let page = WebView(editingActions: model.editingActions)
+        let firstGeneration = model.rendererGeneration
+        model.retainRenderer(page, from: firstGeneration)
+        navigator.didReceiveMemoryWarning()
+        XCTAssertNil(model.takeRenderer())
+        model.retainRenderer(page, from: firstGeneration)
+        XCTAssertNil(model.takeRenderer())
+
+        let nextGeneration = model.rendererGeneration
+        model.retainRenderer(page, from: nextGeneration)
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertNil(model.takeRenderer())
+        model.retainRenderer(page, from: nextGeneration)
+        XCTAssertNil(model.takeRenderer())
+        withExtendedLifetime(navigator) {}
+    }
+
     func testDiscardReleasesTheSpareAndRejectsLateReturns() {
         let model = reader()
         let generation = model.rendererGeneration
