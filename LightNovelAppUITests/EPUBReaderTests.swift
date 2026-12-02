@@ -1452,16 +1452,15 @@ final class EPUBReaderTests: XCTestCase {
             <p>The lamps glow.</p>
             """)
         let menu = app.buttons["reader.chapters"]
-        let sheet = app.navigationBars["Illustrations"]
         func openIllustrations() {
             XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
             menu.tap()
             app.buttons["Illustrations"].tap()
-            XCTAssertTrue(sheet.waitForExistence(timeout: 10))
         }
+        let emptyState = app.staticTexts["No reached illustrations"]
         openIllustrations()
-        XCTAssertTrue(app.staticTexts["No reached illustrations"].exists)
-        sheet.buttons["Done"].tap()
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 10))
+        app.closeIllustrations()
 
         menu.tap()
         app.tapReaderOption("Find in book")
@@ -1471,7 +1470,7 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["find.passage.2"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
         openIllustrations()
-        XCTAssertTrue(app.staticTexts["The river bend"].exists)
+        XCTAssertTrue(app.staticTexts["The river bend"].waitForExistence(timeout: 10))
         app.buttons["Reached illustrations"].tap()
         let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Illustration "))
         XCTAssertEqual(rows.count, 2)
@@ -1487,6 +1486,8 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Back"].tap()
         XCTAssertEqual(rows.count, 2)
         rows.element(boundBy: 0).tap()
+        let closePane = app.buttons["Close illustrations"]
+        let inspectingInline = closePane.exists
         app.buttons["Go to figure"].tap()
         let image = app.webViews.images["Harbor ropes"].firstMatch
         XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 15))
@@ -1500,8 +1501,12 @@ final class EPUBReaderTests: XCTestCase {
         // The earlier search still has its own return after the visual round trip.
         app.buttons["reader.jumpBack"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].waitForNonExistence(timeout: 15))
+        if inspectingInline {
+            XCTAssertTrue(closePane.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            closePane.tap()
+        }
         openIllustrations()
-        XCTAssertTrue(app.staticTexts["No reached illustrations"].exists)
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Inspect"].exists)
     }
 
