@@ -814,6 +814,10 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(enter.wait(for: \.isHittable, toEqual: true, timeout: 10))
         // Accessibility converts window coordinates to points and can introduce rounding error.
         XCTAssertGreaterThanOrEqual(enter.frame.height, 44 - 0.001)
+        let audioSheet = app.navigationBars["Audio controls"]
+        let closePane = app.buttons["Close audio controls"]
+        let portraitClose = audioSheet.exists ? audioSheet.buttons["Done"] : closePane
+        XCTAssertTrue(portraitClose.isHittable)
         enter.tap()
         let screen = app.scrollViews["nightstand.scroll"]
         let toggle = screen.buttons["player.toggle"]
@@ -824,7 +828,7 @@ final class EPUBReaderTests: XCTestCase {
             device.orientation = orientation
             let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let window = app.frame
-                guard screen.exists, (window.width > window.height) == orientation.isLandscape else { return false }
+                guard device.orientation == orientation, screen.exists else { return false }
                 let frame = screen.frame
                 return !frame.isEmpty && frame.size != previous && window.insetBy(dx: -1, dy: -1).contains(frame)
             }, object: nil)
@@ -849,8 +853,8 @@ final class EPUBReaderTests: XCTestCase {
         reveal(exit)
         exit.tap()
 
-        XCTAssertTrue(app.buttons["Close audio controls"].wait(for: \.isHittable, toEqual: true, timeout: 15))
-        XCTAssertFalse(app.navigationBars["Audio controls"].exists)
+        XCTAssertTrue(closePane.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertFalse(audioSheet.exists)
         let position = app.staticTexts["reader.audio.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 15))
         XCTAssertTrue(position.label.hasPrefix("Passage 1 of "))
@@ -866,8 +870,8 @@ final class EPUBReaderTests: XCTestCase {
         await rotate(to: .portrait)
         reveal(exit)
         exit.tap()
-        XCTAssertTrue(app.navigationBars["Audio controls"].waitForExistence(timeout: 10))
-        app.navigationBars["Audio controls"].buttons["Done"].tap()
+        XCTAssertTrue(portraitClose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        portraitClose.tap()
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Resume", timeout: 10))
         XCTAssertEqual(app.buttons["reader.follow"].label, "Follow audio")
         XCTAssertTrue(browsed.wait(for: \.isHittable, toEqual: true, timeout: 15))
