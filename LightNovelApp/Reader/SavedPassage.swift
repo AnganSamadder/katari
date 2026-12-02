@@ -1,5 +1,5 @@
 import Foundation
-import ReadiumNavigator
+import KatariEPUBNavigator
 
 /// Restores an imported UTF-16 range in the current Readium document.
 enum SavedPassage {

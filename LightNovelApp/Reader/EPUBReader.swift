@@ -1,4 +1,4 @@
-import ReadiumNavigator
+import KatariEPUBNavigator
 import ReadiumShared
 import SwiftUI
 import WebKit
@@ -1117,8 +1117,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     func applyTheme(_ theme: ReaderTheme, darkSystem: Bool, increasedContrast: Bool = false) {
         follow.focusInk = SavedPassage.FocusInk(theme, darkSystem: darkSystem, increasedContrast: increasedContrast)
         let colors = theme.colors(darkSystem: darkSystem)
-        let background = ReadiumNavigator.Color(hex: colors.surface)
-        let text = ReadiumNavigator.Color(hex: colors.ink)
+        let background = KatariEPUBNavigator.Color(hex: colors.surface)
+        let text = KatariEPUBNavigator.Color(hex: colors.ink)
         guard preferences.backgroundColor != background || preferences.textColor != text else { return }
         preferences.backgroundColor = background
         preferences.textColor = text
