@@ -1486,12 +1486,11 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Back"].tap()
         XCTAssertEqual(rows.count, 2)
         rows.element(boundBy: 0).tap()
+        let closePane = app.buttons["Close illustrations"]
+        let inspectingInline = closePane.exists
         app.buttons["Go to figure"].tap()
         let image = app.webViews.images["Harbor ropes"].firstMatch
         XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 15))
-        if app.buttons["Close illustrations"].exists {
-            app.closeIllustrations()
-        }
         let back = app.buttons["reader.jumpBack"]
         XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         back.tap()
@@ -1502,6 +1501,10 @@ final class EPUBReaderTests: XCTestCase {
         // The earlier search still has its own return after the visual round trip.
         app.buttons["reader.jumpBack"].tap()
         XCTAssertTrue(app.buttons["reader.jumpBack"].waitForNonExistence(timeout: 15))
+        if inspectingInline {
+            XCTAssertTrue(closePane.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            closePane.tap()
+        }
         openIllustrations()
         XCTAssertTrue(emptyState.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Inspect"].exists)
