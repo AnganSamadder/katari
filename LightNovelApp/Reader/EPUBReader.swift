@@ -665,10 +665,10 @@ struct EPUBReader: View {
     private func showFigure(_ plate: ReachedArtwork.Plate, endingFollowSuspension: Bool = false) async {
         if mode == .artOnly {
             returnToPage()
-        } else if textOnly {
-            await changeMode(to: .illustrated)
         }
-        await book.openFigure(plate, in: edition, store: store, endingFollowSuspension: endingFollowSuspension)
+        let showImages: (() async -> Void)? = textOnly ? { await changeMode(to: .illustrated) } : nil
+        await book.openFigure(plate, in: edition, store: store, endingFollowSuspension: endingFollowSuspension,
+                              showImages: showImages)
     }
 
     private func closeCompanion(in displayedPlacement: ReaderCompanionLayout.Placement) {
@@ -1366,11 +1366,18 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func openFigure(_ plate: ReachedArtwork.Plate, in edition: Edition, store: LibraryStore,
-                    endingFollowSuspension: Bool = false) async {
-        // Text Only has finished reflowing. An explicit browse below supersedes the
-        // scheduled restore; an unavailable figure leaves that restore in place.
+                    endingFollowSuspension: Bool = false, showImages: (() async -> Void)? = nil) async {
+        let reader = navigator
+        let revision = follow.browseRevision
+        var textOrigin: BrowsePosition?
+        if let showImages, let reader {
+            // Revealing publisher images can displace the paragraph that was visible in Text Only.
+            textOrigin = await captureBrowsePosition(in: reader)
+            textOrigin?.restoreViewport = nil
+            if navigator === reader, follow.browseRevision == revision { await showImages() }
+        }
         if endingFollowSuspension { restorePageFollow(resume: true) }
-        guard let reader = navigator else { return }
+        guard let reader, navigator === reader, follow.browseRevision == revision else { return }
         guard ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.contains(plate),
               let figureHref = plate.figureHref, let href = AnyURL(string: figureHref),
               let index = reader.publication.readingOrder.firstIndexWithHREF(href) else {
@@ -1385,7 +1392,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 self.navigator === reader && self.follow.attachment == attachment &&
                     (store.artworkPosition(in: edition) ?? -1) >= plate.position
             }
-            guard let previous = await self.captureBrowsePosition(in: reader), eligible() else {
+            let origin = if let textOrigin { textOrigin } else { await self.captureBrowsePosition(in: reader) }
+            guard let previous = origin, eligible() else {
                 if self.navigator === reader && self.follow.attachment == attachment && wasFollowing { self.followAudio(markWhenPaused: false) }
                 return false
             }
