@@ -8,17 +8,21 @@ final class PlaybackPanelTests: XCTestCase {
         app.launchArguments = ["--qa-reset-library"]
         app.launch()
         app.buttons["shelf.demo"].tap()
-        let done = app.navigationBars["Import Results"].buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        let results = app.navigationBars["Import Results"]
+        let done = results.buttons["Done"]
+        XCTAssertTrue(app.staticTexts["Added to your Shelf."].waitForExistence(timeout: 15))
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(done.isEnabled)
         done.tap()
-        let book = app.buttons["shelf.book-details"]
+        XCTAssertTrue(results.waitForNonExistence(timeout: 10))
         let picker = app.buttons["details.voice"]
         func openVoiceMenu() {
+            app.tapShelfAction("shelf.book-details")
+            XCTAssertTrue(app.navigationBars["The Lantern Ferry"].waitForExistence(timeout: 10))
             if !picker.isHittable { app.swipeUp() }
             XCTAssertTrue(picker.isHittable)
             picker.tap()
         }
-        book.tap()
         openVoiceMenu()
         let deviceDefault = app.buttons["Device default"]
         XCTAssertTrue(deviceDefault.isSelected)
@@ -34,8 +38,6 @@ final class PlaybackPanelTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--qa-library"]
         app.launch()
-        XCTAssertTrue(book.waitForExistence(timeout: 15))
-        book.tap()
         openVoiceMenu()
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         XCTAssertTrue(option.isSelected)
@@ -51,7 +53,6 @@ final class PlaybackPanelTests: XCTestCase {
         app.buttons["voice.default"].tap()
         app.buttons["Apply"].tap()
         app.navigationBars["The Lantern Ferry"].buttons["Done"].tap()
-        book.tap()
         openVoiceMenu()
         XCTAssertTrue(deviceDefault.isSelected)
         XCTAssertFalse(option.isSelected)

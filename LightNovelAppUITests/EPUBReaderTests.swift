@@ -2251,7 +2251,7 @@ final class EPUBReaderTests: XCTestCase {
 }
 
 extension XCUIApplication {
-    @MainActor fileprivate func tapShelfAction(_ identifier: String) {
+    @MainActor func tapShelfAction(_ identifier: String) {
         let shelf = scrollViews.containing(.button, identifier: "shelf.import").firstMatch
         let action = shelf.buttons[identifier]
         XCTAssertTrue(shelf.waitForExistence(timeout: 10))
