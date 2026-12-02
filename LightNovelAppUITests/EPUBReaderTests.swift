@@ -2290,23 +2290,56 @@ extension XCUIApplication {
     }
 
     @MainActor fileprivate func revealReaderOption(_ option: XCUIElement) {
-        guard !(option.exists && option.isHittable),
-              let menu = collectionViews.allElementsBoundByIndex.first(where: { $0.buttons["reader.layout"].exists })
-        else { return }
+        guard !(option.exists && option.isHittable) else { return }
+        let window = windows.containing(.button, identifier: "reader.layout").firstMatch
+        guard window.exists, let snapshot = try? window.snapshot() else { return }
 
+        // The collection can report its entire content height. Its enclosing
+        // popover clips that frame to the part that actually accepts a drag.
+        func viewport(in node: XCUIElementSnapshot, clippedTo bounds: CGRect, collection: CGRect? = nil) -> CGRect? {
+            if node.identifier == "reader.layout" { return collection }
+            let visible = node.frame.isEmpty ? bounds : bounds.intersection(node.frame)
+            for child in node.children {
+                if let match = viewport(in: child, clippedTo: visible,
+                                        collection: node.elementType == .collectionView ? visible : collection) {
+                    return match
+                }
+            }
+            return nil
+        }
+        guard let menu = viewport(in: snapshot, clippedTo: snapshot.frame), !menu.isEmpty else { return }
+        guard let list = window.collectionViews.allElementsBoundByAccessibilityElement.first(where: { $0.buttons["reader.layout"].exists }) else { return }
+        let layout = list.buttons["reader.layout"]
+        let appFrame = frame
+        let origin = coordinate(withNormalizedOffset: .zero)
+        var useNativeSwipe = false
         for _ in 0..<5 {
             if option.exists && option.isHittable { return }
+            guard list.exists else { return }
             let keyboard = keyboards.firstMatch
-            if keyboard.exists && menu.frame.intersects(keyboard.frame) {
-                // Keep the drag inside the part of the menu above the keyboard.
-                let height = keyboard.frame.minY - menu.frame.minY
-                guard height > 0 else { break }
-                let top = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-                let start = top.withOffset(CGVector(dx: 0, dy: height * 0.8))
-                let end = top.withOffset(CGVector(dx: 0, dy: height * 0.2))
-                start.press(forDuration: 0.1, thenDragTo: end)
-            } else {
-                menu.swipeUp(velocity: .slow)
+            let keyboardFrame = keyboard.exists ? keyboard.frame : .null
+            if useNativeSwipe && !list.frame.intersects(keyboardFrame) {
+                list.swipeUp(velocity: .slow)
+                continue
+            }
+            var bottom = menu.maxY
+            if !keyboardFrame.isNull {
+                let covered = menu.intersection(keyboardFrame)
+                if !covered.isEmpty && (covered.minX...covered.maxX).contains(menu.midX) { bottom = covered.minY }
+            }
+            let height = bottom - menu.minY
+            guard height > 0 else { return }
+            let x = menu.midX - appFrame.minX
+            let y = menu.minY - appFrame.minY
+            let start = origin.withOffset(CGVector(dx: x, dy: y + height * 0.8))
+            let end = origin.withOffset(CGVector(dx: x, dy: y + height * 0.2))
+            let previousY = layout.exists ? layout.frame.minY : nil
+            start.press(forDuration: 0.05, thenDragTo: end)
+            if option.exists && option.isHittable { return }
+            // An unfolded display can translate an app-coordinate drag outside
+            // the list. Switch gesture only if the same menu row stayed put.
+            if let previousY, layout.exists && abs(layout.frame.minY - previousY) < 1 {
+                useNativeSwipe = true
             }
         }
     }
