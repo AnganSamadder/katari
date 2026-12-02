@@ -2157,6 +2157,16 @@ extension EPUBImportTests {
               const r = range.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
             })
             """
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
         for (mode, indent) in [("vertical-rl", 0), ("horizontal-tb", 0), ("vertical-rl", 130), ("horizontal-tb", 130)] {
             // Establish the chapter viewport and publisher layout before taking the first snapshot.
             let head = """
@@ -2168,6 +2178,8 @@ extension EPUBImportTests {
                 </style>
                 """
             let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 520))
+            controller.view.addSubview(web)
+            defer { web.removeFromSuperview() }
             let navigation = EPUBTestNavigation()
             web.navigationDelegate = navigation
             let html = String(decoding: document, as: UTF8.self).replacingOccurrences(of: "<head>", with: head)
@@ -2188,6 +2200,11 @@ extension EPUBImportTests {
                 let script = try SavedPassage.script(for: indexed[index].anchor, visibleIn: viewport)
                 let visible = try await web.evaluateJavaScript(script)
                 XCTAssertEqual(visible as? Bool, true)
+                _ = try await web.callAsyncJavaScript("""
+                    await document.fonts.ready;
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page)
             }
             try await mark(2)
             let inactive = try await glyphImages(in: web, boxes: boxes)
