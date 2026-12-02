@@ -557,11 +557,15 @@ final class ShelfImportTests: XCTestCase {
         app.launchArguments = ["--qa-reset-library"]
         app.launch()
         app.buttons["shelf.demo"].tap()
-        let imported = app.navigationBars["Import Results"].buttons["Done"]
-        XCTAssertTrue(imported.waitForExistence(timeout: 15))
-        imported.tap()
+        let results = app.navigationBars["Import Results"]
+        let done = results.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        XCTAssertTrue(results.waitForNonExistence(timeout: 10))
         let book = app.buttons["shelf.book-details"]
+        XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 10))
         book.tap()
+        XCTAssertTrue(app.navigationBars["The Lantern Ferry"].waitForExistence(timeout: 10))
         let read = app.buttons["details.read"]
         let listen = app.buttons["details.listen"]
         XCTAssertEqual(read.label, "Read")
