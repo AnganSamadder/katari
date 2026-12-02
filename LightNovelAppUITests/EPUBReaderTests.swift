@@ -1971,7 +1971,7 @@ final class EPUBReaderTests: XCTestCase {
         let app = try await openMarkerReader(firstChapter: """
             <p>A passenger boards.</p><figure><img src="../Images/landing.jpg" alt="Harbor map"/></figure>
             <p>The ferry departs.</p>
-            """, illustration: jpeg)
+            """, illustration: jpeg, launchArguments: ["-reading.layout", "automatic"])
         let menu = app.buttons["reader.chapters"]
         XCTAssertTrue(menu.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         menu.tap()
@@ -1986,22 +1986,48 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Inspect"].tap()
         let zoom = app.buttons["Zoom in"]
         XCTAssertTrue(zoom.waitForExistence(timeout: 10))
-        for _ in 0..<4 { zoom.tap() }
         let canvas = app.scrollViews["artwork.canvas"]
+        let canvasWindow = app.windows.containing(.scrollView, identifier: "artwork.canvas").firstMatch
+        let figure = app.buttons["Go to figure"]
+        let back = app.buttons["Back"]
+        let done = app.navigationBars["Illustrations"].buttons["Done"]
+        let closeCompanion = app.buttons["Close illustrations"]
+        let startsInSheet = done.exists
+        if canvasWindow.horizontalSizeClass == .compact && canvasWindow.frame.height > canvasWindow.frame.width {
+            XCTAssertTrue(startsInSheet, "A compact portrait reader should inspect artwork in a sheet.")
+        }
+        let portraitClose = startsInSheet ? done : closeCompanion
+        XCTAssertTrue(portraitClose.isHittable)
         func redAtCenter() throws -> Int {
-            let shot = try XCTUnwrap(canvas.screenshot().image.cgImage)
-            let center = CGRect(x: shot.width / 2, y: shot.height / 2, width: 1, height: 1)
-            let pixel = try XCTUnwrap(shot.cropping(to: center))
+            // The scroll view can extend into the trailing safe area. The inspection controls
+            // share the image's usable pane and have equal padding on its two edges.
+            let paneMidX = (back.frame.minX + figure.frame.maxX) / 2
+            let frame = canvas.frame
+            let screenshot = canvas.screenshot()
+            let image = screenshot.image
+            // UIKit draws the oriented image; a raw CGImage can have its axes rotated.
+            let sample = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
+                image.draw(in: CGRect(x: 0.5 - (paneMidX - frame.minX), y: 0.5 - frame.height / 2,
+                                      width: frame.width, height: frame.height))
+            }
+            let pixel = try XCTUnwrap(sample.cgImage)
             let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
             let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
                                                   bytesPerRow: 4, space: space,
                                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
             context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             let rgb = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            if abs(Int(rgb[1]) - 51) > 5 || abs(Int(rgb[2]) - 153) > 5 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = "Canvas \(frame), sampling x \(paneMidX), image \(image.size), orientation \(image.imageOrientation.rawValue)"
+                add(attachment)
+            }
             XCTAssertEqual(Int(rgb[1]), 51, accuracy: 5)
             XCTAssertEqual(Int(rgb[2]), 153, accuracy: 5)
             return Int(rgb[0])
         }
+        XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
+        for _ in 0..<4 { zoom.tap() }
         let initial = try redAtCenter()
         let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
         let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
@@ -2009,20 +2035,32 @@ final class EPUBReaderTests: XCTestCase {
         let panned = try redAtCenter()
         XCTAssertGreaterThan(panned, initial + 15)
         let portraitSize = canvas.frame.size
+        let portraitWindowSize = canvasWindow.frame.size
         func rotate(to orientation: UIDeviceOrientation) async {
             device.orientation = orientation
+            var lastFrame: CGRect?
             let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let frame = app.frame
-                guard canvas.exists else { return false }
-                return orientation == .portrait
-                    ? frame.height > frame.width && canvas.frame.size == portraitSize
-                    : frame.width > frame.height && canvas.frame.size != portraitSize
+                let previous = lastFrame
+                lastFrame = nil
+                guard device.orientation == orientation, canvasWindow.exists else { return false }
+                let window = canvasWindow.frame
+                let frame = canvas.frame
+                guard !frame.isEmpty, window.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+                if orientation == .portrait {
+                    guard window.size == portraitWindowSize, frame.size == portraitSize, portraitClose.isHittable else {
+                        return false
+                    }
+                } else {
+                    guard closeCompanion.isHittable else { return false }
+                    if startsInSheet && (window.width <= window.height || frame.size == portraitSize) { return false }
+                }
+                lastFrame = frame
+                return frame == previous
             }, object: nil)
             await fulfillment(of: [resized], timeout: 10)
         }
         continueAfterFailure = true
         await rotate(to: .landscapeLeft)
-        let closeCompanion = app.buttons["Close illustrations"]
         XCTAssertTrue(closeCompanion.wait(for: \.isHittable, toEqual: true, timeout: 10))
         let reader = app.webViews.firstMatch
         XCTAssertTrue(reader.isHittable)
@@ -2030,14 +2068,19 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(menu.isEnabled)
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
         await rotate(to: .portrait)
-        XCTAssertTrue(app.navigationBars["Illustrations"].buttons["Done"].waitForExistence(timeout: 10))
+        XCTAssertTrue(portraitClose.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertEqual(try redAtCenter(), panned, accuracy: 7)
         app.buttons["Fit"].tap()
+        func showsZoom(_ percent: String) -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "label == %@ AND value == %@", "Zoom level", percent))
+                .firstMatch.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(showsZoom("100%"))
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
         zoom.tap()
+        XCTAssertTrue(showsZoom("150%"))
         XCTAssertEqual(try redAtCenter(), 128, accuracy: 5)
         await rotate(to: .landscapeLeft)
-        let figure = app.buttons["Go to figure"]
         XCTAssertTrue(figure.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         figure.tap()
         let jumpBack = app.buttons["reader.jumpBack"]
@@ -2059,15 +2102,16 @@ final class EPUBReaderTests: XCTestCase {
         app.buttons["Text size"].tap()
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        let editorWindow = app.windows.containing(.button, identifier: "Cancel").firstMatch
         device.orientation = .portrait
         let portraitEditor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.frame.height > app.frame.width && cancel.isHittable
+            device.orientation == .portrait && editorWindow.exists &&
+                editorWindow.frame.size == portraitWindowSize && cancel.isHittable
         }, object: nil)
         await fulfillment(of: [portraitEditor], timeout: 10)
-        let done = app.navigationBars["Illustrations"].buttons["Done"]
         XCTAssertFalse(done.exists && done.isHittable)
         cancel.tap()
-        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(portraitClose.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(app.buttons["Fit"].isHittable)
     }
 
