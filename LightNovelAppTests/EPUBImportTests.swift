@@ -780,7 +780,8 @@ extension EPUBImportTests {
         window.rootViewController = ReaderPageController(navigator: reader, book: book)
         window.isHidden = false
         defer { book.close(); window.isHidden = true; window.rootViewController = nil }
-        let deadline = ContinuousClock.now + .seconds(12)
+        // A cold WebKit process can take longer than twelve seconds to commit the test chapter.
+        let deadline = ContinuousClock.now + .seconds(30)
         while (!book.ready || VisiblePassage.settledPage(in: reader.view) == nil) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(40))
         }
@@ -960,15 +961,12 @@ extension EPUBImportTests {
         XCTAssertTrue(book.follow.active)
         let editingRevision = book.follow.browseRevision
         let resize = Task { await book.applyTextSetting(.size, value: 2, in: edition) }
-        func waitForPendingResize(line: UInt = #line) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
-            while (!book.changingChapter || book.follow.active) && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            XCTAssertTrue(book.changingChapter, line: line)
-            XCTAssertFalse(book.follow.active, line: line)
+        let detachDeadline = ContinuousClock.now + .seconds(5)
+        while (!book.changingChapter || book.follow.active) && ContinuousClock.now < detachDeadline {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        try await waitForPendingResize()
+        XCTAssertTrue(book.changingChapter)
+        XCTAssertFalse(book.follow.active)
         let dismissEditor = Task { await book.finishTextEditing(followingAt: editingRevision) }
         book.follow.beginBrowsing()
         await book.applyTextSetting(.lineSpacing, value: 1.8, in: edition)
@@ -984,11 +982,16 @@ extension EPUBImportTests {
         XCTAssertTrue(book.player?.isPlaying == true)
         book.followAudio()
         let undisturbedRevision = book.follow.browseRevision
-        let nextResize = Task { await book.applyTextSetting(.size, value: 1.6, in: edition) }
-        try await waitForPendingResize()
+        // Start on this main-actor turn so dismissal encounters the pending resize even on a fast page.
+        let nextResize = Task.immediate { @MainActor in
+            await book.applyTextSetting(.size, value: 1.6, in: edition)
+        }
+        XCTAssertTrue(book.changingChapter)
         await book.finishTextEditing(followingAt: undisturbedRevision)
         XCTAssertFalse(book.changingChapter, "Dismissing the editor must await the pending resize")
         XCTAssertTrue(book.follow.active)
+        let finalSize = try await page.evaluateJavaScript("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--USER__fontSize'))")
+        XCTAssertEqual(finalSize as? Double, 160)
         await nextResize.value
         book.player?.pause()
     }
