@@ -2317,7 +2317,8 @@ extension XCUIApplication {
             if option.exists && option.isHittable { return }
             guard list.exists else { return }
             let keyboard = keyboards.firstMatch
-            let keyboardFrame = keyboard.exists ? keyboard.frame : .null
+            // The keyboard may stay in the hierarchy after it moves below the window.
+            let keyboardFrame = keyboard.exists ? keyboard.frame.intersection(snapshot.frame) : .null
             if useNativeSwipe && !list.frame.intersects(keyboardFrame) {
                 list.swipeUp(velocity: .slow)
                 continue
