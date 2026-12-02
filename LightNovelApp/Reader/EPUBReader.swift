@@ -1372,12 +1372,14 @@ final class ReaderBook: EPUBNavigatorDelegate {
         var textOrigin: BrowsePosition?
         if let showImages, let reader {
             // Revealing publisher images can displace the paragraph that was visible in Text Only.
-            textOrigin = await captureBrowsePosition(in: reader)
+            textOrigin = await captureBrowsePosition(in: reader, figureOriginIn: edition)
             textOrigin?.restoreViewport = nil
             if navigator === reader, follow.browseRevision == revision { await showImages() }
         }
-        if endingFollowSuspension { restorePageFollow(resume: true) }
-        guard let reader, navigator === reader, follow.browseRevision == revision else { return }
+        guard let reader, navigator === reader else { return }
+        let stillRequested = follow.browseRevision == revision
+        if endingFollowSuspension { restorePageFollow(resume: stillRequested) }
+        guard stillRequested else { return }
         guard ReachedArtwork(edition: edition, position: store.artworkPosition(in: edition)).plates.contains(plate),
               let figureHref = plate.figureHref, let href = AnyURL(string: figureHref),
               let index = reader.publication.readingOrder.firstIndexWithHREF(href) else {
@@ -1392,7 +1394,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 self.navigator === reader && self.follow.attachment == attachment &&
                     (store.artworkPosition(in: edition) ?? -1) >= plate.position
             }
-            let origin = if let textOrigin { textOrigin } else { await self.captureBrowsePosition(in: reader) }
+            let origin = if let textOrigin { textOrigin } else { await self.captureBrowsePosition(in: reader, figureOriginIn: edition) }
             guard let previous = origin, eligible() else {
                 if self.navigator === reader && self.follow.attachment == attachment && wasFollowing { self.followAudio(markWhenPaused: false) }
                 return false
@@ -1677,27 +1679,29 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private struct BrowsePosition {
         let locator: Locator
         var restoreViewport: String?
+        var restoreCharacter: String?
     }
 
-    private func captureBrowsePosition(in reader: EPUBNavigatorViewController) async -> BrowsePosition? {
+    private func captureBrowsePosition(in reader: EPUBNavigatorViewController, figureOriginIn edition: Edition? = nil) async -> BrowsePosition? {
         // Read directly from WebKit: an unreadable chapter may never send Readium its load notification.
         // Capture only; a snapshot covering the aligned document still forbids passage selection.
         for _ in 0..<20 {
             guard navigator === reader, !Task.isCancelled else { return nil }
             if let page = VisiblePassage.settledPage(in: reader.view, allowCoveredPage: true),
-               let saved = await browsePosition(in: page) { return saved }
+               let saved = await browsePosition(in: page, figureOriginIn: edition) { return saved }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return reader.currentLocation.map { BrowsePosition(locator: $0, restoreViewport: nil) }
     }
 
-    private func browsePosition(in page: WKWebView) async -> BrowsePosition? {
+    private func browsePosition(in page: WKWebView, figureOriginIn edition: Edition?) async -> BrowsePosition? {
         guard let snapshot = try? await page.evaluateJavaScript("""
                   (() => {
                       const href = window.readium?.link?.href;
                       if (!href || !window.readium.findFirstVisibleLocator) return null;
                       const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
                       return { locator: {...window.readium.findFirstVisibleLocator(), href}, vertical,
+                               passage: \(edition == nil ? "null" : VisiblePassage.readingStart),
                                viewport: [scrollX, scrollY, vertical ? innerHeight : innerWidth] };
                   })()
                   """) as? [String: Any],
@@ -1707,8 +1711,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
               let frame = snapshot["viewport"] as? [Double], frame.count == 3
         else { return nil }
 
+        // Preserve the visible line even when revealing images or rewrapping a long paragraph.
+        var character: String?
+        if let edition, let place = try? VisiblePassage.decode(snapshot["passage"]),
+           let anchor = place.characterAnchor(in: edition) {
+            character = try? SavedPassage.script(for: anchor, highlight: false, keepingInBand: true)
+        }
         // A toolbar can change the viewport height without rewrapping horizontal text.
-        // Restore offsets when the inline extent still matches; otherwise keep the visible block.
         let script = """
             (() => {
                 if (window.readium?.link?.href !== \(String(decoding: encodedHref, as: UTF8.self)) ||
@@ -1716,18 +1725,19 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
                 if (vertical === \(vertical ? "true" : "false") && (vertical ? innerHeight : innerWidth) === \(frame[2])) {
                     window.scrollTo({left: \(frame[0]), top: \(frame[1]), behavior: 'instant'});
+                    return true;
                 }
-                return true;
+                return \(character ?? "true");
             })()
             """
-        return BrowsePosition(locator: locator, restoreViewport: script)
+        return BrowsePosition(locator: locator, restoreViewport: script, restoreCharacter: character)
     }
 
     @discardableResult
     private func restoreBrowsePosition(_ position: BrowsePosition, in reader: EPUBNavigatorViewController,
                                        attachment: Int) async -> Bool {
         guard await reader.go(to: position.locator) else { return false }
-        guard let script = position.restoreViewport else { return true }
+        guard let script = position.restoreViewport ?? position.restoreCharacter else { return true }
         for _ in 0..<100 {
             guard navigator === reader, follow.attachment == attachment, !Task.isCancelled else { return false }
             if let page = VisiblePassage.settledPage(in: reader.view),

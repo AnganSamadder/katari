@@ -110,7 +110,7 @@ struct VisiblePassage: Decodable {
         return try Self.decode(result)
     }
 
-    private static func decode(_ result: Any?) throws -> Self {
+    static func decode(_ result: Any?) throws -> Self {
         guard let object = result as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(Self.self, from: data)
@@ -333,11 +333,15 @@ struct VisiblePassage: Decodable {
     }
 
     // Rank visible base characters by distance from the reading band.
-    static let sample = #"""
+    static let sample = sampleScript(nearReadingStart: false)
+    static let readingStart = sampleScript(nearReadingStart: true)
+
+    private static func sampleScript(nearReadingStart: Bool) -> String {
+        #"""
     (() => {
       \#(documentOffsets)
       const vertical = /^(vertical|sideways)/.test(getComputedStyle(document.documentElement).writingMode);
-      const target = vertical ? 0.5 : 0.57;
+      const target = \#(nearReadingStart ? "(vertical && getComputedStyle(document.documentElement).writingMode.endsWith('-rl') ? 0.96 : 0.04)" : "(vertical ? 0.5 : 0.57)");
       for (const axis of [target, 0.42, 0.65, 0.3, 0.78, 0.16, 0.9, 0.04, 0.97]) {
         for (const cross of [0.5, 0.25, 0.75, 0.08, 0.92]) {
           const caret = document.caretRangeFromPoint(innerWidth * (vertical ? axis : cross),
@@ -367,4 +371,5 @@ struct VisiblePassage: Decodable {
       return {href, viewport: {x: scrollX, y: scrollY, width: innerWidth, height: innerHeight}, hits};
     })()
     """#
+    }
 }

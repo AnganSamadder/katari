@@ -2504,7 +2504,11 @@ extension EPUBImportTests {
         let banks = (1...65).map { index in
             "<p id='bank-\(index)'>Riverbank \(index) is where passengers board the ferry after a long walk along the shore.</p>"
         }.joined()
-        let firstChapter = "<html><body>\(banks)</body></html>"
+        let lines = String(repeating: "Passengers waited at the harbor. ", count: 240)
+        let firstChapter = """
+            <html><body>\(banks)<figure><img src="../Images/landing.jpg" alt="Passenger pier"/></figure>
+            <p>\(lines)<span id="boarding">The boarding bell rang.</span> \(lines)</p></body></html>
+            """
         let nextChapter = "<html><body><p>\(longSentence)</p><p>The boat landed.</p></body></html>"
         let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/map.xhtml": Data(interlude.utf8),
                                           "OEBPS/Text/ch1.xhtml": Data(firstChapter.utf8), "OEBPS/Text/ch2.xhtml": Data(nextChapter.utf8)])
@@ -2601,6 +2605,27 @@ extension EPUBImportTests {
                      return !!box && box.top < innerHeight && box.bottom > 0; })()
             """).get()
         XCTAssertEqual(readingPlaceVisible as? Bool, true)
+        XCTAssertNil(book.notice)
+        XCTAssertEqual(store.position(in: edition), start)
+
+        // Returning across an image reflow must recover a line inside a long paragraph.
+        await book.applyTextOnly(true, in: edition) {}
+        let scrolledToLine = try await reader.evaluateJavaScript("""
+            (() => { const line = document.getElementById("boarding");
+                     line.scrollIntoView({block:"start", behavior:"instant"});
+                     return line.getBoundingClientRect().top - line.parentElement.getBoundingClientRect().top > innerHeight; })()
+            """).get()
+        XCTAssertEqual(scrolledToLine as? Bool, true)
+        await book.openFigure(plate, in: edition, store: store, showImages: {
+            await book.applyTextOnly(false, in: edition) {}
+        })
+        XCTAssertNil(book.notice)
+        await book.jumpBack(in: edition, store: store)
+        let lineVisible = try await reader.evaluateJavaScript("""
+            (() => { const r = document.getElementById("boarding").getBoundingClientRect();
+                     return r.top < innerHeight && r.bottom > 0; })()
+            """).get()
+        XCTAssertEqual(lineVisible as? Bool, true)
         XCTAssertNil(book.notice)
         XCTAssertEqual(store.position(in: edition), start)
     }
