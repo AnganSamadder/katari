@@ -1,5 +1,6 @@
 import ReadiumShared
 import UIKit
+import WebKit
 import XCTest
 @testable import KatariEPUBNavigator
 
@@ -58,6 +59,37 @@ final class RendererLifetimeTests: XCTestCase {
         model.retainRenderer(page, from: nextGeneration)
         XCTAssertNil(model.takeRenderer())
         withExtendedLifetime(navigator) {}
+    }
+
+    func testRetiredRendererReleasesCustomWorldHandlersAfterLeavingTheSpare() async throws {
+        final class Handler: NSObject, WKScriptMessageHandler {
+            func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {}
+        }
+
+        let model = reader()
+        let configuration = WKWebViewConfiguration()
+        let controller = configuration.userContentController
+        weak var handler: Handler?
+        weak var renderer: WebView?
+        autoreleasepool {
+            let page = WebView(editingActions: model.editingActions, configuration: configuration)
+            let receiver = Handler()
+            controller.add(receiver, contentWorld: .world(name: "ReaderTest"), name: "sentence")
+            handler = receiver
+            renderer = page
+            model.retainRenderer(page, from: model.rendererGeneration)
+        }
+        XCTAssertNotNil(renderer)
+        XCTAssertNotNil(handler)
+
+        model.discardRenderer()
+        let deadline = Date().addingTimeInterval(3)
+        while (renderer != nil || handler != nil) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(renderer)
+        XCTAssertNil(handler)
+        withExtendedLifetime(controller) {}
     }
 
     func testDiscardReleasesTheSpareAndRejectsLateReturns() {

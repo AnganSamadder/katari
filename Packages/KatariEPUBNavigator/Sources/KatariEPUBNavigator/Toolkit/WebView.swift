@@ -28,6 +28,11 @@ final class WebView: WKWebView {
         #endif
     }
 
+    deinit {
+        // WebKit may retain this renderer's content controller after the view is gone.
+        configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
