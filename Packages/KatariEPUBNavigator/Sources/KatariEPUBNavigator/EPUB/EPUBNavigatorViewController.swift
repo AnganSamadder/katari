@@ -1046,6 +1046,10 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
             }
 
         case .reflowable:
+            // A system rail can already place the spread inside the window’s safe area.
+            // Apply only the horizontal inset that still overlaps this spread.
+            insets.left = min(insets.left, spreadView.safeAreaInsets.left)
+            insets.right = min(insets.right, spreadView.safeAreaInsets.right)
             let configInset = config.contentInset(for: view.traitCollection.verticalSizeClass)
             insets.top = max(insets.top, configInset.top)
             insets.bottom = max(insets.bottom, configInset.bottom)
