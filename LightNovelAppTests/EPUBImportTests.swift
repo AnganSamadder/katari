@@ -1028,9 +1028,11 @@ extension EPUBImportTests {
                                          sentence: String, vertical: Bool, targetMode: String? = nil) async throws {
         let paragraphs = String(repeating: "<p>\(lead)</p>", count: 75)
         let style = targetMode.map { " style=\"writing-mode: \($0)\"" } ?? ""
+        // Keep the first occurrence offscreen when the paragraph follows the chapter’s writing mode.
+        let between = targetMode == nil ? String(repeating: lead + " ", count: 180) : ""
         let html = """
             <html><head><link rel="stylesheet" href="../Styles/book.css"/></head>
-            <body>\(paragraphs)<p id="saved"\(style)>\(prefix)\(sentence) \(sentence)</p></body></html>
+            <body>\(paragraphs)<p id="saved"\(style)>\(prefix)\(sentence) \(between)\(sentence)</p></body></html>
             """
         let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(html.utf8)], demo: demo)
         let directory = try staging()
@@ -1058,22 +1060,33 @@ extension EPUBImportTests {
         while ContinuousClock.now < deadline {
             let info = try? await reader.evaluateJavaScript("""
                 (() => {
-                    const ranges = Array.from(CSS.highlights.get("katari-current") || []);
-                    if (!ranges.length) return null;
-                    const first = ranges[0], box = first.getClientRects()[0];
-                    const mode = getComputedStyle(first.startContainer.parentElement).writingMode;
-                    return { offset: first.startOffset, quote: ranges.map(String).join(""), mode,
-                             x: scrollX, y: scrollY, visible: box.bottom > 0 && box.top < innerHeight &&
-                                 box.right > 0 && box.left < innerWidth };
+                    const block = document.querySelector("#saved");
+                    if (!block?.firstChild) return null;
+                    const text = block.firstChild;
+                    const sentence = "\(sentence)";
+                    const first = text.data.indexOf(sentence), last = text.data.lastIndexOf(sentence);
+                    if (first < 0 || first === last) return null;
+                    function visibleAt(offset) {
+                        const range = new Range();
+                        range.setStart(text, offset);
+                        range.setEnd(text, offset + sentence.length);
+                        return Array.from(range.getClientRects()).some(box =>
+                            box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight &&
+                            box.right > 0 && box.left < innerWidth);
+                    }
+                    return { offset: last, visible: visibleAt(last), firstVisible: visibleAt(first),
+                             marked: CSS.highlights.has("katari-current"),
+                             mode: getComputedStyle(block).writingMode, x: scrollX, y: scrollY };
                 })()
                 """).get() as? [String: Any]
             lastGeometry = info
-            if let info, info["visible"] as? Bool == true {
+            if book.ready, let info, info["visible"] as? Bool == true {
                 XCTAssertEqual(info["mode"] as? String, targetMode ?? (vertical ? "vertical-rl" : "horizontal-tb"))
                 let scroll = info[vertical ? "x" : "y"] as? Double ?? 0
                 XCTAssertGreaterThan(abs(scroll), 0)
                 XCTAssertEqual(info["offset"] as? Int, anchor.offset)
-                XCTAssertEqual(info["quote"] as? String, anchor.quote)
+                if !between.isEmpty { XCTAssertEqual(info["firstVisible"] as? Bool, false) }
+                XCTAssertEqual(info["marked"] as? Bool, false, "Silent restoration must leave the saved text unmarked")
                 return
             }
             try await Task.sleep(for: .milliseconds(100))

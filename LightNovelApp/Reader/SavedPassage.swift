@@ -103,7 +103,7 @@ enum SavedPassage {
 
     @MainActor
     static func restore(_ anchor: BookAnchor, in reader: EPUBNavigatorViewController) async throws -> Bool {
-        let script = try script(for: anchor)
+        let script = try script(for: anchor, highlight: false)
         for _ in 0..<100 {
             try Task.checkCancellation()
             let result = try await reader.evaluateJavaScript(script).get()
