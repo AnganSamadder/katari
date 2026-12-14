@@ -13,6 +13,10 @@ export const usage = `Katari personal narration · Mac
   scripts/katari-voices check BOOK.epub         Check models, quota and voices only
   scripts/katari-voices render BOOK.epub --output VOICES.katariaudio
   scripts/katari-voices reconcile BOOK.epub     Review an interrupted request
+  scripts/katari-voices archive-list            List this profile’s private backups
+  scripts/katari-voices archive-retry           Retry pending backups without generating audio
+  scripts/katari-voices archive-restore UUID    Recover missing clips in a local recording
+  scripts/katari-voices archive-delete UUID     Delete one backup and keep the local recording
 
   --profile NAME           Separate local account (default is personal)
   --billing chatgpt|api    ChatGPT by default. API is billed separately
@@ -22,10 +26,12 @@ export const usage = `Katari personal narration · Mac
   --skip-quota             Use only Voices read for voices or check
   --json                   Aggregate counts for an offline estimate
 
+New recordings require KATARI_AUDIOBOOK_URL and approval for private backup in Convex.
 Render asks for separate approval before sending book text. Sign-in never starts a recording.`;
 
 const command = z.strictObject({
-  action: z.enum(["login", "status", "models", "voices", "logout", "estimate", "check", "render", "reconcile"]),
+  action: z.enum(["login", "status", "models", "voices", "logout", "estimate", "check", "render", "reconcile",
+    "archive-list", "archive-retry", "archive-restore", "archive-delete"]),
   path: z.string().min(1).optional(), output: z.string().endsWith(".katariaudio").optional(),
   billing: z.enum(["chatgpt", "api"]).default("chatgpt"),
   profile: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/).toLowerCase().default("personal"),
@@ -49,7 +55,9 @@ export function parseCommand(args: string[]) {
     const { "skip-quota": skipQuota, ...options } = values;
     const result = command.parse({ action, path, skipQuota, ...options });
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
-    if (positionals.length !== (book ? 2 : 1) || !!values.output !== (action === "render") ||
+    const backup = action === "archive-delete" || action === "archive-restore";
+    if (backup) z.uuidv4().lowercase().parse(path);
+    if (positionals.length !== (book || backup ? 2 : 1) || !!values.output !== (action === "render") ||
         (!book && (values.scope || values.from || values.model)) || (result.scope === "book" && result.from) ||
         (values.json && action !== "estimate") ||
         (skipQuota && !["voices", "check"].includes(action)) ||
@@ -81,7 +89,7 @@ export function describe(q: Estimate, route: Route) {
 }
 
 export function approvalText(quote: Estimate, route: Route) {
-  return `RECORD ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}`;
+  return `RECORD AND BACK UP ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}`;
 }
 
 export function requireVoiceBalance(remaining: number | undefined) {

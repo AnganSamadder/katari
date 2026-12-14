@@ -1,0 +1,186 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { link, lstat, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { castSchema } from "../convex/director";
+import { selection } from "../convex/planning";
+import { LocalError, sha, type Production } from "./book";
+import { clip, privateDirectory, readAudio, save } from "./storage";
+
+const digest = selection.shape.work;
+const assignment = castSchema.shape.roles.element.pick({ roleId: true, voiceId: true });
+const backup = z.strictObject({
+  origin: z.string(), owner: digest, creation: z.uuidv4(), signature: digest,
+  count: z.int().min(1).max(3000), language: selection.shape.language, model: selection.shape.model,
+  title: z.string().max(512),
+  // The unacknowledged suffix of clips. Cast assignments can change between parts.
+  pending: z.array(z.strictObject({
+    first: z.int().nonnegative(), voices: z.array(assignment).max(40),
+  })).max(3000),
+});
+export const takeSchema = z.object({
+  work: digest, editionID: digest, offset: z.int().nonnegative(), clips: z.array(clip),
+  backup: backup.optional(),
+}).refine(t => !t.backup || (t.backup.pending.length <= t.clips.length && t.clips.length <= t.backup.count));
+type Take = z.infer<typeof takeSchema>;
+type Archive = Awaited<ReturnType<typeof openArchive>>;
+const deleted = Symbol("archive_deleted");
+
+export function archiveOrigin() {
+  const value = process.env.KATARI_AUDIOBOOK_URL ?? "";
+  const url = URL.parse(value);
+  if (!url || url.protocol !== "https:" || !/^https:\/\/[^\s@/?#\\]+\/?$/i.test(value))
+    throw new LocalError("Set KATARI_AUDIOBOOK_URL to the HTTPS origin of Katari’s private archive.");
+  return url.origin;
+}
+
+// Called under the CLI's profile lock. Never share an archive identity with another service.
+async function accountKey(profile: string, origin: string) {
+  await privateDirectory(profile);
+  const file = join(profile, "archive-" + sha(origin) + ".key");
+  const info = await lstat(file).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) {
+    const key = randomBytes(32).toString("hex");
+    await save(file, key);
+    return key;
+  }
+  if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077) && info.size === 64) {
+    const key = await readFile(file, "utf8");
+    if (/^[0-9a-f]{64}$/.test(key)) return key;
+  }
+  throw new LocalError("Cannot verify the private archive key. Restore its owner-only file before continuing.");
+}
+
+export async function openArchive(profile: string, management = false) {
+  const origin = archiveOrigin();
+  const key = await accountKey(profile, origin);
+  const owner = sha(key);
+  async function post(action: string, data: Record<string, unknown> | Buffer<ArrayBuffer>) {
+    try {
+      const binary = data instanceof Uint8Array;
+      const response = await fetch(origin + "/v1/audiobooks/" + action, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(binary || action === "archiveAudio" ? 90_000 : 15_000),
+        headers: { "X-Katari-Key": key, "Content-Type": binary ? "application/octet-stream" : "application/json" },
+        body: binary ? data : JSON.stringify(data),
+      });
+      if (response.status === 200 && action === "archiveAudio") {
+        if (!response.body || response.headers.get("content-type")?.split(";")[0] !== "audio/wav" ||
+            Number(response.headers.get("content-length")) > 10_000_000) throw new Error();
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > 10_000_000) { await reader.cancel(); throw new Error(); }
+          chunks.push(value);
+        }
+        return Buffer.concat(chunks);
+      }
+      if (response.status === 200) return await response.json();
+      if (response.status === 409 && (await response.json())?.error === "archive_deleted") return deleted;
+    } catch { /* Do not expose response bodies or credentials. */ }
+    throw new LocalError("Could not reach Katari’s private archive. Check the deployment and your connection.");
+  }
+  const status = await post("archiveStatus", {});
+  if (status?.owner !== owner || (!management && status.enabled !== true))
+    throw new LocalError("The private archive is disabled or could not verify this profile. Check the deployment before recording.");
+  return { origin, owner, post };
+}
+
+const page = z.object({
+  items: z.array(z.object({
+    creation: z.uuidv4(), source: z.enum(["mac", "iphone"]), title: z.string().max(512),
+    saved: z.int().nonnegative(), count: z.int().positive(),
+  })),
+  next: z.string().min(1).nullable(),
+});
+
+export async function listBackups(profile: string) {
+  const archive = await openArchive(profile, true);
+  const seen = new Set<string>();
+  let found = false;
+  let cursor: string | null = null;
+  do {
+    const { items, next } = page.parse(await archive.post("archiveList", { cursor }));
+    if (items.length) found = true;
+    for (const { creation, source, title, saved, count } of items)
+      console.log(creation, source, `${saved}/${count}`, title.replace(/[\p{Cc}\p{Cf}]/gu, " "));
+    if (next && seen.has(next)) throw new LocalError("Could not finish listing the private archive.");
+    if (next) seen.add(next);
+    cursor = next;
+  } while (cursor);
+  if (!found) console.log("No private backups found for this profile at " + archive.origin + ".");
+}
+
+export function matches(archive: Archive, take: Take) {
+  return take.backup?.owner === archive.owner && take.backup.origin === archive.origin;
+}
+
+// The local index supplies the expected order, lengths and hashes. Never
+// overwrite a damaged or unrelated file, even if it appears during the fetch.
+export async function restoreBackup(archive: Archive, take: Take, directory: string) {
+  if (!take.backup || !matches(archive, take)) throw new LocalError("Restore the original archive and profile.");
+  await privateDirectory(directory);
+  for (const [index, part] of take.clips.entries()) {
+    try { await readAudio(directory, part); continue; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const audio = await archive.post("archiveAudio", { creation: take.backup.creation, index });
+    if (!Buffer.isBuffer(audio) || audio.length !== 44 + part.frames * 2 || sha(audio) !== part.sha256)
+      throw new LocalError("The backup did not match the local recording.");
+    const file = join(directory, part.sha256 + ".wav");
+    const temp = file + "." + randomUUID();
+    try {
+      await writeFile(temp, audio, { mode: 0o600, flag: "wx", flush: true });
+      await link(temp, file);
+    } finally { await rm(temp, { force: true }); }
+  }
+}
+
+export function startTake(archive: Archive, { book, scenes }: Production, takes: Take[]): Take {
+  const { work, editionID, offset, language, model, title } = book;
+  const signature = sha(JSON.stringify([work, editionID, offset, language, model, title, book.edges,
+    book.passages, scenes.map(s => s.count)]));
+  const partial = takes.find(t => matches(archive, t) && t.backup?.signature === signature &&
+    t.clips.length < scenes.length && t.clips.every((_, i) => scenes[i].source || scenes[i].rest));
+  if (partial) return partial;
+  const { origin, owner } = archive;
+  const take: Take = { work, editionID, offset, clips: [], backup: {
+    origin, owner, signature, creation: randomUUID(), count: scenes.length, language, model, title, pending: [],
+  } };
+  takes.unshift(take);
+  return take;
+}
+
+export async function flushBackup(archive: Archive, take: Take, directory: string, persist: () => Promise<void>) {
+  const backup = take.backup;
+  if (!backup || !matches(archive, take)) throw new LocalError("Restore the original archive and profile to retry.");
+  const { pending, creation, count, language, title, model } = backup;
+  while (pending.length) {
+    const index = take.clips.length - pending.length;
+    const { first, voices } = pending[0];
+    const part = take.clips[index];
+    const audio = await readAudio(directory, part);
+    const header = Buffer.from(JSON.stringify({
+      consent: "private-archive-v1", source: "mac", creation, index, count, edition: take.editionID,
+      work: take.work, language, title, model, first, scalarOffset: 0, hashes: part.hashes,
+      starts: part.starts.map(frame => frame / 24000), duration: part.frames / 24000, voices, sha256: part.sha256,
+    }));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(header.length);
+    const ack = await archive.post("archive", Buffer.concat([length, header, audio])).catch(() => undefined);
+    if (ack === deleted) {
+      delete take.backup;
+      await persist();
+      throw new LocalError("This backup was deleted. Katari stopped retrying it and kept your local recording.");
+    }
+    if (ack?.archived !== true || ack.creation !== creation || ack.index !== index || ack.sha256 !== part.sha256)
+      return false;
+    pending.shift();
+    await persist();
+  }
+  return true;
+}
