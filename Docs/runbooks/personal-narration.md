@@ -1,0 +1,53 @@
+# Make a private audiobook on your Mac
+
+Use an eligible ChatGPT plan or your own OpenAI API billing for casting and direction. ElevenLabs supplies the voices and bills separately. The Mac saves a recording you can import into Katari on iPhone. This route works without a Katari service account, Convex deployment or in-app credits.
+
+## Start offline
+
+On a Mac with Node.js 24, npm and Xcode, open the project in Xcode once and resolve its Swift packages. The Mac importer builds from the same EPUB code as the iPhone app and uses its pinned Readium ZIPFoundation revision. In Terminal, run these commands from the repository root. Replace the example path with your own unencrypted, reflowable EPUB.
+
+```bash
+npm ci --prefix Backend
+book="$HOME/Downloads/Example.epub"
+scripts/katari-voices estimate "$book"
+scripts/katari-voices estimate "$book" --scope book
+```
+
+An estimate reads the book locally. The default preview looks for prose and dialogue in the same chapter. Use `--scope chapter --from 40` for the chapter containing passage 40 or `--scope preview --from 40` to start there. Passage numbers start at one. Add `--json` for counts without excerpts.
+
+The [ElevenAPI estimate](https://elevenlabs.io/pricing/api) counts spoken Unicode scalars, models optional delivery cues and shows a separate scenario for adjacent context. Voice multipliers, retries and taxes can change the bill. The optional API estimate uses the real request templates, a sample cast and sample responses. It approximates tokens with `o200k_base` and assumes 256, 768 or 1,536 reasoning tokens per scene with four times as many for casting. Set any spending caps with the providers.
+
+## Choose how to pay for direction
+
+**ChatGPT** is the default. Run `scripts/katari-voices login`, choose your account in the browser and grant plan usage. Run `scripts/katari-voices models` to see which supported models that account lists. Katari defaults to GPT-6.3 Astra. Pass `--model gpt-6.2-sol` to choose Sol explicitly. A missing model or plan limit stops the request. Katari never switches accounts or billing methods on its own.
+
+Plan use shares [ChatGPT limits](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites). Check [Settings → Usage](https://chatgpt.com/settings/usage) and disable extra credit spending to stay within the allowance. This is a [local personal integration](https://developers.openai.com/siwc/token-sharing-open-source). Review [OpenAI’s separate eligibility process](https://openai.com/form/sign-in-with-chatgpt-interest/) before offering plan use through a paid or hosted product.
+
+**OpenAI API** is an explicit alternative. Choose `--billing api` on each estimate, check or render. The API uses [separate billing](https://platform.openai.com/settings/organization/billing/overview). Your [project key](https://platform.openai.com/api-keys) needs Models read and Responses write for a recording. Check model availability with `scripts/katari-voices models --billing api`. Enter keys only at the hidden prompt. The tool also recognizes `OPENAI_API_KEY` in API mode and `ELEVENLABS_API_KEY` for voice checks and recording. Keep personal keys out of source control, shell history and the iPhone app.
+
+## Check voices without recording
+
+1. Open [ElevenLabs API keys](https://elevenlabs.io/app/developers/api-keys). Create a restricted key with only **User read** and **Voices read**. Leave **Text to Speech** off.
+2. Run `scripts/katari-voices voices` to check the account and English voice choices, or `scripts/katari-voices check "$book"` to check the selected model, balance and voices for the book. No book text goes to either provider during a check. A listed model and voice do not guarantee access to a particular synthesis request.
+3. Katari automatically considers up to eight labeled, unshared premade or designed voices. To set an approved roster, use the same `KATARI_VOICES` format as the [managed service](audiobooks.md). A single voice cannot give each character a distinct sound. Check that your voices support [timed dialogue](https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert-with-timestamps), the book language and your plan. [Voice Library voices](https://elevenlabs.io/docs/overview/capabilities/voices) require a paid plan for API use. [Prepaid top-ups](https://elevenlabs.io/docs/overview/administration/pay-as-you-go) add funds only.
+
+**Stop here for a no-spend check.** Before recording, confirm rights to process the selected text and use the voices, including the [ElevenAPI terms](https://elevenlabs.io/elevenapi-terms) and [use policy](https://elevenlabs.io/use-policy). Keep recordings private. A reader’s possession of an EPUB does not by itself establish distribution rights. The [catalog guide](audiobooks.md#catalog-rights-and-reader-access) explains the separate review for sharing.
+
+## Record and listen
+
+Once ready to spend, use a separate restricted ElevenLabs key with the two read permissions plus **Text to Speech**. Set a small monthly key limit in ElevenLabs and check the workspace’s payment settings. Start with a preview.
+
+```bash
+scripts/katari-voices render "$book" --output "$HOME/Downloads/Preview.katariaudio"
+```
+
+Review the range, model, billing source and estimate. Press Return to cancel. Typing the exact approval phrase allows provider usage. OpenAI receives the book title and selected excerpts for casting, then scenes with their context and voice choices. ElevenLabs receives spoken passages with delivery cues and nearby context. Each recording uses the EPUB’s spoken text, including ruby readings. The model assigns speakers without replacing that text.
+
+Save the file somewhere private in Files. On iPhone, import the **same EPUB**. In Listen or the reader open **Premium voice**, then **From Mac → Import recording**. In the Audiobook view, scroll to **From Mac**. Katari checks the edition, passage hashes, audio and timing before saving the recording for offline use. Keep the original file if you might remove the book or clear downloads.
+
+## Resume or change editions
+
+- After a preview, repeat the estimate with `--scope book`. A second render with a new output name and the same scope reuses verified audio. Identical passages reuse a take only when the speaker context and measured cuts still fit. A revised EPUB needs its own export. Katari can find strong text matches across title or author changes within one profile and language.
+- If a provider request ends ambiguously, check both usage dashboards. Run `scripts/katari-voices reconcile "$book"` after checking. This clears the local hold without submitting anything. Re-estimate before resuming. Re-exporting a fully saved selection requires no provider access.
+- Use `--profile NAME` consistently to separate local accounts and recordings. Run `scripts/katari-voices status` to check sign-in or `scripts/katari-voices logout` to disconnect the selected profile. Sign-out leaves the audio library intact.
+- The Mac stores account grants, voice assignments, hashes, timing and audio in owner-only files under `~/Library/Application Support/Katari Narration`. Protect this folder and its backups. Exports contain audio, cast labels, passage hashes and timing. They contain no provider credentials or copy of the EPUB. A complete recording can use substantial disk space. The iPhone accepts up to 3 GB of saved audio by default. Choose chapters for a longer book.

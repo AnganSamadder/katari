@@ -1,5 +1,7 @@
 # Audiobooks in Katari
 
+For a private recording with your ChatGPT plan or personal OpenAI API key, use the [Mac companion](personal-narration.md). This guide covers the managed service.
+
 In **Listen** or the reader, open **Premium voice**, choose **Preview**, **Chapter** or **Book**, then tap **Check for audio**. The range stays fixed while playback advances. A match can be played for free. For gaps, the reader sees a maximum price and approves the upload before work begins. **Personal key** keeps the existing single-voice option available.
 
 Use **Preview** to audition a cast before ordering the rest. It starts at the current passage and ends within the chapter, at up to 16 passages or about 540 spoken characters. It always includes the first complete passage. **Chapter** covers the whole current chapter. Private recordings can be downloaded. Catalog recordings require an internet connection.
@@ -22,7 +24,7 @@ Use a separate Convex deployment for each store environment. Configure the backe
 5. For a pilot leave `APPLE_ENVIRONMENT` unset. Set `TEST_CREDIT_CAP` to the lifetime grant ceiling per account. Copy the account ID from **Audiobook account**. From the intended development deployment run `npx convex run credits:grant '{"owner":"ACCOUNT_ID","key":"paper-ferry-1","amount":1000}'`. The same key and amount are idempotent. Grants are disabled in Production.
 6. Set `KATARI_GENERATION_ENABLED=true` when ready to spend. Import an original audition, check the estimate and approve a preview. Check actual provider usage and the balance before extending the pilot. Disable the flag to block new synthesis. In-flight calls may still incur charges.
 
-The director uses OpenAI API billing. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) is the default. GPT-6.2 Sol is selectable. [Sign in with ChatGPT and plan usage](https://developers.openai.com/siwc/quickstart) have separate eligibility requirements. Katari does not collect a reader's ChatGPT credentials.
+The managed director uses OpenAI API billing. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) is the default. GPT-6.2 Sol is selectable. The managed service never receives a reader's ChatGPT login or plan credentials.
 
 ## What gets recorded
 
