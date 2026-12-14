@@ -1,11 +1,26 @@
 import SwiftUI
 
+/// Stop at the next dispatch or playback boundary. A provider may already be
+/// charging for the current clip. Revoking consent still cancels its transport.
+@MainActor @Observable
+final class PremiumGeneration {
+    private(set) var stopping = false
+
+    func stop() { stopping = true }
+
+    func check() throws {
+        try Task.checkCancellation()
+        if stopping { throw CancellationError() }
+    }
+}
+
 struct PremiumQuoteScreen: View {
     let edition: Edition
     let position: Int
     let player: PlaybackCoordinator?
     var didStartPlayback: () -> Void = {}
     @State private var job: Task<Void, Never>?
+    @State private var generation: PremiumGeneration?
     @State private var showingAudiobooks: Bool?
     @Environment(\.dismiss) private var dismiss
 
@@ -20,7 +35,8 @@ struct PremiumQuoteScreen: View {
                     AudiobookScreen(edition: edition, position: position, player: player, didStartPlayback: didStartPlayback,
                                     api: AudiobookEnvironment.api, job: $job)
                 } else if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
-                    ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
+                    ChapterEstimate(edition: edition, position: position, player: player, connection: connection,
+                                    didStartPlayback: didStartPlayback, job: $job, generation: $generation)
                         .defaultAppStorage(store)
                 } else {
                     Text("Premium voice connection is unavailable in this build.").padding()
@@ -37,7 +53,7 @@ struct PremiumQuoteScreen: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        job?.cancel()
+                        if let generation { generation.stop() } else { job?.cancel() }
                         player?.stopCachedPreview()
                         dismiss()
                     }
@@ -80,13 +96,14 @@ private struct ChapterEstimate: View {
     let connection: PremiumConnection
     let didStartPlayback: () -> Void
     @Binding var job: Task<Void, Never>?
+    @Binding var generation: PremiumGeneration?
     @Environment(\.dismiss) private var dismiss
     @State private var loadingSample = false
     @State private var restoring = false
     @State private var backingUp = false
     @State private var confirmingBackup = false
     @State private var recoveryMessage: String?
-    @State private var generating = false
+    private var generating: Bool { generation != nil }
     @State private var requests = 0
     @State private var status: String?
     @State private var revision = 0
@@ -162,7 +179,7 @@ private struct ChapterEstimate: View {
         }
         .accessibilityIdentifier("premium.chapterEstimate")
         .onChange(of: scope) { _, _ in
-            job?.cancel()
+            if let generation { generation.stop() } else { job?.cancel() }
             player?.stopCachedPreview()
             status = nil
             recoveryMessage = nil
@@ -175,7 +192,7 @@ private struct ChapterEstimate: View {
         .onChange(of: connection.sessionAudio.revision) { stopSample() }
         .onChange(of: connection.authorizationRevision) { stopSample() }
         .onDisappear {
-            job?.cancel()
+            if let generation { generation.stop() } else { job?.cancel() }
             player?.stopCachedPreview()
         }
         .task(id: LoadKey(scope: scope, revision: revision, audioRevision: connection.sessionAudio.revision, authorized: authorized, generating: generating)) {
@@ -256,9 +273,11 @@ private struct ChapterEstimate: View {
         }
         if let player {
             Section("Chapter narration") {
-                if generating {
+                if let generation, generation.stopping {
+                    ProgressView(requests == 0 ? "Stopping generation" : "Finishing the current request")
+                } else if let generation {
                     ProgressView(requests == 0 ? "Preparing chapter" : "Preparing request \(requests) of \(quote.missingIndices.count)")
-                    Button("Stop generation") { job?.cancel() }
+                    Button("Stop generation") { generation.stop() }
                 } else if !quote.hasRecordedAttempt, case let .available(remaining, _) = budget, quote.microdollars <= remaining {
                     #if READER_QA
                     Text("Approval generates test audio on this device.")
@@ -449,18 +468,19 @@ private struct ChapterEstimate: View {
     private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator, saving: PremiumDownloads.GenerationSave? = nil) {
         guard job == nil, refreshedRevision == revision else { return }
         player.stopCachedPreview()
-        generating = true
+        let current = PremiumGeneration()
+        generation = current
         requests = 0
         status = nil
         let authorization = connection.authorizationRevision
         let check: @MainActor @Sendable () throws -> Void = {
-            try Task.checkCancellation()
+            try current.check()
             guard connection.authorizationRevision == authorization, connection.status == .connected, connection.allowsCloudText,
                   quote.passages.contains(player.position), player.edition.id == quote.editionID,
                   voice == quote.voice, model == quote.model else { throw PremiumReservationError.stale }
         }
         job = Task { @MainActor in
-            defer { generating = false; job = nil }
+            defer { generation = nil; job = nil }
             do {
                 #if READER_QA
                 let chapter = try await PremiumTestNarration.generate(approved: quote, edition: edition, connection: connection,
@@ -477,7 +497,11 @@ private struct ChapterEstimate: View {
                 }
                 status = player.message ?? "Chapter audio could not start. Use device voice to continue."
             } catch is CancellationError {
-                status = requests == 0 ? "Generation stopped." : "Generation stopped. A submitted request may still count toward your budget."
+                if current.stopping, requests > 0, !Task.isCancelled {
+                    status = "Generation stopped. Completed clips are ready to replay."
+                } else {
+                    status = requests == 0 ? "Generation stopped." : "Generation stopped. A submitted request may still count toward your budget."
+                }
             } catch {
                 status = Self.message(for: error)
             }

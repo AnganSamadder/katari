@@ -60,6 +60,8 @@ Local uploads use `recordings` and `recordingParts`. They contain the audio, tit
 
 New local recording checks the service before spending. If a connection drops after recording starts, keep the device files. The iPhone retries when active and offers **Retry backups and refresh**. The Mac reports pending IDs and supports `archive-retry`. Resolve a disabled deployment or wait for the next UTC day if the allowance is exhausted. No client can recover a provider response that never arrived or a pending file lost before upload. Check provider usage before retrying an interrupted generation.
 
+During iPhone generation, **Stop generation** lets a submitted request finish and saves its clip. Katari skips subsequent requests and does not start playback. Withdrawing cloud text permission or sending the app to the background interrupts the request immediately. The provider may still charge for an interrupted request.
+
 On iPhone, **Private backups** also lists recordings awaiting their first upload. Cancelling a pending backup stops retries on that phone and queues its deletion even if the phone is offline. If a copy already reached Convex, it remains there until the service confirms removal. Open the app when connected to finish pending deletions.
 
 Once the service accepts a deletion, the reader loses access immediately. Convex clears the stored files in batches and retains the owner digest and creation ID in `removedRecordings` to reject late uploads. A managed file stays while another order references it. A deletion cannot recall an exported file.

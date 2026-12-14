@@ -254,6 +254,14 @@ final class ElevenLabsNarrationTests: XCTestCase {
     }
 
     func testInterruptedChapterBacksUpFinishedClipAndResumesWithOnlyNewAudio() async throws {
+        try await interruptedChapter(stopDuringFirstRequest: false)
+    }
+
+    func testStoppingAnApprovedRequestBacksItUpAndSkipsTheNextCharge() async throws {
+        try await interruptedChapter(stopDuringFirstRequest: true)
+    }
+
+    private func interruptedChapter(stopDuringFirstRequest: Bool) async throws {
         var edition = book()
         edition.id = String(repeating: "d", count: 64)
         edition.passages[0].spokenText = String(repeating: "a", count: 1_201)
@@ -268,12 +276,18 @@ final class ElevenLabsNarrationTests: XCTestCase {
         try connection.setCloudTextAllowed(true)
         let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Approved", model: .flash)
         var started = 0
+        let generation = PremiumGeneration()
         do {
             _ = try await client.generate(approved: quote, edition: edition, connection: connection, ledger: ledger,
-                                          keyWithConsent: { "fixture-key" }, isOffline: { started == 1 },
-                                          didStart: { started += 1 }, checkSelection: {})
+                                          keyWithConsent: { "fixture-key" }, isOffline: { !stopDuringFirstRequest && started == 1 },
+                                          didStart: {
+                                              started += 1
+                                              if stopDuringFirstRequest { generation.stop() }
+                                          }, checkSelection: { try generation.check() })
             XCTFail("Expected interrupted generation")
-        } catch PremiumTransportError.offline {}
+        } catch PremiumTransportError.offline where !stopDuringFirstRequest {
+        } catch is CancellationError where stopDuringFirstRequest {}
+        XCTAssertEqual(started, 1)
         await archive.retry()
         let finished = await service.uploads
         XCTAssertEqual(finished.count, 1)
@@ -283,6 +297,7 @@ final class ElevenLabsNarrationTests: XCTestCase {
         guard case let .available(_, history) = await PremiumLocalBudget.read(from: ledger) else {
             return XCTFail("Expected saved spend")
         }
+        XCTAssertEqual(history.attempts, [quote.requestIDs[0]])
         let retry = try await connection.sessionAudio.estimate(edition: edition, position: 0, voice: "Approved",
                                                                model: .flash, history: history)
         XCTAssertEqual(retry.missingIndices, [1])

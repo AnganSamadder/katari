@@ -185,6 +185,25 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.toggle"].wait(for: \.label, toEqual: "Pause", timeout: 15))
     }
 
+    @MainActor func testStopKeepsSubmittedAudioWithoutStartingPlayback() {
+        let app = openReaderApproval(scenario: "--qa-delay-narration-response")
+        let list = app.collectionViews["premium.chapterEstimate"]
+        let approve = app.buttons["premium.approve"]
+        XCTAssertTrue(app.staticTexts["The last crossing"].waitForExistence(timeout: 15))
+        for _ in 0..<3 where !approve.isHittable { list.swipeUp() }
+        approve.tap()
+        let submitted = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Preparing request 1 of 1")).firstMatch
+        XCTAssertTrue(submitted.waitForExistence(timeout: 10))
+        let stop = app.buttons["Stop generation"]
+        if !stop.isHittable { list.swipeUp() }
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["premium.replay"].waitForExistence(timeout: 45))
+        XCTAssertFalse(approve.exists)
+        app.navigationBars["Premium voice"].buttons["Done"].tap()
+        XCTAssertNotEqual(app.buttons["reader.toggle"].label, "Pause")
+    }
+
     @MainActor func testBackgroundStopsSubmittedChapterWithoutOfferingAnotherCharge() {
         let app = openReaderApproval(scenario: "--qa-delay-narration-response")
         let list = app.collectionViews["premium.chapterEstimate"]
