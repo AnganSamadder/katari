@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { convexTest } from "convex-test";
@@ -191,6 +191,43 @@ it("discloses the archive before CLI approval and retries an interrupted backup 
   expect(imported).not.toHaveBeenCalled();
   expect(synth).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("a bad index and a missing clip do not prevent other saved clips from reaching the archive", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  const first = await openLibrary(profile, { ...book(["Short.", "A different duration."], [0, 1]), work: "1".repeat(64) });
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(first, output, options);
+  const second = await openLibrary(profile, { ...book(["Elsewhere."]), work: "2".repeat(64) });
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(second, output + ".katariaudio", options);
+  const [one, two] = [first, second].map(lib => lib.state.takes[0]);
+  const missing = join(first.directory, one.clips[0].sha256 + ".wav");
+  const bytes = await readFile(missing);
+  await rm(missing);
+  const damaged = join(profile, "recordings", "en-" + "0".repeat(64));
+  await mkdir(damaged);
+  await writeFile(join(damaged, "index.json"), "{");
+  upload.mockClear();
+  synth.mockClear();
+  send.mockClear();
+  const retry = () => run(["archive-retry"], dir);
+  await expect(retry()).rejects.toThrow(/index/);
+  const recovered = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(recovered).toEqual(expect.arrayContaining([
+    expect.objectContaining({ creation: one.backup!.creation, index: 1, sha256: one.clips[1].sha256 }),
+    expect.objectContaining({ creation: two.backup!.creation, index: 0 }),
+  ]));
+  expect(recovered).toHaveLength(2);
+  await run(["archive-restore", two.backup!.creation], dir);
+  await rm(damaged, { recursive: true });
+  await writeFile(missing, bytes);
+  await retry();
+  expect(upload).toHaveBeenCalledTimes(3);
+  expect(decode(upload.mock.calls[2][1]).header).toMatchObject({ creation: one.backup!.creation, index: 0 });
+  expect(synth).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("only an explicit approval backs up existing takes from the selected Mac edition", async () => {

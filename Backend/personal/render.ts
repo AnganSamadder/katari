@@ -59,17 +59,20 @@ export async function updateBackups(profile: string, action: "archive-delete" | 
   }
   const root = join(profile, "recordings");
   await privateDirectory(root);
-  let pending = false, skipped = false;
+  const problems = new Set<string>();
   for (const name of await readdir(root)) {
     if (!/^[a-z]{2}-[a-f0-9]{64}$/.test(name)) continue;
     const directory = join(root, name);
-    const state = await readState(directory);
+    const state = await readState(directory).catch(() => {
+      console.log("Skipped unreadable recording index", name);
+      problems.add("Check the unreadable recording index before retrying.");
+    });
     if (!state) continue;
     const persist = () => saveState(directory, state);
     for (const take of state.takes) {
       if (!take.backup) continue;
       if (!matches(archive, take)) {
-        if (take.backup.pending.length) skipped = true;
+        if (take.backup.pending.length) problems.add("Skipped backups for a different origin or owner. Restore the original URL and profile key.");
         continue;
       }
       if (action === "archive-restore") {
@@ -78,16 +81,20 @@ export async function updateBackups(profile: string, action: "archive-delete" | 
         if (take.backup.creation !== creation) continue;
         delete take.backup;
         await persist();
-      } else if (take.backup.pending.length && !await flushBackup(archive, take, directory, persist)) {
-        console.log("Backup pending", take.backup.creation);
-        pending = true;
+      } else if (take.backup.pending.length) {
+        const id = take.backup.creation;
+        try {
+          if (await flushBackup(archive, take, directory, persist)) continue;
+          problems.add("Backups pending. Run archive-retry again when connected.");
+        } catch (error) {
+          problems.add(error instanceof LocalError ? error.message : "Could not save the local backup index.");
+        }
+        console.log("Check backup", id);
       }
     }
   }
   if (action === "archive-restore") throw new LocalError("No matching index for this profile and private archive.");
-  if (pending) throw new LocalError("Backups pending. Run archive-retry again when connected.");
-  if (skipped && action === "archive-retry")
-    throw new LocalError("Skipped pending backups for a different origin or owner. Restore the original URL and profile key.");
+  if (action === "archive-retry" && problems.size) throw new LocalError([...problems].join(" "));
 }
 
 function availableTakes(state: State, book: Transcript) {
@@ -268,7 +275,7 @@ export async function render(library: Library, output: string, approved?: Approv
         if (!scene.source && !scene.rest) delete state.directed;
         // Commit the clip and its queue entry together before the first upload attempt.
         const voices = state.cast?.roles.map(({ roleId, voiceId }) => ({ roleId, voiceId })) ?? [];
-        take.backup.pending.push({ first: book.offset + scene.first, voices });
+        take.backup.pending.push({ index: clips.length - 1, first: book.offset + scene.first, voices });
         await persist();
         if (connected && !await flushBackup(archive, take, directory, persist)) {
           connected = false;

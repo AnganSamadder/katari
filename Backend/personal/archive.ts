@@ -14,9 +14,9 @@ const backup = z.strictObject({
   count: z.int().min(1).max(3000), language: selection.shape.language,
   model: z.union([selection.shape.model, z.literal("unknown")]),
   title: z.string().max(512),
-  // The unacknowledged suffix of clips. Cast assignments can change between parts.
+  // Clip indices preserve gaps. Older queues stored only a contiguous suffix.
   pending: z.array(z.strictObject({
-    first: z.int().nonnegative(), voices: z.array(assignment).max(40),
+    index: z.int().nonnegative().optional(), first: z.int().nonnegative(), voices: z.array(assignment).max(40),
   })).max(3000),
 });
 export const takeSchema = z.object({
@@ -126,8 +126,8 @@ export function matches(archive: Archive, take: Take) {
 export function queueSaved(archive: Archive, take: Take, book: Production["book"], voices: z.infer<typeof assignment>[]) {
   if (take.backup || take.editionID !== book.editionID) throw new LocalError("The saved selection changed.");
   let first = take.offset;
-  const pending = take.clips.map(clip => {
-    const entry = { first, voices };
+  const pending = take.clips.map((clip, index) => {
+    const entry = { index, first, voices };
     first += clip.hashes.length;
     return entry;
   });
@@ -176,11 +176,17 @@ export async function flushBackup(archive: Archive, take: Take, directory: strin
   const backup = take.backup;
   if (!backup || !matches(archive, take)) throw new LocalError("Restore the original archive and profile to retry.");
   const { pending, creation, count, language, title, model } = backup;
-  while (pending.length) {
-    const index = take.clips.length - pending.length;
-    const { first, voices } = pending[0];
+  const offset = take.clips.length - pending.length;
+  const queue = pending.map((p, i) => ({ ...p, index: p.index ?? offset + i }));
+  if (queue.some(({ index }, i) => index >= take.clips.length || (i && index <= queue[i - 1].index)))
+    throw new LocalError("Cannot verify the local backup index.");
+  backup.pending = queue;
+  let damaged = false;
+  for (const { index, first, voices } of queue) {
     const part = take.clips[index];
-    const audio = await readAudio(directory, part);
+    let audio;
+    try { audio = await readAudio(directory, part); }
+    catch { damaged = true; continue; }
     const header = Buffer.from(JSON.stringify({
       consent: "private-archive-v1", source: "mac", creation, index, count, edition: take.editionID,
       work: take.work, language, title, model, first, scalarOffset: 0, hashes: part.hashes,
@@ -196,8 +202,9 @@ export async function flushBackup(archive: Archive, take: Take, directory: strin
     }
     if (ack?.archived !== true || ack.creation !== creation || ack.index !== index || ack.sha256 !== part.sha256)
       return false;
-    pending.shift();
+    backup.pending = backup.pending.filter(p => p.index !== index);
     await persist();
   }
+  if (damaged) throw new LocalError("A queued clip is missing or damaged. Restore the local file before retrying.");
   return true;
 }
