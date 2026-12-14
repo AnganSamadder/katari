@@ -271,6 +271,7 @@ export async function directScene(input: SceneInput) {
     return { ...span, roleId, voiceId: voices.get(roleId)!, delivery, pause, uncertain,
       dependsOnContext: uncertain || item.dependsOnContext };
   });
-  if (deliveries > 12 || pauses > 12) throw new DirectorError("invalid_output");
+  if (deliveries > 12 || pauses > 12 || new Set(spans.map(s => s.voiceId)).size > 10)
+    throw new DirectorError("invalid_output");
   return { model: config.model, cast, spans };
 }

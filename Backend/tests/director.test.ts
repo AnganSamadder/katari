@@ -122,6 +122,18 @@ it("keeps a supplied cast and readings across revisions and uses restrained narr
   expect(body.reasoning.effort).toBe("low");
 });
 
+it.each([10, 11])("validates %i distinct performers before saving scene directions", async count => {
+  const roles = Array.from({ length: count }, (_, i) => ({
+    ...narrator, roleId: i ? "actor" + i : "narrator", voiceId: "voice" + i,
+  }));
+  const options = roles.map(r => ({ ...voices[0], voiceId: r.voiceId }));
+  const spans = roles.map(({ roleId }, i) => turn("s" + i, roleId, i ? "dialogue" : "narration"));
+  mockResponse(completed({ roles, pronunciations: [], spans }));
+  const result = directScene({ ...input, voices: options, passages: roles.map(r => r.roleId) });
+  if (count > 10) await expect(result).rejects.toMatchObject({ code: "invalid_output" });
+  else expect((await result).spans).toHaveLength(10);
+});
+
 it.each([
   ["missing", [turn("s0")]],
   ["duplicate", [turn("s0"), turn("s0")]],
