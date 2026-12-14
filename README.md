@@ -8,7 +8,8 @@ Open `LightNovelApp.xcodeproj` in Xcode 27.2. Select the **LightNovelApp** schem
 
 - [Build Katari, verify a Release package and keep an existing library](Docs/runbooks/install.md)
 - [Record privately on your Mac with ChatGPT or an OpenAI API key and listen on iPhone](Docs/runbooks/personal-narration.md)
-- [Set up optional multi-voice audiobooks, credits and catalog access](Docs/runbooks/audiobooks.md)
+- [Set up optional multi-voice audiobooks and credits](Docs/runbooks/audiobooks.md)
+- [Manage private narration backups in Convex](Docs/runbooks/private-archive.md)
 - [The Lantern Ferry demo editions and artwork](Fixtures/books/README.md)
 
 Created in [T3 Code](https://t3.codes).

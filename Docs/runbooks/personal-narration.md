@@ -1,6 +1,6 @@
 # Make a private audiobook on your Mac
 
-Use an eligible ChatGPT plan or your own OpenAI API billing for casting and direction. ElevenLabs supplies the voices and bills separately. The Mac saves a recording you can import into Katari on iPhone. This route works without a Katari service account, Convex deployment or in-app credits.
+Use an eligible ChatGPT plan or your own OpenAI API billing for casting and direction. ElevenLabs supplies the voices and bills separately. The Mac saves a recording you can import into Katari on iPhone. You pay the providers directly. New recordings include a [private backup in Convex](private-archive.md). The Mac can estimate and re-export saved audio offline.
 
 ## Start offline
 
@@ -31,9 +31,11 @@ Plan use shares [ChatGPT limits](https://help.openai.com/en/articles/20001542-us
 2. Run `scripts/katari-voices voices --skip-quota` to list the English candidate count, or `scripts/katari-voices check "$book" --skip-quota` to check the selected model and voices for the book. Paste the key at the hidden prompt. Neither command sends book text. Check your plan and remaining balance under [Subscription → ElevenAPI → Billing](https://elevenlabs.io/app/subscription/api). Omitting `--skip-quota` also checks the subscription through the API and needs User read permission. If the dashboard only offers **User → Access**, keep it off for this check.
 3. Katari automatically considers up to eight labeled, unshared premade or designed voices. To set an approved roster, use the same `KATARI_VOICES` format as the [managed service](audiobooks.md). A single voice cannot give each character a distinct sound. A listing alone cannot establish that a voice supports [timed dialogue](https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert-with-timestamps), your language or your plan. [Voice Library voices](https://elevenlabs.io/docs/overview/capabilities/voices) require a paid plan for API use. [Prepaid top-ups](https://elevenlabs.io/docs/overview/administration/pay-as-you-go) add funds only.
 
-**Stop here for a no-spend check.** Before recording, confirm rights to process the selected text and use the voices, including the [ElevenAPI terms](https://elevenlabs.io/elevenapi-terms) and [use policy](https://elevenlabs.io/use-policy). Keep recordings private. A reader’s possession of an EPUB does not by itself establish distribution rights. The [catalog guide](audiobooks.md#catalog-rights-and-reader-access) explains the separate review for sharing.
+**Stop here for a no-spend check.** Before recording, confirm rights to process the selected text and use the voices, including the [ElevenAPI terms](https://elevenlabs.io/elevenapi-terms) and [use policy](https://elevenlabs.io/use-policy). Keep recordings private. A reader’s possession of an EPUB does not by itself establish distribution rights. Katari blocks transfers to other readers.
 
 ## Record and listen
+
+Check which service will store the backup. Set `KATARI_AUDIOBOOK_URL` to the HTTPS origin of the [configured archive](private-archive.md#configure-a-development-deployment). The launcher also reads this setting from `Config/Local.xcconfig` when the environment variable is absent. Run `scripts/katari-voices archive-list` to check the connection without using either provider.
 
 Once ready to use credits, create a separate restricted ElevenLabs key for **Voices → Read**, **Text to Speech** and the User permission needed to read the subscription. Review the scope before granting it if the dashboard groups User permissions under **Access**. Recording always checks the balance. Set a small key limit and check the workspace’s payment settings. For a one-time top-up, check **Edit → Disable auto top-up** before confirming. Start with a preview.
 
@@ -41,9 +43,27 @@ Once ready to use credits, create a separate restricted ElevenLabs key for **Voi
 scripts/katari-voices render "$book" --output "$HOME/Downloads/Preview.katariaudio"
 ```
 
-Review the range, model, billing source and estimate. Press Return to cancel. Typing the exact approval phrase allows provider usage. OpenAI receives the book title and selected excerpts for casting, then scenes with their context and voice choices. ElevenLabs receives spoken passages with delivery cues and nearby context. Each recording uses the EPUB’s spoken text, including ruby readings. The model assigns speakers without replacing that text.
+Review the range, model, billing source and estimate. Press Return to cancel. Typing the exact approval phrase allows provider usage and private backup of the selection, including reused clips and partial work. Katari’s operator can access that backup. OpenAI receives the book title and selected excerpts for casting, then scenes with their context and voice choices. ElevenLabs receives spoken passages with delivery cues and nearby context. Each recording uses the EPUB’s spoken text, including ruby readings. The model assigns speakers without replacing that text.
 
 Save the file somewhere private in Files. On iPhone, import the **same EPUB**. In Listen or the reader open **Premium voice**, then **From Mac → Import recording**. In the Audiobook view, scroll to **From Mac**. Katari checks the edition, passage hashes, audio and timing before saving the recording for offline use. Keep the original file if you might remove the book or clear downloads.
+
+## Manage your backups
+
+Run these commands under the same Mac profile and archive origin you used for recording. Append `--profile NAME` if you used a named profile. Replace `UUID` with the identifier from the list or a pending upload message.
+
+```bash
+scripts/katari-voices archive-list
+scripts/katari-voices archive-saved "$book"
+scripts/katari-voices archive-retry
+scripts/katari-voices archive-restore UUID
+scripts/katari-voices archive-delete UUID
+```
+
+For earlier recordings, `archive-saved` offers to back up all unqueued takes from the selected EPUB edition. It shows the clip count and destination before asking for approval. Older indexes do not identify the original director model, so the archive labels it `unknown`.
+
+A failed upload leaves a pending entry on this Mac. Retry sends saved clips without calling the AI providers. If a file or recording index is damaged, Katari reports it and continues with the other clips. Deleting a backup cancels its pending uploads and keeps your local library and exports. Deleting local files does not remove a backup.
+
+If an audio file is missing, `archive-restore` checks the backup against the local index and recovers the missing clips. Keep the profile key and recording index. Restore does not replace damaged files or recover clips that never reached Convex. Once the files are back, re-export the selection as usual.
 
 ## Resume or change editions
 
