@@ -294,6 +294,37 @@ it("lists a profile’s paginated backups and deletes just its selected backup, 
   expect(await readFile(output + ".katariaudio")).toEqual(await readFile(output));
 });
 
+it("lists locally queued takes even offline and never claims an unknown backup was deleted", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(await openLibrary(profile, book()), output, options);
+  const { creation } = decode(upload.mock.calls[0][1]).header;
+  log.mockClear();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  await expect(run(["archive-list"], dir)).rejects.toThrow(/private archive/);
+  expect(log.mock.calls.flat()).toContain(creation);
+  vi.stubGlobal("fetch", withArchive(synth));
+  upload.mockResolvedValueOnce(Response.json({ items: [], next: null }));
+  await expect(run(["archive-delete", "8aee2d96-17fe-4ee9-a08e-5135a0098f09"], dir)).rejects.toThrow(/No matching/);
+  expect(upload.mock.calls.every(([url]) => !String(url).endsWith("archiveDelete"))).toBe(true);
+  upload.mockResolvedValueOnce(Response.json({}));
+  await run(["archive-delete", creation], dir);
+  await run(["archive-retry"], dir);
+  expect(upload).toHaveBeenCalledTimes(3);
+});
+
+it("confirms a remote-only backup under the current profile before deleting it", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const creation = "673e9237-730d-4455-9673-442e1776ad8d";
+  const item = { creation, source: "mac", title: "Earlier book", count: 1, saved: 1 };
+  upload.mockResolvedValueOnce(Response.json({ items: [], next: "next" }))
+    .mockResolvedValueOnce(Response.json({ items: [item], next: null }))
+    .mockResolvedValueOnce(Response.json({}));
+  await run(["archive-delete", creation], dir);
+  expect(upload.mock.calls.map(([url]) => String(url).split("/").at(-1))).toEqual(["archiveList", "archiveList", "archiveDelete"]);
+});
+
 it("keeps keys and pending clips private to their profile, owner and original HTTPS origin", async () => {
   vi.spyOn(books, "importBook").mockRejectedValue(new Error("no EPUB"));
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -308,6 +339,7 @@ it("keeps keys and pending clips private to their profile, owner and original HT
   const state = await readFile(index, "utf8");
   for (const secret of [key, options.elevenKey, ...book().texts]) expect(state).not.toContain(secret);
   const identities = new Set([key]);
+  const remove = () => run(["archive-delete", decode(upload.mock.calls[0][1]).header.creation], dir);
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
     if (!String(url).endsWith("/archiveStatus")) return upload(url, init);
     const id = new Headers(init?.headers).get("X-Katari-Key")!;
@@ -318,12 +350,14 @@ it("keeps keys and pending clips private to their profile, owner and original HT
   await run(["archive-retry", "--profile", "work"], dir);
   vi.stubEnv("KATARI_AUDIOBOOK_URL", "https://other.example.test");
   await expect(retry()).rejects.toThrow(/different origin or owner/);
+  await expect(remove()).rejects.toThrow(/different origin or owner/);
   vi.stubEnv("KATARI_AUDIOBOOK_URL", origin);
   await chmod(keyFile, 0o644);
   await expect(retry()).rejects.toThrow(/owner-only/);
   await chmod(keyFile, 0o600);
   await writeFile(keyFile, sha("new key"));
   await expect(retry()).rejects.toThrow(/different origin or owner/);
+  await expect(remove()).rejects.toThrow(/different origin or owner/);
   expect(identities.size).toBe(4);
   expect(upload).toHaveBeenCalledTimes(1);
   await writeFile(keyFile, key);

@@ -12,7 +12,7 @@ import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production,
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { PlanError } from "./inference";
 import { ChatGPTAuthError } from "./chatgpt";
-import { flushBackup, matches, openArchive, queueSaved, restoreBackup, startTake, takeSchema } from "./archive";
+import { deleteBackup, flushBackup, listBackups, matches, openArchive, queueSaved, restoreBackup, startTake, takeSchema } from "./archive";
 
 // Only fingerprints, editorial decisions and verified audio persist. A stopped job
 // can resume without repeating its casting or completed speech requests.
@@ -50,13 +50,10 @@ function saveState(directory: string, state: State) {
 
 // Never infer upload permission from the existence of a recording. Only process
 // queue entries committed by an approved render under this exact identity.
-export async function updateBackups(profile: string, action: "archive-delete" | "archive-retry" | "archive-restore", creation?: string) {
+export async function updateBackups(profile: string, action: "archive-delete" | "archive-retry" | "archive-restore" | "archive-list", creation?: string) {
   // The server can confirm previously committed clips even with uploads paused.
-  const archive = await openArchive(profile, true);
-  if (action === "archive-delete") {
-    const response = await archive.post("archiveDelete", { creation: z.uuidv4().parse(creation) });
-    if (!z.strictObject({}).safeParse(response).success) throw new LocalError("Could not confirm backup deletion.");
-  }
+  const archive = await openArchive(profile, action === "archive-list" ? "list" : "manage");
+  const pending = new Map<string, number>();
   const root = join(profile, "recordings");
   await privateDirectory(root);
   const problems = new Set<string>();
@@ -72,15 +69,19 @@ export async function updateBackups(profile: string, action: "archive-delete" | 
     for (const take of state.takes) {
       if (!take.backup) continue;
       if (!matches(archive, take)) {
+        if (take.backup.creation === creation) throw new LocalError("This backup has a different origin or owner. Restore the original URL and profile key.");
         if (take.backup.pending.length) problems.add("Skipped backups for a different origin or owner. Restore the original URL and profile key.");
         continue;
       }
-      if (action === "archive-restore") {
+      if (action === "archive-list") {
+        if (take.backup.pending.length) pending.set(take.backup.creation, take.backup.pending.length);
+      } else if (action === "archive-restore") {
         if (take.backup.creation === creation) return restoreBackup(archive, take, directory);
       } else if (action === "archive-delete") {
         if (take.backup.creation !== creation) continue;
+        await deleteBackup(archive, creation, true);
         delete take.backup;
-        await persist();
+        return persist();
       } else if (take.backup.pending.length) {
         const id = take.backup.creation;
         try {
@@ -93,6 +94,8 @@ export async function updateBackups(profile: string, action: "archive-delete" | 
       }
     }
   }
+  if (action === "archive-list") return listBackups(archive, pending);
+  if (action === "archive-delete") return deleteBackup(archive, creation, false);
   if (action === "archive-restore") throw new LocalError("No matching index for this profile and private archive.");
   if (action === "archive-retry" && problems.size) throw new LocalError([...problems].join(" "));
 }

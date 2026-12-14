@@ -54,7 +54,7 @@ async function accountKey(profile: string, origin: string) {
   throw new LocalError("Cannot verify the private archive key. Restore its owner-only file before continuing.");
 }
 
-export async function openArchive(profile: string, management = false) {
+export async function openArchive(profile: string, mode: "write" | "manage" | "list" = "write") {
   const origin = archiveOrigin();
   const key = await accountKey(profile, origin);
   const owner = sha(key);
@@ -90,9 +90,12 @@ export async function openArchive(profile: string, management = false) {
     } catch { /* Do not expose response bodies or credentials. */ }
     throw new LocalError("Could not reach Katari’s private archive. Check the deployment and your connection.");
   }
-  const status = await post("archiveStatus", {});
-  if (status?.owner !== owner || (!management && status.enabled !== true))
-    throw new LocalError("The private archive is disabled or could not verify this profile. Check the deployment before recording.");
+  // Local pending IDs are useful even if the server is currently unreachable.
+  if (mode !== "list") {
+    const status = await post("archiveStatus", {});
+    if (status?.owner !== owner || (mode === "write" && status.enabled !== true))
+      throw new LocalError("The private archive is disabled or could not verify this profile. Check the deployment before recording.");
+  }
   return { origin, owner, post };
 }
 
@@ -104,21 +107,45 @@ const page = z.object({
   next: z.string().min(1).nullable(),
 });
 
-export async function listBackups(profile: string) {
-  const archive = await openArchive(profile, true);
+async function* remoteBackups(archive: Archive) {
   const seen = new Set<string>();
-  let found = false;
   let cursor: string | null = null;
   do {
     const { items, next } = page.parse(await archive.post("archiveList", { cursor }));
-    if (items.length) found = true;
-    for (const { creation, source, title, saved, count } of items)
-      console.log(creation, source, `${saved}/${count}`, title.replace(/[\p{Cc}\p{Cf}]/gu, " "));
+    yield* items;
     if (next && seen.has(next)) throw new LocalError("Could not finish listing the private archive.");
     if (next) seen.add(next);
     cursor = next;
   } while (cursor);
-  if (!found) console.log("No private backups found for this profile at " + archive.origin + ".");
+}
+
+export async function listBackups(archive: Archive, pending: Map<string, number>) {
+  let found = false;
+  try {
+    for await (const { creation, source, title, saved, count } of remoteBackups(archive)) {
+      found = true;
+      console.log(creation, source, `${saved}/${count}`, title.replace(/[\p{Cc}\p{Cf}]/gu, " "),
+        pending.has(creation) ? "· awaiting confirmation" : "");
+      pending.delete(creation);
+    }
+  } finally {
+    for (const [id, count] of pending) console.log(id, "mac · pending clips", count);
+  }
+  if (!found && !pending.size) console.log("No private backups found for this profile at " + archive.origin + ".");
+}
+
+export async function deleteBackup(archive: Archive, id: string | undefined, local: boolean) {
+  const creation = z.uuidv4().parse(id);
+  // Only a verified local queue may need a tombstone before its first upload.
+  if (!local) {
+    let found = false;
+    for await (const item of remoteBackups(archive)) {
+      if (item.creation === creation) { found = true; break; }
+    }
+    if (!found) throw new LocalError("No matching backup in this profile and private archive.");
+  }
+  const response = await archive.post("archiveDelete", { creation });
+  if (!z.strictObject({}).safeParse(response).success) throw new LocalError("Could not confirm backup deletion.");
 }
 
 export function matches(archive: Archive, take: Take) {

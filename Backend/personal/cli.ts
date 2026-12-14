@@ -8,7 +8,7 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
-import { archiveOrigin, listBackups } from "./archive";
+import { archiveOrigin } from "./archive";
 import { importBook, LocalError, needsDirector } from "./book";
 import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
 import { approvalText, billingFor, describe, parseCommand, requireVoiceBalance, usage } from "./commands";
@@ -56,7 +56,7 @@ export async function run(args: string[], root: string, prompt = answer) {
   if (!args.length || args[0] === "--help") return console.log(usage);
   const cmd = parseCommand(args);
   const directory = join(root, "account-" + cmd.profile);
-  if (cmd.action === "archive-list") return listBackups(directory);
+  if (cmd.action === "archive-list") return updateBackups(directory, cmd.action);
   if (cmd.action === "archive-retry" || cmd.action === "archive-delete" || cmd.action === "archive-restore") {
     await updateBackups(directory, cmd.action, cmd.path);
     if (cmd.action === "archive-restore") return console.log("All completed clips in this local recording are available.");

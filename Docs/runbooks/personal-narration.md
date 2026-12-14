@@ -61,7 +61,9 @@ scripts/katari-voices archive-delete UUID
 
 For earlier recordings, `archive-saved` offers to back up all unqueued takes from the selected EPUB edition. It shows the clip count and destination before asking for approval. Older indexes do not identify the original director model, so the archive labels it `unknown`.
 
-A failed upload leaves a pending entry on this Mac. Retry sends saved clips without calling the AI providers. If a file or recording index is damaged, Katari reports it and continues with the other clips. Deleting a backup cancels its pending uploads and keeps your local library and exports. Deleting local files does not remove a backup.
+A failed upload leaves a pending entry on this Mac. Even offline, `archive-list` prints pending IDs before reporting that it cannot reach the server. Retry sends saved clips without calling the AI providers. If a file or recording index is damaged, Katari reports it and continues with the other clips.
+
+Use `archive-delete` while connected to remove a backup and cancel its pending uploads. Katari checks the original service and profile first. It keeps the local library and exports. Deleting local files does not remove a backup.
 
 If an audio file is missing, `archive-restore` checks the backup against the local index and recovers the missing clips. Keep the profile key and recording index. Restore skips damaged local files and gaps in the backup, then reports how many it skipped. Once the files are back, re-export the selection as usual.
 
