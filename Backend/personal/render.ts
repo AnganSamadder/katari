@@ -1,14 +1,14 @@
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  castSchema, directBook, directScene, DirectorError, splitPassages, voice,
+  castSchema, directBook, directScene, DirectorError, voice,
   type DirectorTransport, type Voice,
 } from "../convex/director";
-import type { Candidate, Script } from "../convex/planning";
+import { plan, selection, type Candidate } from "../convex/planning";
 import { renderScene, SynthesisError, wav } from "../convex/synthesis";
-import { LocalError, prepareBook, sha, type Transcript } from "./book";
+import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production, type Transcript } from "./book";
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { PlanError } from "./inference";
 import { ChatGPTAuthError } from "./chatgpt";
@@ -19,7 +19,9 @@ const stateSchema = z.strictObject({
   version: z.literal(1),
   voices: z.array(voice).max(64).optional(),
   cast: castSchema.optional(),
-  takes: z.array(z.array(clip)),
+  takes: z.array(z.object({
+    work: selection.shape.work, editionID: selection.shape.work, offset: z.int().nonnegative(), clips: z.array(clip),
+  })),
   pending: z.enum(["casting", "direction", "speech"]).optional(),
   directed: z.object({
     key: z.string(),
@@ -30,26 +32,28 @@ const stateSchema = z.strictObject({
 });
 type State = z.infer<typeof stateSchema>;
 
-export async function openLibrary(profile: string, book: Transcript) {
-  const directory = join(profile, "recordings", book.language + "-" + book.work);
+async function readState(directory: string) {
   const file = join(directory, "index.json");
-  let state: State = { version: 1, takes: [] };
   try {
+    if (!(await lstat(directory)).isDirectory()) throw new Error();
     const info = await lstat(file);
     if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error();
-    state = stateSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    return stateSchema.parse(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       throw new LocalError("Cannot verify the local recording index. Restore it before continuing.");
   }
-  const persist = () => save(file, JSON.stringify(state));
+}
+
+function availableTakes(state: State, book: Transcript) {
   const indexed = new Map<string, Clip>();
   const narrator = state.cast?.roles.find(r => r.roleId === "narrator")?.voiceId;
   const takes: Candidate[] = [];
   if (narrator && state.cast) {
     for (const [i, take] of state.takes.entries()) {
-      takes.push({ narrator, cast: state.cast, id: String(i) as Id<"books">,
-        parts: take.map((part, j) => {
+      takes.push({ narrator, cast: state.cast, id: String(i) as Id<"books">, work: take.work,
+        exactOffset: take.editionID === book.editionID ? take.offset - book.offset : undefined,
+        parts: take.clips.map((part, j) => {
           const id = (i + "-" + j) as Id<"parts">;
           indexed.set(id, part);
           return { ...part, id, cuts: part.cuts.map(t => t !== null) };
@@ -57,10 +61,42 @@ export async function openLibrary(profile: string, book: Transcript) {
       });
     }
   }
-  const production = prepareBook(book, takes, state.cast);
+  return { indexed, takes };
+}
+
+// Keep a single local cast, directory and interruption hold across a metadata change.
+// Only the shared planner's substantial text overlap rule can link an unfamiliar work.
+async function findLibrary(profile: string, book: Transcript): Promise<{ directory: string; state: State }> {
+  const root = join(profile, "recordings");
+  const directory = join(root, book.language + "-" + book.work);
+  const existing = await readState(directory);
+  if (existing) return { directory, state: existing };
+  let best: { directory: string; state: State; count: number } | undefined;
+  const names = await readdir(root).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return [] as string[];
+  });
+  for (const name of names.sort()) {
+    if (!/^[a-z]{2}-[a-f0-9]{64}$/.test(name) || !name.startsWith(book.language + "-")) continue;
+    const other = join(root, name);
+    const state = await readState(other);
+    if (!state) continue;
+    if (state.takes.some(t => t.work === book.work)) return { directory: other, state };
+    const count = plan(book, availableTakes(state, book).takes).reused;
+    if (count > (best?.count ?? 0)) best = { directory: other, state, count };
+  }
+  return best ?? { directory, state: { version: 1, takes: [] } };
+}
+
+export async function openLibrary(profile: string, book: Transcript) {
+  const { directory, state } = await findLibrary(profile, book);
+  const persist = () => save(join(directory, "index.json"), JSON.stringify(state));
+  const { indexed, takes } = availableTakes(state, book);
+  const production = prepareBook(book, takes, state.cast, state.directed);
   return {
     directory, production, state, persist, indexed,
-    get voices() { return state.voices; },
+    get voices() { return state.cast ? state.voices : undefined; },
+    get requiredVoices() { return state.cast?.roles.map(role => role.voiceId); },
     get pending() { return state.pending; },
     async reconcile() {
       if (!state.pending) return;
@@ -70,7 +106,8 @@ export async function openLibrary(profile: string, book: Transcript) {
   };
 }
 type Library = Awaited<ReturnType<typeof openLibrary>>;
-type Approved = { voices: Voice[]; send: DirectorTransport; elevenKey: string };
+type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string };
+type Script = Production["scenes"][number];
 
 async function reuse(library: Library, scene: Script): Promise<Clip> {
   const { id, from } = scene.source!;
@@ -111,7 +148,8 @@ async function createPart(library: Library, scene: Script, approved?: Approved):
     return store(new Uint8Array(scene.count * 24000), silent, silent.map(() => false));
   }
   if (!approved || !texts || !state.voices) throw new LocalError("Review and approve this recording first.");
-  const config = { send: approved.send, model, language, voices: state.voices };
+  const config = { send: approved.send ?? (async () => { throw new LocalError("Check OpenAI access before continuing."); }),
+    model, language, voices: state.voices };
   if (audition) {
     state.pending = "casting";
     await persist();
@@ -120,20 +158,18 @@ async function createPart(library: Library, scene: Script, approved?: Approved):
     await persist();
   }
   if (!state.cast) throw new LocalError("The saved narrator is missing.");
-  const key = sha(JSON.stringify([model, hashes, previousHash, nextHash]));
-  if (state.directed?.key !== key) {
+  let spans = scene.cached;
+  if (!spans) {
     state.pending = "direction";
     await persist();
     const result = await directScene({ ...config, cast: state.cast, passages: texts, previousText: previous, nextText: next });
     state.cast = result.cast;
-    state.directed = { key, cues: result.spans.map(({ voiceId, delivery, pause, dependsOnContext }) =>
+    spans = result.spans;
+    state.directed = { key: sceneKey(library.production.book, scene), cues: spans.map(({ voiceId, delivery, pause, dependsOnContext }) =>
       ({ voiceId, delivery, pause, dependsOnContext })) };
   }
-  const cues = state.directed.cues;
-  const source = splitPassages(texts);
-  if (cues.length !== source.length || !cues.every(c => state.voices!.some(v => v.voiceId === c.voiceId)))
+  if (!spans.every(c => state.voices!.some(v => v.voiceId === c.voiceId)))
     throw new LocalError("The saved directions no longer match this scene.");
-  const spans = source.map((span, i) => ({ ...span, ...cues[i] }));
   state.pending = "speech";
   await persist();
   const { pcm, timings } = await renderScene(approved.elevenKey, spans, language, previous, next);
@@ -145,15 +181,17 @@ export async function render(library: Library, output: string, approved?: Approv
   if (state.pending) throw new LocalError("Check provider usage and reconcile the last attempt before continuing.");
   await checkDestination(output);
   const needsSpeech = scenes.some(s => !s.rest && !s.source);
-  if (needsSpeech && (!approved?.elevenKey.trim() || !approved.voices.length))
+  if (needsSpeech && (!approved?.elevenKey.trim() || !approved.voices.length || (needsDirector(library.production) && !approved.send)))
     throw new LocalError("Review and approve this recording first.");
+  if (approved && library.requiredVoices?.some(id => !approved.voices.some(v => v.voiceId === id)))
+    throw new LocalError("An assigned voice is missing from the approved cast.");
   await privateDirectory(directory);
-  if (approved && !state.voices) state.voices = approved.voices;
+  if (approved) state.voices = approved.voices;
   const take: Clip[] = [];
   // Check all reused files before spending anything on missing audio.
   const reusable = new Map<number, Clip>();
   for (const s of scenes) if (s.source) reusable.set(s.first, await reuse(library, s));
-  if (needsSpeech) state.takes.unshift(take);
+  if (needsSpeech) state.takes.unshift({ work: book.work, editionID: book.editionID, offset: book.offset, clips: take });
   for (const scene of scenes) {
     try {
       const part = reusable.get(scene.first) ?? await createPart(library, scene, approved);

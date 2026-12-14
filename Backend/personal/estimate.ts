@@ -33,12 +33,13 @@ export async function measure(production: Production, voices = sampleVoices(prod
   const { language, model, offset, texts } = book;
   const cast = production.cast ?? sampleCast(voices);
   const speaker = cast.roles.find(r => r.roleId !== "narrator")?.roleId;
-  let inputTokens = 0, outputTokens = 0, outputLimit = 0, directorCalls = 0;
+  let inputTokens = 0, outputTokens = 0, outputLimit = 0, directorCalls = 0, castingCalls = 0;
   const send: DirectorTransport = async request => {
     directorCalls++;
     inputTokens += tokens(request.instructions) + tokens(request.input) + tokens(JSON.stringify(request.text.format));
     outputLimit += request.max_output_tokens;
     const input = JSON.parse(request.input);
+    if (!input.spans) castingCalls++;
     const result = input.spans ? {
       roles: [], pronunciations: [],
       spans: input.spans.map(({ id, text }: { id: string; text: string }) => {
@@ -59,7 +60,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
     if (scene.source) continue;
     if (scene.rest) { rests += scene.count; continue; }
     if (scene.audition) await directBook({ ...config, title: scene.audition.title, passages: scene.audition.samples });
-    const directed = await directScene({
+    const directed = scene.cached ? { spans: scene.cached } : await directScene({
       ...config, cast, passages: scene.texts!, previousText: scene.previous, nextText: scene.next,
     });
     speech++;
@@ -67,6 +68,11 @@ export async function measure(production: Production, voices = sampleVoices(prod
     const body = dialogueRequest(directed.spans, language, scene.previous, scene.next);
     spoken += characterCount(body);
     context += [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
+    if (scene.cached) {
+      tagged += characterCount(body);
+      maxTagged += characterCount(body);
+      continue;
+    }
     // Moderate scenario uses one warm cue every six spans and a short pause every ten.
     // The director permits at most 12 cues and 12 pauses per scene.
     tagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
@@ -79,7 +85,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
 
   const [input, output] = model === "gpt-6.3-astra" ? [8, 40] : [2, 10];
   const price = (reasoning: number) =>
-    (inputTokens * input + (outputTokens + reasoning * (speech + 4 * (directorCalls - speech))) * output) / 1_000_000;
+    (inputTokens * input + (outputTokens + reasoning * (directorCalls + 3 * castingCalls)) * output) / 1_000_000;
   const voice = (n: number) => n * 0.08 / 1_000;
   return {
     model, start: offset + 1, end: offset + texts.length, sections: book.chapters.length,

@@ -23,7 +23,7 @@ async function get<T>(key: string, path: string, permission: string, schema: z.Z
 }
 
 // Metadata checks cannot prove that a given account can synthesize timed dialogue.
-export async function checkVoices(key: string, language: string, selected?: Voice[]) {
+export async function checkVoices(key: string, language: string, selected?: Voice[], assigned?: string[]) {
   const quota = await get(key, "/v1/user/subscription", "User read", usage);
   const remaining = Math.max(0, quota.character_limit - quota.character_count);
   const balance = `ElevenLabs · ${quota.tier} · ${remaining} account units remaining. `;
@@ -43,15 +43,16 @@ export async function checkVoices(key: string, language: string, selected?: Voic
       const { language: lang, age, accent, gender, description, use_case } = entry.labels ?? {};
       if (typeof lang === "string" && lang.split("-")[0].toLowerCase() !== language) continue;
       const style = [age, accent, gender, description, use_case].filter(x =>
-        typeof x === "string" && x.trim() && !/[\p{Cc}\p{Cf}\[\]<>]/u.test(x)).join(", ").slice(0, 200);
+        typeof x === "string" && x.trim() && !/[\p{Cc}\p{Cf}\[\]<>]/u.test(x)).join(", ")
+        .slice(0, 200).replace(/[\uD800-\uDBFF]$/, "").trim();
       if (style) options.set(entry.voice_id, { voiceId: entry.voice_id, language, style });
     }
     if (!result.has_more || !result.next_page_token || options.size >= (selected?.length ?? 8)) break;
     query.set("next_page_token", result.next_page_token);
   }
-  if (selected && (!selected.length || selected.some(v => !options.has(v.voiceId))))
+  if (selected && (!selected.length || (assigned ?? selected.map(v => v.voiceId)).some(id => !options.has(id))))
     throw new LocalError(balance + "A selected voice is missing. Check the ElevenLabs workspace and existing cast.");
-  const voices = selected ?? [...options.values()].slice(0, 8);
+  const voices = selected?.filter(v => options.has(v.voiceId)) ?? [...options.values()].slice(0, 8);
   if (!voices.length)
     throw new LocalError(balance + "No suitable voices found. Add voices you can use or supply approved IDs in KATARI_VOICES.");
   return { voices, tier: quota.tier, remaining };

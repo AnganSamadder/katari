@@ -4,8 +4,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { plan, scripts, selection, validateSelection, type Candidate } from "../convex/planning";
-import type { Cast } from "../convex/director";
+import { plan, scripts, selection, validateSelection, type Candidate, type Script } from "../convex/planning";
+import { splitPassages, type Cast } from "../convex/director";
+import type { Span } from "../convex/synthesis";
 
 export class LocalError extends Error {}
 export function sha(content: string | Uint8Array) {
@@ -15,6 +16,7 @@ export function sha(content: string | Uint8Array) {
 const transcript = selection.omit({ narrator: true }).extend({
   editionID: selection.shape.work,
   offset: z.int().nonnegative(),
+  edges: z.object({ previous: selection.shape.work.optional(), next: selection.shape.work.optional() }).default({}),
   title: z.string().max(512),
   texts: z.array(z.string().min(1).max(3200)).min(1).max(30_000),
 });
@@ -40,15 +42,31 @@ export async function importBook(path: string, range: Range) {
       resolve(path), range.scope, String(range.from), range.model,
     ], { maxBuffer: 12 * 1024 * 1024, env, encoding: "utf8" });
     return readTranscript(JSON.parse(stdout));
-  } catch {
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === 66)
+      throw new LocalError("Open the Katari project in Xcode and resolve Swift packages once to cache Readium ZIPFoundation.");
     throw new LocalError("Could not import this EPUB. Check your passage number, file access and the Swift package cache.");
   }
 }
 
-export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast) {
+export function sceneKey(book: Transcript, scene: Script) {
+  return sha(JSON.stringify([book.editionID, book.offset + scene.first, book.model, scene.hashes, scene.previousHash, scene.nextHash]));
+}
+type SavedCues = { key: string; cues: (Required<Pick<Span, "voiceId" | "delivery" | "pause">> & { dependsOnContext: boolean })[] };
+export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast, directed?: SavedCues) {
   const selection = plan(book, takes);
   const cast = selection.cast ?? saved;
-  const scenes = scripts(book, selection.scenes, !cast);
+  const scenes = scripts(book, selection.scenes, !cast).map(scene => {
+    if (scene.first === 0) scene.previousHash = book.edges.previous;
+    if (scene.first + scene.count === book.passages.length) scene.nextHash = book.edges.next;
+    const cached = scene.texts && cast && directed?.key === sceneKey(book, scene)
+      ? splitPassages(scene.texts).map((span, i) => ({ ...span, ...directed.cues[i] })) : undefined;
+    if (cached && cached.length !== directed!.cues.length) throw new LocalError("Saved direction does not match the scene.");
+    return { ...scene, cached };
+  });
   return { book, scenes, cast, reused: selection.reused };
 }
 export type Production = ReturnType<typeof prepareBook>;
+export function needsDirector(production: Production) {
+  return production.scenes.some(scene => !scene.source && !scene.rest && !scene.cached);
+}

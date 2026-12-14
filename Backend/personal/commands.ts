@@ -78,3 +78,7 @@ export function describe(q: Estimate, route: Route) {
 export function approvalText(quote: Estimate, route: Route) {
   return `RECORD ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}`;
 }
+
+export function requireVoiceBalance(remaining: number) {
+  if (!(remaining > 0)) throw new LocalError("No ElevenLabs balance is available. Check usage before recording.");
+}

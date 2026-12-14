@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DirectorRequest } from "../convex/director";
-import { readTranscript, sha } from "../personal/book";
+import { needsDirector, readTranscript, sha } from "../personal/book";
 import { openLibrary, render } from "../personal/render";
 import { measure } from "../personal/estimate";
 import { exclusive } from "../personal/storage";
@@ -133,9 +133,67 @@ it("halts after an uncertain outcome and requires reconciliation before any new 
   expect(send).toHaveBeenCalledTimes(2);
   expect(await readdir(dir)).not.toContain("Demo.katariaudio");
   await next.reconcile();
-  await render(await openLibrary(dir, book()), output, options);
+  const retry = await openLibrary(dir, book());
+  expect(needsDirector(retry.production)).toBe(false);
+  const retryQuote = await measure(retry.production, retry.voices);
+  expect(retryQuote.directorCalls).toBe(0);
+  expect(retryQuote.api.typical).toBe(0);
+  await render(retry, output, { voices, elevenKey: options.elevenKey });
   expect(send).toHaveBeenCalledTimes(2);
   expect(synth).toHaveBeenCalledTimes(2);
+});
+
+it("resumes the right occurrence of identical chapters and uses the saved directions only for that position", async () => {
+  const source = book(["“Yes.”", "“Yes.”"], [0, 1]);
+  synth.mockImplementationOnce(async (_url, init) => wave(JSON.parse(String(init?.body))))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await expect(render(await openLibrary(dir, source), output, options)).rejects.toThrow();
+  const second = await openLibrary(dir, source);
+  expect(second.production.reused).toBe(1);
+  expect(second.production.scenes[0].source).toBeDefined();
+  expect(second.production.scenes[1].source).toBeUndefined();
+  expect((await measure(second.production, second.voices)).directorCalls).toBe(0);
+  const first = await openLibrary(dir, { ...book(["“Yes.”"]), editionID: source.editionID });
+  expect(first.production.reused).toBe(1);
+  await render(second, output, { voices, elevenKey: options.elevenKey });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(synth).toHaveBeenCalledTimes(3);
+});
+
+it("finds a reordered title or author by strong passage overlap and saves revised takes with the existing cast", async () => {
+  const lines = ["A little boat set off at dusk.", "Lanterns swung in the dark.", "Water swept the stones.",
+    "The ferryman called out.", "He heard the echo."];
+  await render(await openLibrary(dir, book(lines)), output, options);
+  const revision = { ...book([...lines.slice(0, 3), "A new line.", ...lines.slice(3)]), work: sha("alternate title") };
+  const revised = await openLibrary(dir, revision);
+  expect(revised.production.reused).toBe(lines.length);
+  expect(revised.voices).toEqual(voices);
+  expect(revised.production.cast).toEqual(cast);
+  await render(revised, output + ".katariaudio", options);
+  expect(JSON.parse(String(synth.mock.calls[1][1]?.body)).inputs).toEqual([{ text: "A new line.", voice_id: "n" }]);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect((await openLibrary(dir, revision)).production.reused).toBe(lines.length + 1);
+  const elsewhere = { ...revision, work: sha("unrelated"), language: "ja" };
+  expect((await openLibrary(dir, elsewhere)).production.reused).toBe(0);
+  const partial = { ...book(lines.slice(0, 2)), work: sha("boilerplate") };
+  expect((await openLibrary(dir, partial)).production.reused).toBe(0);
+  expect((await openLibrary(join(dir, "other"), revision)).production.reused).toBe(0);
+});
+
+it("rejects a contextual preview after the previous or following attribution outside its range changes", async () => {
+  const initial = { ...book(["“Yes.”"]), edges: { previous: sha("Mira said"), next: sha("She left.") } };
+  send.mockImplementationOnce(async () => ({ status: "completed", output: [{ type: "message", status: "completed",
+    role: "assistant", content: [{ type: "output_text", text: JSON.stringify(cast) }] }] }))
+    .mockImplementationOnce(async () => ({ status: "completed", output: [{ type: "message", status: "completed",
+      role: "assistant", content: [{ type: "output_text", text: JSON.stringify({ roles: [], pronunciations: [], spans: [
+        { id: "s0", roleId: "visitor", kind: "dialogue", delivery: "neutral", pause: "none", uncertain: false, dependsOnContext: true },
+      ] }) }] }] }));
+  await render(await openLibrary(dir, initial), output, options);
+  expect((await openLibrary(dir, initial)).production.reused).toBe(1);
+  for (const change of [{ previous: sha("The ferryman said") }, { next: sha("He left.") }]) {
+    const revised = { ...initial, editionID: sha("revision"), edges: { ...initial.edges, ...change } };
+    expect((await openLibrary(dir, revised)).production.reused).toBe(0);
+  }
 });
 
 it("will not upload anything when there is no approval or the export exists", async () => {

@@ -8,9 +8,9 @@ import { Writable } from "node:stream";
 import { voicesFor } from "../convex/config";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
-import { importBook, LocalError } from "./book";
+import { importBook, LocalError, needsDirector } from "./book";
 import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
-import { approvalText, billingFor, describe, parseCommand, usage } from "./commands";
+import { approvalText, billingFor, describe, parseCommand, requireVoiceBalance, usage } from "./commands";
 import { measure } from "./estimate";
 import { connectDirector, listModels, PlanError } from "./inference";
 import { openLibrary, render } from "./render";
@@ -117,11 +117,12 @@ async function run() {
     await render(library, resolve(cmd.output!));
     return console.log("Saved your recording. No provider requests were needed.");
   }
-  const send = await connectDirector(await billing(), book.model);
-  console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
+  const send = needsDirector(library.production) ? await connectDirector(await billing(), book.model) : undefined;
+  if (send) console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
+  else console.log("Directions are saved. No OpenAI access is needed.");
   const elevenKey = await key("ELEVENLABS_API_KEY");
   const selected = library.voices ?? (process.env.KATARI_VOICES ? voicesFor(book.language) : undefined);
-  const { voices, tier, remaining } = await checkVoices(elevenKey, book.language, selected);
+  const { voices, tier, remaining } = await checkVoices(elevenKey, book.language, selected, library.requiredVoices);
   console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} voice choices.`);
   if (voices.length === 1) console.log("One voice is available. Add more eligible voices for a distinct cast.");
   const quote = await measure(library.production, voices);
@@ -129,6 +130,7 @@ async function run() {
   console.log("Confirm voice eligibility, rate multipliers, v4 dialogue access and any overages in ElevenLabs.");
   if (cmd.action === "check") return console.log("Setup check finished. No book text was sent and no recording has started.");
 
+  requireVoiceBalance(remaining);
   console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
   console.log("Katari sends the title, excerpts and voice styles to OpenAI and spoken text with context to ElevenLabs.");
   console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");

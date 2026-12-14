@@ -3,6 +3,10 @@ import Foundation
 // The personal companion reads this pipe in memory. It never needs the source archive
 // or a second copy of the book in a working directory after the importer returns.
 private struct Transcript: Encodable {
+    struct Edges: Encodable {
+        let previous: String?
+        let next: String?
+    }
     let editionID: String
     let offset: Int
     let title: String
@@ -11,6 +15,7 @@ private struct Transcript: Encodable {
     let model: String
     let passages: [AudiobookSelection.Fingerprint]
     let chapters: [Int]
+    let edges: Edges
     let texts: [String]
 }
 
@@ -29,9 +34,16 @@ private struct Transcript: Encodable {
             let position = from > 0 ? from - 1 : (scope == .preview ? audition(in: edition) : 0)
             guard let range = scope.range(edition, at: position) else { throw AudiobookServiceError.service("invalid_input") }
             let selection = try AudiobookSelection(edition: edition, range: range, model: args[4])
+            // Detect changed speaker attributions outside a preview without exporting their prose.
+            func neighbor(_ index: Int) throws -> String? {
+                guard scope == .preview, edition.passages.indices.contains(index),
+                      edition.spokenRange(containing: position)?.contains(index) == true else { return nil }
+                return try AudiobookSelection(edition: edition, range: index..<(index + 1)).passages.first?.hash
+            }
+            let edges = try Transcript.Edges(previous: neighbor(range.lowerBound - 1), next: neighbor(range.upperBound))
             let transcript = Transcript(editionID: edition.id, offset: range.lowerBound, title: selection.title,
                 work: selection.work, language: selection.language, model: selection.model, passages: selection.passages,
-                chapters: selection.chapters, texts: selection.texts)
+                chapters: selection.chapters, edges: edges, texts: selection.texts)
             try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(transcript))
         } catch {
             // The importer can include private file paths or excerpts in diagnostics.

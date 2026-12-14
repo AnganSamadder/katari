@@ -22,6 +22,9 @@ export type Order = z.infer<typeof order>;
 export type Candidate = {
   id: Id<"books">;
   work?: string;
+  // A local take from this exact EPUB can anchor repeated text by position.
+  // Offset of its first passage relative to the start of the requested range.
+  exactOffset?: number;
   parent?: Id<"books">;
   narrator: string;
   cast: Cast;
@@ -45,7 +48,9 @@ export function validateSelection(input: Selection) {
 
 // Each returned group is independently editable. Never stitch a partial breath from
 // one chapter to a different production, even if both neighboring hashes match.
-function align(candidate: Candidate, input: Selection) {
+type PlanSelection = Selection & { edges?: { previous?: string; next?: string } };
+
+function align(candidate: Candidate, input: PlanSelection) {
   const hashes = candidate.parts.flatMap(p => p.hashes);
   const cuts = candidate.parts.flatMap(p => p.cuts).concat(true);
   const contextual = candidate.parts.flatMap(p => p.contextual);
@@ -57,11 +62,16 @@ function align(candidate: Candidate, input: Selection) {
   // Its digest confirms the context without granting access to the neighbor.
   const previous = candidate.parts.flatMap(p => p.hashes.map((_, i) => p.hashes[i - 1] ?? p.previousHash));
   const next = candidate.parts.flatMap(p => p.hashes.map((_, i) => p.hashes[i + 1] ?? p.nextHash));
-  const mapping = matchPassages(hashes, input.passages.map(p => p.hash));
+  const offset = candidate.exactOffset;
+  const mapping = offset === undefined ? matchPassages(hashes, input.passages.map(p => p.hash))
+    : input.passages.map((p, j) => hashes[j - offset] === p.hash ? j - offset : null);
   const boundaries = new Set(input.chapters);
   const safe = reusableRanges(mapping.map((i,j) => {
     if (i !== null && boundaries.has(j) && !cuts[i]) return null;
     if (i === null || !contextual[i]) return i;
+    if (input.edges && boundaries.has(j) && previous[i] !== (j === 0 ? input.edges.previous : undefined)) return null;
+    if (input.edges && (j + 1 === mapping.length || boundaries.has(j + 1)) &&
+        next[i] !== (j + 1 === mapping.length ? input.edges.next : undefined)) return null;
     if (!boundaries.has(j) && input.passages[j - 1].hash !== previous[i]) return null;
     if (j + 1 < mapping.length && !boundaries.has(j + 1) && input.passages[j + 1].hash !== next[i]) return null;
     return i;
@@ -125,7 +135,7 @@ export class Planner {
   private narrator?: string;
   private score = 0;
 
-  constructor(private input: Selection) {
+  constructor(private input: PlanSelection) {
     this.costs = new Float64Array(input.passages.length + 1);
     input.passages.forEach((p, i) => { this.costs[i + 1] = this.costs[i] + p.count; });
     this.narrator = input.narrator;
@@ -234,7 +244,7 @@ export class Planner {
   }
 }
 
-export function plan(input: Selection, candidates: Candidate[]) {
+export function plan(input: PlanSelection, candidates: Candidate[]) {
   const planner = new Planner(input);
   for (const candidate of candidates) planner.include(candidate);
   return planner.result();

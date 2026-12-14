@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { checkVoices } from "../personal/voices";
-import { parseCommand, approvalText, billingFor, describe } from "../personal/commands";
+import { parseCommand, approvalText, billingFor, describe, requireVoiceBalance } from "../personal/commands";
 import { prepareBook, readTranscript, sha } from "../personal/book";
 import { measure } from "../personal/estimate";
 
@@ -87,6 +87,27 @@ it("reports remaining quota even for a new account with no automatic voice choic
   vi.stubGlobal("fetch", fetcher);
   await expect(checkVoices("key", "en")).rejects.toThrow(/free.*9300.*No suitable voices/);
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("stops an unfunded render before calling either paid service", () => {
+  expect(() => requireVoiceBalance(0)).toThrow(/balance/);
+  expect(() => requireVoiceBalance(500)).not.toThrow();
+});
+
+it("can drop an unavailable unused candidate but keeps every assigned voice pinned", async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => String(url).includes("subscription")
+    ? quota() : Response.json({ voices: [example], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  const selected = ["narrator", "missing"].map(voiceId => ({ voiceId, language: "en", style: "Warm" }));
+  expect((await checkVoices("key", "en", selected, ["narrator"])).voices).toEqual(selected.slice(0, 1));
+  await expect(checkVoices("key", "en", selected, ["missing"])).rejects.toThrow(/missing/);
+});
+
+it("keeps voice labels decodable when a non-BMP character would cross the iPhone length limit", async () => {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [{ ...example, labels: { description: "x".repeat(199) + "🛶" } }], has_more: false,
+  })));
+  expect((await checkVoices("key", "en")).voices[0].style).toBe("x".repeat(199));
 });
 
 it("normalizes local profile names on a case-insensitive Mac and refuses contradictory billing flags", () => {

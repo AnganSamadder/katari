@@ -19,7 +19,7 @@ if [ ! -x "$cache/extract" ]; then
     done
     if [ -z "$repo" ]; then
         echo "Resolve the app's Swift packages once in Xcode to cache Readium ZIPFoundation." >&2
-        exit 1
+        exit 66
     fi
     mkdir -p "$cache"
     build="$(mktemp -d "$cache/build.XXXXXXXX")"
