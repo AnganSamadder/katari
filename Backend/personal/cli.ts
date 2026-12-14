@@ -1,0 +1,152 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { voicesFor } from "../convex/config";
+import { DirectorError } from "../convex/director";
+import { SynthesisError } from "../convex/synthesis";
+import { importBook, LocalError } from "./book";
+import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
+import { approvalText, billingFor, describe, parseCommand, usage } from "./commands";
+import { measure } from "./estimate";
+import { connectDirector, listModels, PlanError } from "./inference";
+import { openLibrary, render } from "./render";
+import { exclusive, privateDirectory } from "./storage";
+import { checkVoices } from "./voices";
+
+const root = join(homedir(), "Library", "Application Support", "Katari Narration");
+const manage = "https://chatgpt.com/settings/usage";
+
+async function answer(label: string, hidden = false) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new LocalError("Open this command in Terminal to continue.");
+  const output = hidden ? new Writable({ write(_chunk, _encoding, done) { done(); } }) : process.stdout;
+  const reader = createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
+  try {
+    process.stdout.write(label);
+    return (await reader.question("")).trim();
+  } finally {
+    reader.close();
+    if (hidden) process.stdout.write("\n");
+  }
+}
+
+async function key(name: "ELEVENLABS_API_KEY" | "OPENAI_API_KEY") {
+  const value = process.env[name]?.trim() || await answer(name + " (hidden, for this run only) · ", true);
+  if (!value || /\s/.test(value)) throw new LocalError("A valid personal key is required for this step.");
+  return value;
+}
+
+// Launch the system browser without exposing the private callback state or ID-token hint in arguments.
+async function openBrowser(url: URL) {
+  if (url.origin !== "https://auth.openai.com") throw new ChatGPTAuthError("Unexpected sign-in address.");
+  const proc = spawn("/usr/bin/osascript", ["-l", "JavaScript", "-"], {
+    env: { HOME: homedir(), PATH: "/usr/bin:/bin" }, stdio: ["pipe", "ignore", "ignore"],
+  });
+  const result = once(proc, "close");
+  proc.stdin.on("error", () => {});
+  proc.stdin.end(`ObjC.import('AppKit'); if (!$.NSWorkspace.sharedWorkspace.openURL($.NSURL.URLWithString(${JSON.stringify(url.href)}))) throw Error();`);
+  if ((await result)[0] !== 0) throw new ChatGPTAuthError("Could not open ChatGPT in your browser.");
+}
+
+async function run() {
+  const args = process.argv.slice(2);
+  if (!args.length || args[0] === "--help") return console.log(usage);
+  const cmd = parseCommand(args);
+  const directory = join(root, "account-" + cmd.profile);
+  const session = new ChatGPTSession(directory, root);
+  const billing = () => billingFor(cmd.billing, session, () => key("OPENAI_API_KEY"));
+  const models = async () => {
+    const choices = await listModels(await billing());
+    for (const choice of choices) console.log(`${choice.display_name}  (${choice.slug})`);
+    if (!choices.length) console.log("This account lists no supported Katari directors.");
+    if (!choices.some(c => c.slug === cmd.model)) console.log("Astra is unavailable. No replacement has been selected.");
+  };
+
+  if (cmd.action === "status") {
+    const accounts = (await readdir(root)).filter(n => /^account-[a-zA-Z0-9_-]+$/.test(n));
+    if (!accounts.length) console.log("Continue with ChatGPT using scripts/katari-voices login.");
+    for (const name of accounts) {
+      const info = await new ChatGPTSession(join(root, name), root).info();
+      console.log(name.slice(8), info.signedIn ? (info.plan ? "· plan authorized" : "· plan permission missing") : "· signed out",
+        process.stdout.isTTY && info.email ? info.email : "");
+    }
+    return;
+  }
+  if (cmd.action === "login") {
+    console.log("Continue with ChatGPT · Choose your account and allow Katari to use your plan. No book is sent.");
+    console.log("Review shared limits and disable extra credit spending for plan-only use at " + manage);
+    await session.signIn(openBrowser);
+    if (!(await session.info()).plan) throw new LocalError("Signed in without plan permission. Run login to enable plan use.");
+    console.log("ChatGPT plan authorized for " + cmd.profile + ". Checking available models only.");
+    return models();
+  }
+  if (cmd.action === "logout") {
+    await session.signOut();
+    return console.log("Signed out on this Mac. Review connections at " + manage);
+  }
+  if (cmd.action === "models") return models();
+  if (cmd.action === "voices") {
+    const { tier, remaining, voices } = await checkVoices(await key("ELEVENLABS_API_KEY"), "en",
+      process.env.KATARI_VOICES ? voicesFor("en") : undefined);
+    console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} English voice choices.`);
+    return;
+  }
+  const book = await importBook(cmd.path!, cmd);
+  const library = await openLibrary(directory, book);
+  if (cmd.action === "reconcile") {
+    if (!library.pending) return console.log("No interrupted request for this work.");
+    console.log(`An earlier ${library.pending} request may have counted. Check OpenAI and ElevenLabs usage before allowing a retry.`);
+    if (await answer("Type CHECKED to clear the hold without generating anything · ") !== "CHECKED") return;
+    await library.reconcile();
+    return console.log("Hold cleared. Run a new estimate before recording.");
+  }
+  if (cmd.action === "estimate") {
+    const quote = await measure(library.production, library.voices);
+    if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: library.pending }));
+    console.log(describe(quote, cmd.billing));
+    if (library.pending) console.log("Check usage before resuming the interrupted " + library.pending + " request.");
+    return;
+  }
+  if (library.pending) throw new LocalError("Check provider usage, then run reconcile for this book.");
+  const ready = library.production.scenes.every(s => s.source || s.rest);
+  if (ready) {
+    if (cmd.action !== "render") return console.log("All audio is saved. You can export without using either provider.");
+    await render(library, resolve(cmd.output!));
+    return console.log("Saved your recording. No provider requests were needed.");
+  }
+  const send = await connectDirector(await billing(), book.model);
+  console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
+  const elevenKey = await key("ELEVENLABS_API_KEY");
+  const selected = library.voices ?? (process.env.KATARI_VOICES ? voicesFor(book.language) : undefined);
+  const { voices, tier, remaining } = await checkVoices(elevenKey, book.language, selected);
+  console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} voice choices.`);
+  if (voices.length === 1) console.log("One voice is available. Add more eligible voices for a distinct cast.");
+  const quote = await measure(library.production, voices);
+  console.log(describe(quote, cmd.billing));
+  console.log("Confirm voice eligibility, rate multipliers, v4 dialogue access and any overages in ElevenLabs.");
+  if (cmd.action === "check") return console.log("Setup check finished. No book text was sent and no recording has started.");
+
+  console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
+  console.log("Katari sends the title, excerpts and voice styles to OpenAI and spoken text with context to ElevenLabs.");
+  console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");
+  const approval = approvalText(quote, cmd.billing);
+  if (await answer(`Type ${approval} to proceed or press Return to cancel · `) !== approval)
+    return console.log("Cancelled before submitting book text.");
+  await privateDirectory(directory);
+  await render(library, resolve(cmd.output!), { send, voices, elevenKey }, n => console.log(`Saved part ${n} of ${quote.parts}`));
+  console.log("Recording saved. In Katari on iPhone, open the same EPUB and choose Premium voice → From Mac → Import recording.");
+}
+
+exclusive(root, run).catch(error => {
+  let message = "Katari stopped. Check disk space, file access and provider usage before trying again.";
+  if (error instanceof LocalError || error instanceof ChatGPTAuthError || error instanceof PlanError) message = error.message;
+  if (error instanceof DirectorError || error instanceof SynthesisError) {
+    const provider = error instanceof DirectorError ? "OpenAI" : "ElevenLabs";
+    message = provider + " could not finish the request. Check usage before resuming. Katari did not retry.";
+  }
+  console.error(message);
+  process.exitCode = 1;
+});

@@ -260,7 +260,7 @@ function castingSamples(texts: string[]) {
   return samples;
 }
 
-export function scripts(input: Order, scenes: Scene[], needsCast: boolean): Script[] {
+export function scripts(input: Pick<Order, "chapters" | "texts" | "passages" | "title">, scenes: Scene[], needsCast: boolean): Script[] {
   const { texts = [] } = input;
   const chapters = new Set(input.chapters);
   const rest = (text: string) => /^[\p{P}\s☆★⋆✧✦◇◆]+$/u.test(text);

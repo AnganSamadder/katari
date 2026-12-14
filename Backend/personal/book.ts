@@ -1,0 +1,54 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { plan, scripts, selection, validateSelection, type Candidate } from "../convex/planning";
+import type { Cast } from "../convex/director";
+
+export class LocalError extends Error {}
+export function sha(content: string | Uint8Array) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+const transcript = selection.omit({ narrator: true }).extend({
+  editionID: selection.shape.work,
+  offset: z.int().nonnegative(),
+  title: z.string().max(512),
+  texts: z.array(z.string().min(1).max(3200)).min(1).max(30_000),
+});
+export type Transcript = z.infer<typeof transcript>;
+export type Range = { scope: "preview" | "chapter" | "book"; from: number; model: Transcript["model"] };
+
+export function readTranscript(data: unknown): Transcript {
+  const result = transcript.safeParse(data);
+  if (result.success) {
+    const book = result.data;
+    validateSelection(book);
+    if (book.passages.length === book.texts.length && book.texts.every((text, i) =>
+      text.trim() && [...text].length === book.passages[i].count && sha(text) === book.passages[i].hash)) return book;
+  }
+  throw new LocalError("The imported passages could not be verified.");
+}
+
+export async function importBook(path: string, range: Range) {
+  const script = fileURLToPath(new URL("extract.sh", import.meta.url));
+  const { ELEVENLABS_API_KEY, OPENAI_API_KEY, KATARI_VOICES, ...env } = process.env;
+  try {
+    const { stdout } = await promisify(execFile)(script, [
+      resolve(path), range.scope, String(range.from), range.model,
+    ], { maxBuffer: 12 * 1024 * 1024, env, encoding: "utf8" });
+    return readTranscript(JSON.parse(stdout));
+  } catch {
+    throw new LocalError("Could not import this EPUB. Check your passage number, file access and the Swift package cache.");
+  }
+}
+
+export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast) {
+  const selection = plan(book, takes);
+  const cast = selection.cast ?? saved;
+  const scenes = scripts(book, selection.scenes, !cast);
+  return { book, scenes, cast, reused: selection.reused };
+}
+export type Production = ReturnType<typeof prepareBook>;
