@@ -1,6 +1,7 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
+import { catalogTransfersEnabled } from "./config";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 
 // Bottom-k sketches over adjacent triples find an edition even when metadata
@@ -28,7 +29,8 @@ export async function matches(ctx: QueryCtx, args: {
   owner: string; language: string; keys: string[]; cursor: Infer<typeof cursor>
 }, authorized: (id: Id<"books">) => Promise<boolean>): Promise<Page> {
   const { owner, language, cursor } = args;
-  const keys = [...new Set(args.keys.slice(0, count))].flatMap(key => [{ key, scope: owner }, { key, scope: published }]);
+  const scopes = catalogTransfersEnabled() ? [owner, published] : [owner];
+  const keys = [...new Set(args.keys.slice(0, count))].flatMap(key => scopes.map(scope => ({ key, scope })));
   const hits: Id<"books">[] = [];
   const allowed = new Map<Id<"books">, boolean>();
   let remaining = 96;

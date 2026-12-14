@@ -199,6 +199,7 @@ async function dispatch(ctx: MutationCtx, id: Id<"books">, attempt: number) {
 export const enqueue = internalMutation({
   args: {
     ...identity, ...requestKey, model: v.string(), config: v.string(),
+    title: v.optional(v.string()), selection: v.string(),
     landmarks: v.array(v.string()), related: v.array(v.id("books")),
     total: v.number(), credits: v.number(), parent: v.optional(v.id("books")),
     cast: v.optional(cast), narrator: v.optional(v.string()),
@@ -366,6 +367,7 @@ async function attachExisting(ctx: MutationCtx, b: Doc<"books">, page: Id<"scrip
     await ctx.db.patch(asset._id, { references: asset.references + 1 });
     await ctx.db.insert("parts", {
       book: b._id, first: completed, asset: asset._id, license, frames, sha256, starts, cuts, hashes, contextual,
+      origin: { kind: "reuse", part: p._id, sha256, offset: 0 },
       previousHash: p.previousHash, nextHash: p.nextHash, speakers: p.speakers,
     });
     completed += scene.count;
@@ -386,7 +388,7 @@ export const complete = internalMutation({
   handler: async (ctx, { id, attempt, endOfPage, clip, cost, cast, file }): Promise<boolean> => {
     const b = await ctx.db.get(id);
     if (b?.state !== "running" || b.attempt !== attempt) return false;
-    if (!await canRead(ctx, b, b.owner)) {
+    if (!await canRead(ctx, b, b.owner) || (clip.license && clip.license !== b.parent)) {
       await stop(ctx, b, "failed", "access_denied");
       return false;
     }

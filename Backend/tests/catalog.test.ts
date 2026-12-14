@@ -6,6 +6,7 @@ import {
   authorizeCatalog, contribute, contributionState, popularVoice, removeVotes, vote,
 } from "../convex/catalog";
 import { related } from "../convex/editions";
+import * as config from "../convex/config";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
@@ -20,11 +21,14 @@ const proof = { evidence: "clearance/145", expiresAt: now + 60_000 };
 const catalog = internal.catalog;
 
 beforeEach(() => {
+  // Keep the future rights/withdrawal workflow exercised without a runtime bypass.
+  vi.spyOn(config, "catalogTransfersEnabled").mockReturnValue(true);
   vi.stubEnv("KATARI_CATALOG_OWNER", publisher);
   vi.stubEnv("KATARI_CONTRIBUTIONS_ENABLED", undefined);
   vi.setSystemTime(now);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });

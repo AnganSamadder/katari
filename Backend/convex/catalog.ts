@@ -2,6 +2,7 @@ import { defineTable } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { catalogTransfersEnabled } from "./config";
 import { shareEdition } from "./editions";
 
 const edition = { work: v.string(), language: v.string() };
@@ -41,8 +42,16 @@ function finished(job: Doc<"books"> | null): job is Doc<"books"> {
     digest.test(job.owner);
 }
 
+function requireTransfers() {
+  if (!catalogTransfersEnabled()) throw new ConvexError("disabled");
+}
+
+function acceptingOffers() {
+  return catalogTransfersEnabled() && process.env.KATARI_CONTRIBUTIONS_ENABLED === "true";
+}
+
 function eligible(job: Doc<"books">) {
-  return process.env.KATARI_CONTRIBUTIONS_ENABLED === "true" && finished(job) &&
+  return acceptingOffers() && finished(job) &&
     job.owner !== process.env.KATARI_CATALOG_OWNER && Number.isSafeInteger(job.used) && job.used > 0;
 }
 
@@ -86,7 +95,7 @@ export async function contribute(ctx: MutationCtx, job: Doc<"books">, enabled: b
     }
     return;
   }
-  if (process.env.KATARI_CONTRIBUTIONS_ENABLED !== "true") throw new ConvexError("disabled");
+  if (!acceptingOffers()) throw new ConvexError("disabled");
   if (!eligible(job) || (prior && !liveOffer(job, prior))) throw new ConvexError("access_denied");
   if (!prior) {
     const { _id: jobId, owner, work, language, updated, total } = job;
@@ -110,7 +119,7 @@ export const submissions = internalQuery({
   args: { cursor },
   returns: v.object({ offers: v.array(v.object({ offerId, jobId: v.id("books"), ...edition })), next: cursor }),
   handler: async (ctx, { cursor }) => {
-    if (process.env.KATARI_CONTRIBUTIONS_ENABLED !== "true") throw new ConvexError("disabled");
+    if (!acceptingOffers()) throw new ConvexError("disabled");
     const page = await ctx.db.query("catalogOffers").paginate({ cursor, numItems: 32 });
     const offers = [];
     for (const offer of page.page) {
@@ -167,6 +176,7 @@ export const grant = internalMutation({
   args: { editions: v.array(publication) },
   returns: v.null(),
   handler: async (ctx, { editions }) => {
+    requireTransfers();
     if (editions.length > 50) throw new ConvexError("batch_too_large");
     for (const entry of editions) {
       const job = await ctx.db.get(entry.jobId);
@@ -181,6 +191,7 @@ export const approve = internalMutation({
   args: { editions: v.array(v.object({ offerId, ...rights })) },
   returns: v.null(),
   handler: async (ctx, { editions }) => {
+    requireTransfers();
     if (editions.length > 50) throw new ConvexError("batch_too_large");
     for (const entry of editions) {
       const offer = await ctx.db.get(entry.offerId);
@@ -211,6 +222,7 @@ export const entitle = internalMutation({
   args: { ...reader, ...proof },
   returns: v.null(),
   handler: async (ctx, entry) => {
+    requireTransfers();
     const current = await published(ctx, entry.jobId);
     if (current?.access !== "entitled" || !await liveGrant(ctx, current) || !digest.test(entry.owner) ||
         !validProof(entry) || entry.expiresAt > current.expiresAt) {
@@ -236,7 +248,7 @@ export const revoke = internalMutation({
 });
 
 async function liveGrant(ctx: QueryCtx, grant: Doc<"publications">) {
-  if (!validProof(grant)) return false;
+  if (!catalogTransfersEnabled() || !validProof(grant)) return false;
   const job = await ctx.db.get(grant.jobId);
   if (!finished(job) || job.work !== grant.work || job.language !== grant.language) return false;
   if (grant.offerId) return liveOffer(job, await ctx.db.get(grant.offerId));
@@ -261,6 +273,7 @@ export const candidates = internalQuery({
   args: { owner: v.string(), ...edition, access: rights.access, cursor },
   returns: v.object({ ids: v.array(v.id("books")), next: cursor }),
   handler: async (ctx, { owner, work, language, access, cursor }) => {
+    if (!catalogTransfersEnabled()) return { ids: [], next: null };
     const options = { cursor, numItems: 32 };
     const ids: Id<"books">[] = [];
     if (access === "global") {
