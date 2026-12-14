@@ -16,12 +16,14 @@ final class PlaybackTests: XCTestCase {
         }
         var clipTime: Double?
         var clipStarts: [Double] = []
+        var clipRates: [Double] = []
         var clipProgress: (@MainActor @Sendable (Double) -> Void)?
         var clipFinished: (@MainActor @Sendable (Bool) -> Void)?
         func playClip(_ url: URL, at seconds: Double, rate: Double, progress: @escaping @MainActor @Sendable (Double) -> Void,
                       finished: @escaping @MainActor @Sendable (Bool) -> Void) {
             clipTime = seconds
             clipStarts.append(seconds)
+            clipRates.append(rate)
             clipProgress = progress
             clipFinished = finished
         }
@@ -57,6 +59,177 @@ final class PlaybackTests: XCTestCase {
     }
 
     #if READER_QA
+    private func recording(_ passages: ClosedRange<Int>, in book: Edition, workspace: PremiumAudioWorkspace) async throws -> PremiumGeneratedChapter {
+        let chunk = PremiumChapterQuote.Chunk(passages: passages, passageTexts: passages.map { book.passages[$0].spokenText })
+        let quote = try await PremiumChapterQuote.estimate(edition: book, position: passages.lowerBound, voice: "V", model: .flash)
+        let data = try await PremiumTestNarration.response(for: chunk)
+        let file = try await PremiumStoredClip.prepare(data, for: chunk, quote: quote, workspace: workspace)
+        return PremiumGeneratedChapter(editionID: book.id, files: [file])
+    }
+
+    private func waitForAudio(_ player: PlaybackCoordinator) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertFalse(player.isLoadingAudiobook)
+    }
+
+    func testRestoredAudiobookLoadsPartsOnDemandAndSleepsAtChapterEnd() async throws {
+        var book = edition
+        book.chapters = [.init(href: "one.xhtml", title: "One", firstPassage: 0), .init(href: "two", title: "Two", firstPassage: 2)]
+        book.passages[2].anchor.spineIndex = 1
+        book.passages[2].anchor.href = "two"
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = PremiumAudioWorkspace(temporaryRoot: root)
+        let first = try await recording(0...0, in: book, workspace: workspace)
+        let second = try await recording(1...1, in: book, workspace: workspace)
+        let output = Output()
+        var requests: [Int] = []
+        var saved: [Int] = []
+        let player = PlaybackCoordinator(edition: book, position: 0, output: output, selectVoice: { "device" }) {
+            saved.append($0)
+            return true
+        }
+        player.restoreAudiobook { passage in
+            requests.append(passage)
+            return [0: first, 1: second][passage]
+        }
+        XCTAssertTrue(player.isUsingAudiobook)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.isLoadingAudiobook)
+        player.connectSystem(title: "Book", privateLockScreen: true)
+        defer { player.close() }
+        let remote = try XCTUnwrap(player.system)
+        XCTAssertEqual(remote.perform(.play), .success)
+        XCTAssertTrue(player.isLoadingAudiobook)
+        player.sleepAtChapterEnd()
+        await waitForAudio(player)
+        XCTAssertTrue(player.premiumChapter === first)
+        let finishFirst = try XCTUnwrap(output.clipFinished)
+        finishFirst(true)
+        finishFirst(true)
+        await waitForAudio(player)
+        XCTAssertTrue(player.premiumChapter === second)
+        XCTAssertEqual(player.sleepTimer, .chapterEnd(2))
+        XCTAssertTrue(player.isPlaying)
+        output.clipFinished?(true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(requests, [0, 1])
+        XCTAssertEqual(saved, [1, 2])
+        XCTAssertEqual(remote.perform(.play), .success)
+        await waitForAudio(player)
+        XCTAssertEqual(requests, [0, 1, 2])
+        XCTAssertTrue(player.isUsingAudiobook)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(output.active)
+        XCTAssertNotNil(player.message)
+        XCTAssertTrue(output.spoken.isEmpty)
+    }
+
+    func testAudiobookSeekIgnoresLateLoadAndPreservesOffsetAcrossInterruption() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chapter = try await recording(0...2, in: edition, workspace: .init(temporaryRoot: root))
+        let output = Output()
+        let player = PlaybackCoordinator(edition: edition, position: 0, output: output,
+                                         selectVoice: { "device" }, savePosition: { _ in true })
+        defer { player.close() }
+        let started = expectation(description: "Requested the first passage")
+        let returned = expectation(description: "Late audio returned after the seek")
+        var pending: CheckedContinuation<Void, Never>?
+        var requests: [Int] = []
+        player.useAudiobook { passage in
+            requests.append(passage)
+            if passage == 0 {
+                await withCheckedContinuation { pending = $0; started.fulfill() }
+                XCTAssertTrue(Task.isCancelled)
+                returned.fulfill()
+            }
+            return chapter
+        }
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertTrue(player.seek(to: 1))
+        player.setRate(1.5)
+        await waitForAudio(player)
+        pending?.resume()
+        await fulfillment(of: [returned], timeout: 2)
+        let clip = try XCTUnwrap(player.currentClip)
+        XCTAssertEqual(output.clipStarts, [clip.timings[1].start])
+        XCTAssertEqual(output.clipRates, [1.5])
+        XCTAssertEqual(player.position, 1)
+        output.clipTime = clip.timings[1].start + 0.25
+        player.interrupt()
+        XCTAssertFalse(player.isPlaying)
+        player.play()
+        XCTAssertEqual(output.clipStarts.last, clip.timings[1].start + 0.25)
+        XCTAssertTrue(player.seek(to: 2))
+        XCTAssertEqual(output.clipStarts.last, clip.timings[2].start)
+        XCTAssertEqual(requests, [0, 1])
+        output.clipFinished?(false)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.isUsingAudiobook)
+        XCTAssertTrue(output.spoken.isEmpty)
+        player.play()
+        await waitForAudio(player)
+        XCTAssertEqual(requests, [0, 1, 2])
+        output.clipFinished?(true)
+        XCTAssertEqual(player.message, "End of book")
+    }
+
+    func testAudiobookSelectionSurvivesPauseAndErrorsUntilExplicitlyReplaced() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chapter = try await recording(1...1, in: edition, workspace: .init(temporaryRoot: root))
+        let output = Output()
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: output,
+                                         selectVoice: { "device" }, savePosition: { _ in true })
+        var deselections = 0
+        player.onDeselectAudiobook = { deselections += 1 }
+        player.useAudiobook { _ in throw CocoaError(.fileReadCorruptFile) }
+        await waitForAudio(player)
+        XCTAssertNotNil(player.message)
+        XCTAssertTrue(player.isUsingAudiobook)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(output.spoken.isEmpty)
+        player.play()
+        player.pause()
+        XCTAssertFalse(player.isLoadingAudiobook)
+        XCTAssertTrue(player.isUsingAudiobook)
+        player.play()
+        player.interrupt()
+        XCTAssertFalse(player.isLoadingAudiobook)
+        XCTAssertEqual(deselections, 0)
+        player.play()
+        player.useDeviceNarration()
+        XCTAssertEqual(output.spoken, ["きょう。"])
+        XCTAssertFalse(player.isUsingAudiobook)
+        XCTAssertEqual(deselections, 1)
+        player.useAudiobook { _ in chapter }
+        XCTAssertTrue(player.playPremiumChapter(chapter))
+        XCTAssertFalse(player.isUsingAudiobook)
+        XCTAssertEqual(deselections, 2)
+        output.clipFinished?(true)
+        XCTAssertEqual(output.spoken.last, "おわり。")
+        let started = expectation(description: "Loading during session close")
+        let returned = expectation(description: "Late loader error")
+        var pending: CheckedContinuation<Void, Never>?
+        player.useAudiobook { _ in
+            await withCheckedContinuation { pending = $0; started.fulfill() }
+            returned.fulfill()
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        await fulfillment(of: [started], timeout: 2)
+        player.close()
+        pending?.resume()
+        await fulfillment(of: [returned], timeout: 2)
+        XCTAssertNil(player.message)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.isLoadingAudiobook)
+        XCTAssertEqual(deselections, 2)
+        XCTAssertFalse(output.active)
+    }
+
     func testNativeCachedSampleEndsAfterEightSecondsOfALongerClip() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

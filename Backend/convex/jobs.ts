@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { authorizeCatalog, contribute, contributionState, popularVoice, vote } from "./catalog";
 import { balance, hold, settle } from "./credits";
+import { voicesFor } from "./config";
 import { forgetEdition, indexEdition, related } from "./editions";
 import { cast, take } from "./schema";
 import type { Candidate, Script } from "./planning";
@@ -89,8 +90,16 @@ export const status = internalQuery({
     // purchase after a grant expires. Part IDs never grant access to the file.
     const recommendation = await ctx.db.query("narratorVotes").withIndex("by_owner_edition", q =>
       q.eq("owner", b.owner).eq("work", b.work).eq("language", b.language)).unique();
+    const styles = new Map(voicesFor(b.language).map(v => [v.voiceId, v.style]));
+    // Share display names only. The director's private notes can contain plot details.
+    const roles = catalogUnavailable ? [] : b.cast?.roles ?? [];
     return {
       id: b._id, state: b.state, shared: !!b.parent, narrator: b.narrator ?? null,
+      cast: roles.map(role => ({
+        id: role.roleId,
+        name: role.roleId === "narrator" ? "Narrator" : role.aliases[0] ?? role.roleId.replace(/[_-]/g, " "),
+        voice: styles.get(role.voiceId) ?? "Recorded voice",
+      })),
       error: b.error ?? null, total: b.total, completed: b.completed, credits: b.credits, used: b.used,
       recommended: !!b.narrator && recommendation?.voiceId === b.narrator,
       catalogUnavailable, contribution: await contributionState(ctx, b),

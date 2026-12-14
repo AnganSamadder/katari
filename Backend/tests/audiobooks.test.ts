@@ -176,6 +176,10 @@ test("one paid start, free replay without uploading prose, and a paid single-pas
   expect(await balance()).toBe(initial - price);
   const book = await finish(started);
   expect(book).toMatchObject({ state: "ready", completed: 2, used: price, narrator: "n", shared: false });
+  expect(book).toMatchObject({ cast: [
+    { id: "narrator", name: "Narrator", voice: "warm" },
+    { id: "mira", name: "Mira", voice: "dry" },
+  ] });
   expect(book.parts).toHaveLength(1);
   const firstFrames = [...original[0]].length * 240;
   expect(book.parts[0]).toMatchObject({ first: 0, starts: [0, firstFrames + 2400] });
@@ -281,7 +285,7 @@ test("a licensed master becomes free only for an entitled reader and revocation 
   await audio(shared.parts[0], reader);
   await t.mutation(internal.catalog.revoke, ticket);
   await denied("audio", { id: shared.parts[0].id }, reader);
-  expect(await call("status", { id: shared.id }, reader)).toMatchObject({ catalogUnavailable: true });
+  expect(await call("status", { id: shared.id }, reader)).toMatchObject({ catalogUnavailable: true, cast: [] });
   const { request, token } = entitled.order;
   expect(await (await post("receipt", { request, token }, reader)).json())
     .toMatchObject({ status: { id: shared.id, catalogUnavailable: true, used: 0 } });

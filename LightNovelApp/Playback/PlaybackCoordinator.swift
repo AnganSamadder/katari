@@ -14,8 +14,10 @@ final class BookPlaybackSession {
     }
 
     func setBookVoice(_ id: String?, for edition: Edition, store: LibraryStore) {
-        guard store.voice(in: edition) != id, store.setVoice(id, in: edition) else { return }
-        existingPlayer(for: edition)?.didApplyVoice(preferenceChanged: true)
+        let player = existingPlayer(for: edition)
+        let changed = store.voice(in: edition) != id
+        guard store.setVoice(id, in: edition), changed || player?.isUsingAudiobook == true else { return }
+        player?.didApplyVoice(preferenceChanged: changed)
     }
 
     func removeBook(_ edition: Edition, from store: LibraryStore) throws {
@@ -54,6 +56,8 @@ protocol PlaybackOutput: AnyObject {
 
 @MainActor @Observable
 final class PlaybackCoordinator {
+    typealias AudiobookLoader = @MainActor (Int) async throws -> PremiumGeneratedChapter?
+
     enum SleepTimer: Equatable {
         case minutes(Int, until: ContinuousClock.Instant)
         case chapterEnd(Int)
@@ -68,6 +72,12 @@ final class PlaybackCoordinator {
         let source: PreviewSource
         let resumeBook: Bool
     }
+
+    private var audiobookLoader: AudiobookLoader?
+    private var audiobookTask: Task<Void, Never>?
+    @ObservationIgnored var onDeselectAudiobook: (() -> Void)?
+    var isUsingAudiobook: Bool { audiobookLoader != nil }
+    var isLoadingAudiobook: Bool { audiobookTask != nil }
 
     private(set) var premiumChapter: PremiumGeneratedChapter? { didSet { system?.publish() } }
     private var clipIndex = 0
@@ -137,6 +147,11 @@ final class PlaybackCoordinator {
         if let preferredRate = UserDefaults.standard.object(forKey: "audio.rate") as? Double {
             setRate(preferredRate)
         }
+        let library = AudiobookLibrary.shared
+        onDeselectAudiobook = { library.deselect(edition) }
+        if let entry = library.selected(for: edition) {
+            restoreAudiobook(loader: library.loader(entry, edition: edition, api: AudiobookEnvironment.api))
+        }
     }
 
     static func compatibleVoices(language: String) -> [AVSpeechSynthesisVoice] {
@@ -154,8 +169,32 @@ final class PlaybackCoordinator {
         }
     }
 
+    func restoreAudiobook(loader: @escaping AudiobookLoader) {
+        if isPlaying || hasPreview { pause() }
+        premiumChapter = nil
+        audiobookLoader = loader
+        needsDeviceVoice = false
+        message = nil
+    }
+
+    func useAudiobook(loader: @escaping AudiobookLoader) {
+        restoreAudiobook(loader: loader)
+        play()
+    }
+
+    private func deselectAudiobook() {
+        guard isUsingAudiobook else { return }
+        audiobookLoader = nil
+        onDeselectAudiobook?()
+    }
+
+    func useDeviceNarration() {
+        didApplyVoice(preferenceChanged: false)
+    }
+
     func didApplyVoice(preferenceChanged: Bool) {
-        let replacingChapter = premiumChapter != nil
+        let replacingChapter = premiumChapter != nil || isUsingAudiobook
+        deselectAudiobook()
         premiumChapter = nil
         if preview != nil {
             needsDeviceVoice = false
@@ -183,6 +222,7 @@ final class PlaybackCoordinator {
         system = nil
         pause()
         premiumChapter = nil
+        audiobookLoader = nil
     }
 
     func play() {
@@ -191,12 +231,13 @@ final class PlaybackCoordinator {
         defer { if isPlaying { hasStartedNarration = true } }
         let replacingPreview = preview != nil
         if replacingPreview { stopOutput(deactivate: false) }
-        if let premiumChapter {
+        if premiumChapter != nil || isUsingAudiobook {
             guard replacingPreview || activateOutput() else { return }
             needsDeviceVoice = false
             message = nil
             isPlaying = true
-            startClip(premiumChapter)
+            if let premiumChapter { startClip(premiumChapter) }
+            else if let audiobookLoader { loadAudiobook(audiobookLoader) }
             return
         }
         guard let voiceID = selectVoice() else {
@@ -217,10 +258,32 @@ final class PlaybackCoordinator {
     func playPremiumChapter(_ chapter: PremiumGeneratedChapter) -> Bool {
         guard edition.id == chapter.editionID, let start = clipLocation(position, in: chapter), !expireSleep() else { return false }
         pause()
+        deselectAudiobook()
         (clipIndex, clipOffset) = start
         premiumChapter = chapter
         play()
         return isPlaying
+    }
+
+    private func loadAudiobook(_ loader: @escaping AudiobookLoader) {
+        // Keep transport controls active while loading. A cancelled loader may still return audio.
+        generation += 1
+        let token = generation
+        audiobookTask = Task { [weak self, position] in
+            guard !Task.isCancelled else { return }
+            let chapter = try? await loader(position)
+            guard let self, self.generation == token, !self.expireSleep() else { return }
+            self.audiobookTask = nil
+            guard let chapter, chapter.editionID == self.edition.id,
+                  let start = self.clipLocation(position, in: chapter) else {
+                self.pause()
+                self.message = "This passage is unavailable in the audiobook. Try again or choose a device voice."
+                return
+            }
+            (self.clipIndex, self.clipOffset) = start
+            self.premiumChapter = chapter
+            self.startClip(chapter)
+        }
     }
 
     private func clipLocation(_ passage: Int, in chapter: PremiumGeneratedChapter) -> (Int, Double)? {
@@ -247,7 +310,8 @@ final class PlaybackCoordinator {
             guard success, let last = clip.timings.last else {
                 self.pause()
                 self.premiumChapter = nil
-                self.message = "Chapter audio stopped. Play to continue with device voice."
+                self.message = self.isUsingAudiobook ? "Audiobook stopped. Play to try again."
+                    : "Chapter audio stopped. Play to continue with device voice."
                 return
             }
             let nextClip = self.clipIndex + 1
@@ -260,6 +324,11 @@ final class PlaybackCoordinator {
                 let next = last.passage + 1
                 if self.edition.passages.indices.contains(next) {
                     guard self.saveClipPosition(next, in: chapter) else { return }
+                    if let loader = self.audiobookLoader, self.sleepTimer != .chapterEnd(next) {
+                        self.premiumChapter = nil
+                        self.loadAudiobook(loader)
+                        return
+                    }
                     self.pause()
                     self.premiumChapter = nil
                     if self.sleepTimer == .chapterEnd(next) { self.clearSleep() } else { self.play() }
@@ -393,6 +462,8 @@ final class PlaybackCoordinator {
         if let chapter = premiumChapter, chapter.clips.indices.contains(clipIndex), let time = output.clipTime,
            time >= 0 && time < chapter.clips[clipIndex].duration { clipOffset = time }
         generation += 1
+        audiobookTask?.cancel()
+        audiobookTask = nil
         if preview != nil { preview = nil }
         activeVoiceID = nil
         isPlaying = false
@@ -463,7 +534,7 @@ final class PlaybackCoordinator {
     func setRate(_ value: Double) {
         guard let newRate = Self.boundedRate(value), newRate != rate else { return }
         rate = newRate
-        if isPlaying {
+        if isPlaying && !isLoadingAudiobook {
             pause()
             play()
         } else {

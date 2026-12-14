@@ -32,6 +32,7 @@ private struct LibraryRoot: View {
         }
         .tint(Color("ControlAccent"))
         .task { if store == nil && !openFailed { load() } }
+        .task { await AudiobookPurchases.observe() }
         .onPlaybackInterruption { playback.player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             if playback.player?.hasPreview == true { playback.player?.pause() }

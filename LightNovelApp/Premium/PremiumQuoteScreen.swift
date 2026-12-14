@@ -6,27 +6,39 @@ struct PremiumQuoteScreen: View {
     let player: PlaybackCoordinator?
     var didStartPlayback: () -> Void = {}
     @State private var job: Task<Void, Never>?
+    @State private var personalKey = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let managed = AudiobookEnvironment.api != nil || !AudiobookLibrary.shared.entries(for: edition).isEmpty
         NavigationStack {
             Group {
-                if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
+                if managed && !personalKey {
+                    AudiobookScreen(edition: edition, position: position, player: player, didStartPlayback: didStartPlayback,
+                                    api: AudiobookEnvironment.api, job: $job)
+                } else if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
                     ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
                         .defaultAppStorage(store)
                 } else {
                     Text("Premium voice connection is unavailable in this build.").padding()
                 }
             }
-            .navigationTitle("Premium voice")
+            .navigationTitle(managed && !personalKey ? "Audiobook" : "Premium voice")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if managed, PremiumEnvironment.connection != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(personalKey ? "Audiobook" : "Personal key") { personalKey.toggle() }
+                            .disabled(job != nil)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         job?.cancel()
                         player?.stopCachedPreview()
                         dismiss()
                     }
+                    .disabled(managed && !personalKey && job != nil)
                 }
             }
             .interactiveDismissDisabled(job != nil)
