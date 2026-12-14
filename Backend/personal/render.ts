@@ -12,7 +12,7 @@ import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production,
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { PlanError } from "./inference";
 import { ChatGPTAuthError } from "./chatgpt";
-import { flushBackup, matches, openArchive, restoreBackup, startTake, takeSchema } from "./archive";
+import { flushBackup, matches, openArchive, queueSaved, restoreBackup, startTake, takeSchema } from "./archive";
 
 // Only fingerprints, editorial decisions and verified audio persist. A stopped job
 // can resume without repeating its casting or completed speech requests.
@@ -151,6 +151,26 @@ export async function openLibrary(profile: string, book: Transcript) {
   };
 }
 type Library = Awaited<ReturnType<typeof openLibrary>>;
+
+export function savedSelection({ profile, production: { book }, state, persist, directory }: Library) {
+  const takes = state.takes.filter(t => !t.backup && t.editionID === book.editionID && t.clips.length);
+  return {
+    count: takes.reduce((total, t) => total + t.clips.length, 0),
+    async backUp() {
+      const archive = await openArchive(profile);
+      const voices = state.cast?.roles.map(({ roleId, voiceId }) => ({ roleId, voiceId })) ?? [];
+      for (const take of takes) {
+        for (const part of take.clips) await readAudio(directory, part);
+        queueSaved(archive, take, book, voices);
+      }
+      await persist();
+      for (const take of takes) {
+        if (!await flushBackup(archive, take, directory, persist))
+          throw new LocalError("Backups pending. Run archive-retry when connected.");
+      }
+    },
+  };
+}
 type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string; onPending?: (id: string) => void };
 type Script = Production["scenes"][number];
 

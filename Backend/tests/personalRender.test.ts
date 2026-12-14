@@ -193,6 +193,38 @@ it("discloses the archive before CLI approval and retries an interrupted backup 
   expect(send).toHaveBeenCalledTimes(3);
 });
 
+it("only an explicit approval backs up existing takes from the selected Mac edition", async () => {
+  const original = book(["First.", "Last."], [0, 1]);
+  vi.spyOn(books, "importBook").mockResolvedValue(original);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const library = await openLibrary(join(dir, "account-personal"), original);
+  await render(library, output, options);
+  const [take] = library.state.takes;
+  delete take.backup; // Previous Mac index format, without consent or model information.
+  library.state.takes.push({ ...take, editionID: sha("a different edition") });
+  await library.persist();
+  upload.mockClear();
+  synth.mockClear();
+  send.mockClear();
+  const args = ["archive-saved", "test.epub"];
+  await run(args, dir, async () => "");
+  expect(upload).not.toHaveBeenCalled();
+  const approval = vi.fn(async () => {
+    expect(log.mock.calls.flat().join("\n")).toContain("Katari’s operator");
+    return "BACK UP 2 SAVED CLIPS";
+  });
+  await run(args, dir, approval);
+  await run(args, dir, approval);
+  expect(approval).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledTimes(2);
+  const [a, b] = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(a).toMatchObject({ edition: original.editionID, index: 0, first: 2, count: 2, model: "unknown" });
+  expect(a.voices).toContainEqual({ roleId: "narrator", voiceId: "n" });
+  expect(b).toMatchObject({ creation: a.creation, index: 1, first: 3 });
+  expect(synth).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("lists a profile’s paginated backups and deletes just its selected backup, keeping local audio", async () => {
   vi.spyOn(books, "importBook").mockRejectedValue(new Error("no EPUB"));
   const log = vi.spyOn(console, "log").mockImplementation(() => {});

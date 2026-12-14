@@ -41,7 +41,7 @@ const header = z.strictObject({
   count: z.int().min(1).max(3000), index: z.int().nonnegative(),
   edition: sha, work: sha, language: z.string().max(32).regex(/^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$/),
   title: z.string().max(512).refine(t => !/[\uD800-\uDFFF]/u.test(t)),
-  model: z.union([selection.shape.model, z.enum(["eleven_flash_v2_5", "eleven_multilingual_v2"])]),
+  model: z.union([selection.shape.model, z.enum(["eleven_flash_v2_5", "eleven_multilingual_v2", "unknown"])]),
   first: z.int().nonnegative(), scalarOffset: z.int().nonnegative(), sha256: sha,
   request: sha.optional(),
   starts: z.array(z.number().nonnegative()).min(1).max(2000), duration: z.number().positive().max(3600),
@@ -67,7 +67,7 @@ function envelope(packet: ArrayBuffer) {
       h.starts.some((s, i) => s >= h.duration || (i > 0 && s <= h.starts[i - 1])) ||
       new Set(h.voices.map(r => r.roleId)).size !== h.voices.length) throw new ConvexError("invalid_input");
   if (h.source === "mac") {
-    if (h.request || !selection.shape.model.safeParse(h.model).success || h.scalarOffset !== 0 || h.starts[0] !== 0 ||
+    if (h.request || h.model.startsWith("eleven_") || h.scalarOffset !== 0 || h.starts[0] !== 0 ||
         audio.length <= 44 || audio.length > 10_000_000 || audio.length % 2 ||
         Math.abs(h.duration * 24_000 - (audio.length - 44) / 2) > 0.001) throw new ConvexError("invalid_input");
     const canonical = wavHeader(audio.length - 44);

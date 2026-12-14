@@ -11,7 +11,8 @@ const digest = selection.shape.work;
 const assignment = castSchema.shape.roles.element.pick({ roleId: true, voiceId: true });
 const backup = z.strictObject({
   origin: z.string(), owner: digest, creation: z.uuidv4(), signature: digest,
-  count: z.int().min(1).max(3000), language: selection.shape.language, model: selection.shape.model,
+  count: z.int().min(1).max(3000), language: selection.shape.language,
+  model: z.union([selection.shape.model, z.literal("unknown")]),
   title: z.string().max(512),
   // The unacknowledged suffix of clips. Cast assignments can change between parts.
   pending: z.array(z.strictObject({
@@ -118,6 +119,22 @@ export async function listBackups(profile: string) {
 
 export function matches(archive: Archive, take: Take) {
   return take.backup?.owner === archive.owner && take.backup.origin === archive.origin;
+}
+
+// Old indexes contain exact audio and timing but did not identify the director
+// model. Don't attribute them to the model currently selected for new work.
+export function queueSaved(archive: Archive, take: Take, book: Production["book"], voices: z.infer<typeof assignment>[]) {
+  if (take.backup || take.editionID !== book.editionID) throw new LocalError("The saved selection changed.");
+  let first = take.offset;
+  const pending = take.clips.map(clip => {
+    const entry = { first, voices };
+    first += clip.hashes.length;
+    return entry;
+  });
+  take.backup = backup.parse({
+    origin: archive.origin, owner: archive.owner, creation: randomUUID(), signature: sha("saved:" + take.editionID),
+    count: pending.length, language: book.language, model: "unknown", title: book.title, pending,
+  });
 }
 
 // The local index supplies the expected order, lengths and hashes. Never

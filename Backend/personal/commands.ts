@@ -14,6 +14,7 @@ export const usage = `Katari personal narration · Mac
   scripts/katari-voices render BOOK.epub --output VOICES.katariaudio
   scripts/katari-voices reconcile BOOK.epub     Review an interrupted request
   scripts/katari-voices archive-list            List this profile’s private backups
+  scripts/katari-voices archive-saved BOOK.epub Back up previously saved audio for this edition
   scripts/katari-voices archive-retry           Retry pending backups without generating audio
   scripts/katari-voices archive-restore UUID    Recover missing clips in a local recording
   scripts/katari-voices archive-delete UUID     Delete one backup and keep the local recording
@@ -31,7 +32,7 @@ Render asks for separate approval before sending book text. Sign-in never starts
 
 const command = z.strictObject({
   action: z.enum(["login", "status", "models", "voices", "logout", "estimate", "check", "render", "reconcile",
-    "archive-list", "archive-retry", "archive-restore", "archive-delete"]),
+    "archive-list", "archive-saved", "archive-retry", "archive-restore", "archive-delete"]),
   path: z.string().min(1).optional(), output: z.string().endsWith(".katariaudio").optional(),
   billing: z.enum(["chatgpt", "api"]).default("chatgpt"),
   profile: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/).toLowerCase().default("personal"),
@@ -57,7 +58,7 @@ export function parseCommand(args: string[]) {
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
     const backup = action === "archive-delete" || action === "archive-restore";
     if (backup) z.uuidv4().lowercase().parse(path);
-    if (positionals.length !== (book || backup ? 2 : 1) || !!values.output !== (action === "render") ||
+    if (positionals.length !== (book || backup || action === "archive-saved" ? 2 : 1) || !!values.output !== (action === "render") ||
         (!book && (values.scope || values.from || values.model)) || (result.scope === "book" && result.from) ||
         (values.json && action !== "estimate") ||
         (skipQuota && !["voices", "check"].includes(action)) ||

@@ -14,7 +14,7 @@ import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
 import { approvalText, billingFor, describe, parseCommand, requireVoiceBalance, usage } from "./commands";
 import { measure } from "./estimate";
 import { connectDirector, listModels, PlanError } from "./inference";
-import { openLibrary, render, updateBackups } from "./render";
+import { openLibrary, render, savedSelection, updateBackups } from "./render";
 import { exclusive, privateDirectory } from "./storage";
 import { checkRoster } from "./voices";
 
@@ -101,6 +101,17 @@ export async function run(args: string[], root: string, prompt = answer) {
   }
   const book = await importBook(cmd.path!, cmd);
   const library = await openLibrary(directory, book);
+  if (cmd.action === "archive-saved") {
+    const saved = savedSelection(library);
+    if (!saved.count) return console.log("No unqueued recordings for this edition. Use archive-retry for pending backups.");
+    console.log(`This backs up all ${saved.count} previously saved clips of this EPUB edition without calling the AI providers.`);
+    console.log(`You and Katari’s operator can access the audio, title, language, cast IDs, timing and fingerprints at ${archiveOrigin()}.`);
+    console.log("Confirm you have permission to store this material. Backup gives no permission to share it with other readers.");
+    const phrase = `BACK UP ${saved.count} SAVED ${saved.count === 1 ? "CLIP" : "CLIPS"}`;
+    if (await prompt(`Type ${phrase} to proceed or press Return to cancel · `) !== phrase) return console.log("Cancelled.");
+    await saved.backUp();
+    return console.log("Saved recordings backed up.");
+  }
   if (cmd.action === "reconcile") {
     if (!library.pending) return console.log("No interrupted request for this work.");
     console.log(`An earlier ${library.pending} request may have counted. Check OpenAI and ElevenLabs usage before allowing a retry.`);

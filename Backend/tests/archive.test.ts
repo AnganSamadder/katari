@@ -91,6 +91,11 @@ test("only the same owner can recover a chapter by its exact personal narration 
   expect(await json("archiveMatch", query)).toEqual({ clips: [] });
 });
 
+test("a historical Mac recording can lack the original director model", async () => {
+  await json("archive", pack({ ...part, model: "unknown" }));
+  expect((await t.query(internal.archive.list, { source: "mac" })).items[0].model).toBe("unknown");
+});
+
 test("out-of-order iPhone clips, duplicates and lost replies never replace an accepted take", async () => {
   const audio = Uint8Array.of(0xff, 0xfb, 0x90, 0x00, ...new Uint8Array(413));
   const phone = { ...part, source: "iphone", index: 1, model: "eleven_flash_v2_5",
