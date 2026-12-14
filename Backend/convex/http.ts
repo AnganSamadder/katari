@@ -146,6 +146,13 @@ async function handle(ctx: ActionCtx, route: string, owner: string, body: unknow
       const { cursor } = parse(z.strictObject({ cursor: z.string().max(4096).nullable() }), body);
       return await ctx.runQuery(internal.localArchive.mine, { owner, cursor });
     }
+    case "archiveHistory": {
+      const chapter = parse(z.strictObject({
+        edition: selection.shape.work, model: z.enum(["eleven_flash_v2_5", "eleven_multilingual_v2"]),
+        voice: z.string().regex(/^[a-zA-Z0-9]{1,64}$/), first: z.int().nonnegative(), end: z.int().positive(),
+      }).refine(x => x.end > x.first && x.end - x.first <= 14_400), body);
+      return await ctx.runQuery(internal.localArchive.history, { owner, ...chapter });
+    }
     case "archiveMatch": {
       const { requests } = parse(z.strictObject({ requests: z.array(selection.shape.work).min(1).max(12) }), body);
       return await ctx.runQuery(internal.localArchive.match, { owner, requests });

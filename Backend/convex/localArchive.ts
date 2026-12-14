@@ -23,7 +23,8 @@ export const localArchiveTables = {
     first: v.optional(v.number()), voice: v.optional(v.string()),
     consent: v.literal("private-archive-v1"),
   }).index("by_owner_creation", ["owner", "creation"]).index("by_owner", ["owner"])
-    .index("by_source", ["source"]),
+    .index("by_source", ["source"])
+    .index("by_chapter", ["owner", "edition", "model", "voice", "first"]),
   recordingParts: defineTable({
     recording: v.id("recordings"), index: v.number(), first: v.number(), scalarOffset: v.number(),
     hashes: v.array(v.string()), starts: v.array(v.number()), duration: v.number(),
@@ -175,6 +176,34 @@ export const mine = internalQuery({
         ({ creation, source, title, count, saved, updated, first, model, voice })),
       next: page.isDone ? null : page.continueCursor,
     };
+  },
+});
+
+// Older readers sometimes split the same chapter around an excerpt. Give a
+// fresh phone a bounded set of its own request hashes to try against its EPUB.
+// History alone never grants playback or establishes a text match.
+export const history = internalQuery({
+  args: { ...account, edition: v.string(), model: v.string(), voice: v.string(), first: v.number(), end: v.number() },
+  returns: v.object({ requests: v.array(v.string()) }),
+  handler: async (ctx, { owner, edition, model, voice, first, end }) => {
+    const books = await ctx.db.query("recordings").withIndex("by_chapter", q =>
+      q.eq("owner", owner).eq("edition", edition).eq("model", model).eq("voice", voice)
+        .gte("first", first).lt("first", end)).order("desc").take(12);
+    const requests = new Set<string>();
+    let remaining = 24;
+    for (const book of books) {
+      if (book.source !== "iphone") continue;
+      const parts = await ctx.db.query("recordingParts").withIndex("by_recording_index", q =>
+        q.eq("recording", book._id)).take(Math.min(12, remaining));
+      for (const p of parts) {
+        if (p.first >= first && p.first < end && p.replayKey?.startsWith(owner + ":")) {
+          requests.add(p.replayKey.slice(owner.length + 1));
+        }
+      }
+      remaining -= parts.length;
+      if (!remaining) break;
+    }
+    return { requests: [...requests] };
   },
 });
 

@@ -74,6 +74,15 @@ test("only the same owner can recover a chapter by its exact personal narration 
   const phone = { ...part, source: "iphone", model: "eleven_flash_v2_5", request, count: 1,
     duration: 0.026, scalarOffset: 6, sha256: hash(audio) };
   await json("archive", pack(phone, audio));
+  const chapter = { edition: phone.edition, voice: phone.voices[0].voiceId, model: phone.model, first: 5, end: 9 };
+  expect(await json("archiveHistory", chapter)).toEqual({ requests: [request] });
+  for (const mismatch of [{ first: 6 }, { end: 5, first: 2 }, { edition: hash("other") },
+    { voice: "other" }, { model: "eleven_multilingual_v2" }]) {
+    expect(await json("archiveHistory", { ...chapter, ...mismatch })).toEqual({ requests: [] });
+  }
+  expect(await json("archiveHistory", chapter, beta)).toEqual({ requests: [] });
+  expect((await post("archiveHistory", { ...chapter, owner: hash(alpha) }, beta)).status).toBe(400);
+  expect((await post("archiveHistory", { ...chapter, end: 4 })).status).toBe(400);
   const query = { requests: [request, hash("not a match")] };
   expect(await json("archiveMatch", query, beta)).toEqual({ clips: [] });
   expect((await post("archiveMatch", { ...query, owner: hash(alpha) }, beta)).status).toBe(400);
@@ -89,6 +98,7 @@ test("only the same owner can recover a chapter by its exact personal narration 
   expect(new Uint8Array(await result.arrayBuffer())).toEqual(audio);
   await json("archiveDelete", creation);
   expect(await json("archiveMatch", query)).toEqual({ clips: [] });
+  expect(await json("archiveHistory", chapter)).toEqual({ requests: [] });
 });
 
 test("a historical Mac recording can lack the original director model", async () => {
