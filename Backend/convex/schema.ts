@@ -37,6 +37,7 @@ export default defineSchema({
     owner: v.string(), work: v.string(), language: v.string(), state,
     request: v.string(), token: v.string(), model: v.string(), config: v.string(),
     title: v.optional(v.string()), selection: v.optional(v.string()),
+    archiveConsent: v.optional(v.literal("private-archive-v1")),
     landmarks: v.optional(v.array(v.string())), related: v.optional(v.array(v.id("books"))),
     parent: v.optional(v.id("books")), cast: v.optional(cast), narrator: v.optional(v.string()),
     total: v.number(), completed: v.number(), credits: v.number(), used: v.number(),

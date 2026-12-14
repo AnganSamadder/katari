@@ -92,6 +92,7 @@ struct AudiobookAPI: Sendable {
         var token: String?
         var request: String?
         var approved: Bool?
+        var archiveConsent: String?
         var maxCredits: Int?
         var title: String?
         var texts: [String]?
@@ -122,6 +123,7 @@ struct AudiobookAPI: Sendable {
         body.approved = true
         body.maxCredits = quote.credits
         if quote.credits > 0 {
+            body.archiveConsent = "private-archive-v1"
             var title = String(selection.title.prefix(512))
             while title.utf16.count > 512 { title.removeLast() }
             body.title = title

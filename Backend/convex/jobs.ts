@@ -200,6 +200,7 @@ export const enqueue = internalMutation({
   args: {
     ...identity, ...requestKey, model: v.string(), config: v.string(),
     title: v.optional(v.string()), selection: v.string(),
+    archiveConsent: v.optional(v.literal("private-archive-v1")),
     landmarks: v.array(v.string()), related: v.array(v.id("books")),
     total: v.number(), credits: v.number(), parent: v.optional(v.id("books")),
     cast: v.optional(cast), narrator: v.optional(v.string()),

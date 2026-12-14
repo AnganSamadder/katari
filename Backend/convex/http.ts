@@ -130,7 +130,8 @@ async function start(ctx: ActionCtx, owner: string, input: Order) {
   }
   return await ctx.runMutation(internal.jobs.enqueue, {
     owner, request, token, work, language, model, total: quote.total, credits, latest, config,
-    title: verified.title,
+    // Earlier clients approved casting with a title but did not disclose keeping it.
+    title: verified.archiveConsent ? verified.title : undefined, archiveConsent: verified.archiveConsent,
     selection: await digest(JSON.stringify(["katari-selection-v1", language, input.chapters, input.passages.map(p => p.hash)])),
     narrator: result.narrator, parent: result.parent, cast: result.cast, pages, landmarks: keys, related: alternatives,
   });

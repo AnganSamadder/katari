@@ -165,7 +165,7 @@ struct AudiobookScreen: View {
             Text(entries.isEmpty ? "Listen with a cast" : "Prepare another selection")
         } footer: {
             if estimate == nil {
-                Text("Look for a matching recording first. Katari sends fingerprints of the book and passages, their lengths and language. These can identify a book. No book text goes to an AI service during this check.")
+                Text("Check your recordings for a match. Katari sends fingerprints of the book and passages, their lengths and language. These can identify a book. No book text goes to an AI service during this check.")
             }
         }
     }
@@ -202,7 +202,7 @@ struct AudiobookScreen: View {
                             Button("Cancel", role: .cancel) {}
                             Button("Approve \(quote.credits.formatted()) credits") { submit(estimate, api: api) }
                         } message: {
-                            Text("I have permission to send this selection for AI narration and save the recording. Katari sends the title and text to OpenAI for casting, and speech with nearby context to ElevenLabs. Katari saves the cast and audio privately. Only completed new passages cost credits.")
+                            Text("I have permission to send this selection for AI narration and save the recording. Katari sends the title and text to OpenAI for casting, and speech with nearby context to ElevenLabs. You and Katari’s operator can access the title, cast, timing and audio in private storage. Other readers can’t. Only completed new passages cost credits.")
                         }
                 }
             }

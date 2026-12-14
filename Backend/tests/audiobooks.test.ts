@@ -143,7 +143,7 @@ async function prepare(texts = original, secret = key, chapters = [0], language 
   const quote = await call("quote", input, secret);
   const order = {
     ...input, token: quote.token, request: randomUUID(), approved: true, maxCredits: quote.credits,
-    ...(quote.credits && { title: "The Lantern", texts: quote.uploads.map(i => texts[i]) }),
+    ...(quote.credits && { title: "The Lantern", texts: quote.uploads.map(i => texts[i]), archiveConsent: "private-archive-v1" }),
   };
   return { quote, order };
 }
@@ -657,6 +657,19 @@ test("a contextual reply at the chapter break stays free when chapters are combi
   for (const chapter of [one, two]) await finish(await call("start", (await prepare(chapter)).order));
   const { quote } = await prepare([...one, ...two], key, [0, 2]);
   expect(quote).toMatchObject({ credits: 0, reused: 3, uploads: [] });
+});
+
+test("a managed client without the new approval can recover an order without retaining its title", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { archiveConsent, ...legacy } = order;
+  expect(archiveConsent).toBe("private-archive-v1");
+  expect(await denied("start", { ...legacy, archiveConsent: "allow-sharing" })).toBe("invalid_input");
+  const first = await finish(await call("start", legacy));
+  expect((await call("start", order)).id).toBe(first.id);
+  const result = await t.query(internal.archive.inspect, { id: first.id });
+  expect(result.recording.title).toBeNull();
+  expect(result.parts).toHaveLength(1);
 });
 
 test("the operator sees managed paid and reused audio, never secrets or the original script", async () => {
