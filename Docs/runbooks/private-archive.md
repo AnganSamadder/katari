@@ -10,7 +10,11 @@ Katari keeps a private copy of new AI narration in Convex. The Mac and iPhone st
 
 An estimate, a replay, an offline re-export, a previously imported recording and on-device speech do not start uploads. To include earlier personal recordings, explicitly approve **Back up saved clips** for the chapter on iPhone or run `scripts/katari-voices archive-saved BOOK.epub` for that edition on the Mac. Clearing a download or removing a book from the Shelf leaves its backup intact.
 
-To recover iPhone audio, open the same EPUB and chapter with the original voice and model selected. Choose **Restore my backed-up clips** in **Premium voice**. The phone sends the fingerprints of missing requests to Katari and checks the returned audio, passage hashes and timings before playback. You can save a recovered chapter for offline listening with the usual storage approval. On the Mac, use `archive-restore UUID` with the original local recording index. Neither operation contacts the AI providers.
+To recover iPhone audio, open the same EPUB and chapter with the original voice and model selected. Choose **Restore my backed-up clips** in **Premium voice**. The phone sends the fingerprints of missing requests to Katari and checks the returned audio, passage hashes and timings before playback. If an older version split the chapter differently, the phone uses the edition fingerprint, passage range, model and voice to look up earlier requests on that account. It uses an alternate split only when it can verify the entire chapter. You can save a recovered chapter for offline listening with the usual storage approval.
+
+On the Mac, use `archive-restore UUID` with the original local recording index. Neither recovery path contacts the AI providers.
+
+The first time an iPhone build connects to a service, Katari moves a local library containing only verified Mac imports into the new service’s empty storage location on the phone. This does not upload the imports. If the destination already exists or the index is damaged, Katari leaves the earlier library untouched. Keep the original `.katariaudio` files for reimport.
 
 ## Configure a development deployment
 
@@ -56,7 +60,9 @@ Local uploads use `recordings` and `recordingParts`. They contain the audio, tit
 
 New local recording checks the service before spending. If a connection drops after recording starts, keep the device files. The iPhone retries when active and offers **Retry backups and refresh**. The Mac reports pending IDs and supports `archive-retry`. Resolve a disabled deployment or wait for the next UTC day if the allowance is exhausted. No client can recover a provider response that never arrived or a pending file lost before upload. Check provider usage before retrying an interrupted generation.
 
-Deleting a local backup removes reader access immediately. Convex clears the stored files in batches and retains the owner digest and creation ID in `removedRecordings` to reject late uploads. A managed file stays while another order references it. A deletion cannot recall an exported file.
+On iPhone, **Private backups** also lists recordings awaiting their first upload. Cancelling a pending backup stops retries on that phone and queues its deletion even if the phone is offline. If a copy already reached Convex, it remains there until the service confirms removal. Open the app when connected to finish pending deletions.
+
+Once the service accepts a deletion, the reader loses access immediately. Convex clears the stored files in batches and retains the owner digest and creation ID in `removedRecordings` to reject late uploads. A managed file stays while another order references it. A deletion cannot recall an exported file.
 
 ## Transfers stay blocked
 

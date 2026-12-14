@@ -196,7 +196,7 @@ final class ElevenLabsNarrationTests: XCTestCase {
         let chapter = try await generate()
         XCTAssertEqual(chapter.clips.count, 1)
         await archive.retry()
-        let queued = try await archive.pendingCount()
+        let queued = try await archive.queue().pendingCount
         XCTAssertEqual(queued, 1)
         let first = await service.uploads.first
         let payload = try XCTUnwrap(first)
@@ -206,9 +206,9 @@ final class ElevenLabsNarrationTests: XCTestCase {
         let spent = try Data(contentsOf: ledger)
         await service.setMode(.accepted)
         await archive.retry()
-        let pending = try await archive.pendingCount()
+        let pending = try await archive.queue().pendingCount
         XCTAssertEqual(pending, 0)
-        let restored = try await archive.restore(quote)
+        let restored = try await archive.restoreChapter(quote, edition: edition).clips
         XCTAssertEqual(restored.map(\.requestID), quote.requestIDs)
         let file = try XCTUnwrap(restored.first)
         XCTAssertEqual(try Data(contentsOf: file.clip.url), NarrationFixtureAudio.wave())
@@ -222,20 +222,31 @@ final class ElevenLabsNarrationTests: XCTestCase {
         let older = ArchiveFixture(.accepted)
         let migration = PremiumArchive(service: older, root: root.appending(path: "migration"))
         let files = try await newSession.verifiedClips(for: estimate)
-        let added = try await migration.backUpSaved(estimate, edition: edition, files: files)
-        XCTAssertEqual(added, 1)
+        // A different damaged envelope must not block this chapter's backup.
+        let foreign = try await migration.begin(quote: quote, edition: edition)
+        await older.setMode(.offline)
+        try await foreign.enqueue(chunk: quote.chunks[0], audio: Data([1, 2, 3, 4]), duration: 1, starts: [0])
         await migration.retry()
-        let alreadySaved = try await migration.backUpSaved(estimate, edition: edition, files: files)
+        let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root.appending(path: "migration"),
+                                                                          includingPropertiesForKeys: nil).first)
+        let damaged = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        try Data([0]).write(to: damaged)
+        let clean = ArchiveFixture(.accepted)
+        let fresh = PremiumArchive(service: clean, root: root.appending(path: "migration"))
+        let added = try await fresh.backUpSaved(estimate, edition: edition, files: files)
+        XCTAssertEqual(added, 1)
+        await fresh.retry()
+        let alreadySaved = try await fresh.backUpSaved(estimate, edition: edition, files: files)
         XCTAssertEqual(alreadySaved, 0)
-        let savedUploads = await older.uploads
+        let savedUploads = await clean.uploads
         XCTAssertEqual(savedUploads.count, 1)
         XCTAssertEqual(try ArchiveFixture.split(XCTUnwrap(savedUploads.first)).audio, NarrationFixtureAudio.wave())
         let other = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Other", model: .flash)
-        let unrelated = try await archive.restore(other)
+        let unrelated = try await archive.restoreChapter(other, edition: edition).clips
         XCTAssertTrue(unrelated.isEmpty)
         for mode in [ArchiveFixture.Mode.wrongEdition, .corrupted] {
             await service.setMode(mode)
-            do { _ = try await archive.restore(quote); XCTFail("Restored a mismatched clip") }
+            do { _ = try await archive.restoreChapter(quote, edition: edition); XCTFail("Restored a mismatched clip") }
             catch AudiobookServiceError.invalidResponse {}
         }
         XCTAssertEqual(started, 1)

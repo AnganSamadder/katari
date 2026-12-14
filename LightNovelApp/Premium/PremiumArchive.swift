@@ -1,7 +1,7 @@
 import Foundation
 
-enum PremiumArchiveError: Error {
-    case unavailable, storage
+enum PremiumArchiveError: Error, Equatable {
+    case unavailable, storage, deletionPending
 }
 
 /// A pending file is the exact request body. Replaying it never needs an EPUB, a provider key or a narration request.
@@ -104,6 +104,7 @@ actor PremiumArchive {
         body.append(audio)
 
         let folder = try directory(creation.owner)
+        guard !FileManager.default.fileExists(atPath: folder.appending(path: creation.id + ".delete").path) else { return }
         let file = folder.appending(path: "\(creation.id).\(index).\(checksum(body, folder: folder))")
         try body.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         startRetry()
@@ -119,8 +120,34 @@ actor PremiumArchive {
                                                     options: .skipsHiddenFiles).sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    func pendingCount() throws -> Int {
-        try pending(service.accountID()).count
+    struct Queue: Sendable {
+        struct Entry: Identifiable, Sendable {
+            let id, title: String
+            let first: Int?
+            let count: Int
+        }
+        let owner: String
+        let items: [Entry]
+        let deletions: Int
+        var pendingCount: Int { items.reduce(0) { $0 + $1.count } }
+    }
+
+    // Display local creations even when the very first upload never reached Convex.
+    func queue() throws -> Queue {
+        let owner = try service.accountID()
+        let groups = Dictionary(grouping: try pending(owner)) { String($0.lastPathComponent.prefix(36)) }
+        var items: [Queue.Entry] = []
+        var deletions = 0
+        for (id, files) in groups where UUID(uuidString: id)?.uuidString.lowercased() == id {
+            if files.contains(where: { $0.pathExtension == "delete" }) {
+                deletions += 1
+                continue
+            }
+            let header = files.lazy.compactMap { try? self.envelope($0).header }.first
+            items.append(.init(id: id, title: header?.title ?? "Unreadable backup \(id.prefix(8))",
+                               first: header?.first, count: files.count))
+        }
+        return Queue(owner: owner, items: items.sorted { $0.id < $1.id }, deletions: deletions)
     }
 
     func retry() async {
@@ -145,6 +172,12 @@ actor PremiumArchive {
             for file in remaining {
                 attempted.insert(file)
                 do {
+                    if file.pathExtension == "delete" {
+                        try await finishDelete(file, owner: owner)
+                        continue
+                    }
+                    let marker = file.deletingLastPathComponent().appending(path: file.lastPathComponent.prefix(36) + ".delete")
+                    if FileManager.default.fileExists(atPath: marker.path) { continue }
                     try await upload(file, owner: owner)
                     try FileManager.default.removeItem(at: file)
                 } catch AudiobookServiceError.service("archive_deleted") {
@@ -157,12 +190,7 @@ actor PremiumArchive {
         }
     }
 
-    private func upload(_ file: URL, owner: String) async throws {
-        struct Receipt: Decodable {
-            let archived: Bool
-            let sha256, creation: String
-            let index: Int
-        }
+    private func envelope(_ file: URL) throws -> (body: Data, header: Header) {
         let fields = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard fields.isRegularFile == true, fields.isSymbolicLink == false, let size = fields.fileSize,
               (5...8_262_148).contains(size), file.resolvingSymlinksInPath().path == file.path else {
@@ -175,6 +203,16 @@ actor PremiumArchive {
         let header = try JSONDecoder().decode(Header.self, from: body[4..<end])
         let digest = checksum(body, folder: file.deletingLastPathComponent())
         guard file.lastPathComponent == "\(header.creation).\(header.index).\(digest)" else { throw PremiumArchiveError.storage }
+        return (body, header)
+    }
+
+    private func upload(_ file: URL, owner: String) async throws {
+        struct Receipt: Decodable {
+            let archived: Bool
+            let sha256, creation: String
+            let index: Int
+        }
+        let (body, header) = try envelope(file)
         let response = try await service.request("archive", body: body, owner: owner)
         let receipt = try JSONDecoder().decode(Receipt.self, from: response)
         guard receipt.archived, receipt.sha256 == header.sha256, receipt.creation == header.creation,
@@ -203,11 +241,12 @@ actor PremiumArchive {
         let cached = quote.chunks.indices.filter { quote.cachedRequestIDs.contains(ids[$0]) }
         guard !cached.isEmpty, quote.editionID == edition.id, cached.allSatisfy({ files[ids[$0]] != nil })
         else { throw PremiumArchiveError.unavailable }
-        await retry()
-        guard try pending(owner).isEmpty else { throw PremiumArchiveError.unavailable }
+        let queued = try pending(owner).compactMap { try? envelope($0).header }
         let known = try await matches(cached.map { ids[$0] }, owner: owner)
         let selected = cached.filter { i in
-            !known.contains { $0.request == ids[i] && $0.sha256 == files[ids[i]]?.clip.sha256 }
+            let digest = files[ids[i]]?.clip.sha256
+            return !known.contains { $0.request == ids[i] && $0.sha256 == digest }
+                && !queued.contains { $0.request == ids[i] && $0.sha256 == digest }
         }
         guard !selected.isEmpty else { return 0 }
         let creation = try await begin(quote: quote, edition: edition, indices: selected)
@@ -223,13 +262,37 @@ actor PremiumArchive {
     }
 
     /// Only an explicit reader action sends these request fingerprints. No text or provider key is needed.
-    func restore(_ quote: PremiumChapterQuote) async throws -> [PremiumStoredClip] {
+    func restoreChapter(_ quote: PremiumChapterQuote, edition: Edition) async throws -> (clips: [PremiumStoredClip], requested: Int) {
+        struct Lookup: Encodable {
+            let edition, voice, model: String
+            let first, end: Int
+        }
+        struct History: Decodable { let requests: Set<String> }
+        guard quote.editionID == edition.id else { throw PremiumArchiveError.unavailable }
+        let owner = try service.accountID()
+        if quote.missingIndices.isEmpty { return ([], 0) }
+        let ids = quote.requestIDs
+        let exact = try await matches(quote.missingIndices.map { ids[$0] }, owner: owner)
+        if exact.count < quote.missingIndices.count {
+            let lookup = Lookup(edition: edition.id, voice: quote.voice, model: quote.model.rawValue,
+                                first: quote.passages.lowerBound, end: quote.passages.upperBound)
+            let data = try await service.request("archiveHistory", body: JSONEncoder().encode(lookup), owner: owner)
+            let keys = try JSONDecoder().decode(History.self, from: data).requests
+            if let old = try await quote.historicalLayout(in: edition, requests: keys.union(quote.cachedRequestIDs)) {
+                let ids = old.quote.requestIDs
+                let hits = try await matches(old.quote.missingIndices.map { ids[$0] }, owner: owner)
+                if hits.count == old.quote.missingIndices.count {
+                    return (try await restore(old.quote, matches: hits, owner: owner), hits.count)
+                }
+            }
+        }
+        return (try await restore(quote, matches: exact, owner: owner), quote.missingIndices.count)
+    }
+
+    private func restore(_ quote: PremiumChapterQuote, matches: [Match], owner: String) async throws -> [PremiumStoredClip] {
         struct Fetch: Encodable { let creation: String; let index: Int }
         let ids = quote.requestIDs
         let missing = quote.missingIndices
-        guard !missing.isEmpty else { return [] }
-        let owner = try service.accountID()
-        let matches = try await matches(missing.map { ids[$0] }, owner: owner)
         var files: [PremiumStoredClip] = []
         var received = Set<String>()
         for match in matches {
@@ -287,14 +350,29 @@ actor PremiumArchive {
         return Page(owner: owner, items: result.items, next: result.next)
     }
 
-    func delete(_ item: Item, owner: String) async throws {
-        let body = try JSONEncoder().encode(["creation": item.creation])
+    func delete(_ creation: String, owner: String) async throws {
+        guard UUID(uuidString: creation)?.uuidString.lowercased() == creation, try service.accountID() == owner else {
+            throw PremiumArchiveError.unavailable
+        }
+        // Persist the cancellation before touching the network. A lost upload
+        // receipt can mean a server copy exists even when the list was empty.
+        let marker = try directory(owner).appending(path: creation + ".delete")
+        try Data().write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        do { try await finishDelete(marker, owner: owner) }
+        catch { throw PremiumArchiveError.deletionPending }
+    }
+
+    private func finishDelete(_ marker: URL, owner: String) async throws {
+        let creation = marker.deletingPathExtension().lastPathComponent
+        guard UUID(uuidString: creation)?.uuidString.lowercased() == creation else { throw PremiumArchiveError.storage }
+        for file in try pending(owner) where file.lastPathComponent != marker.lastPathComponent && file.lastPathComponent.hasPrefix(creation + ".") {
+            try FileManager.default.removeItem(at: file)
+        }
+        let body = try JSONEncoder().encode(["creation": creation])
         let response = try await service.request("archiveDelete", body: body, owner: owner)
         guard try JSONDecoder().decode([String: String].self, from: response).isEmpty else {
             throw AudiobookServiceError.invalidResponse
         }
-        for file in try pending(owner) where file.lastPathComponent.hasPrefix(item.creation + ".") {
-            try FileManager.default.removeItem(at: file)
-        }
+        try? FileManager.default.removeItem(at: marker)
     }
 }

@@ -360,7 +360,7 @@ private struct ChapterEstimate: View {
                 try Task.checkCancellation()
                 let added = try await archive.backUpSaved(quote, edition: edition, files: files)
                 try Task.checkCancellation()
-                recoveryMessage = added == 0 ? "These clips are already backed up." : "Backup queued. Check Private backups in Settings for progress."
+                recoveryMessage = added == 0 ? "These clips are already backed up or waiting to upload." : "Backup queued. Check Private backups in Settings for progress."
             } catch {
                 if !Task.isCancelled { recoveryMessage = "Couldn’t queue all clips. Check Private backups in Settings and try again." }
             }
@@ -375,7 +375,7 @@ private struct ChapterEstimate: View {
         job = Task { @MainActor in
             defer { job = nil; restoring = false }
             do {
-                let clips = try await archive.restore(quote)
+                let (clips, requested) = try await archive.restoreChapter(quote, edition: edition)
                 try Task.checkCancellation()
                 guard quote.editionID == edition.id, quote.passages.contains(position),
                       voice == quote.voice, model == quote.model else { return }
@@ -384,10 +384,10 @@ private struct ChapterEstimate: View {
                     return
                 }
                 for clip in clips { connection.sessionAudio.remember(clip) }
-                if clips.count == quote.missingIndices.count {
+                if clips.count == requested {
                     status = "Chapter restored from your private backups."
                 } else {
-                    recoveryMessage = "Restored \(clips.count) of \(quote.missingIndices.count) missing clips."
+                    recoveryMessage = "Restored \(clips.count) of \(requested) missing clips."
                 }
             } catch {
                 if !Task.isCancelled { recoveryMessage = "Couldn’t verify your backups. Check your connection and try again." }

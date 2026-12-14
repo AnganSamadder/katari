@@ -179,11 +179,15 @@ private struct ProviderVoiceSettings: View {
 }
 
 private struct PremiumArchiveScreen: View {
+    private struct Selection {
+        let owner, creation, title: String
+    }
+
     let archive: PremiumArchive
     @Environment(\.scenePhase) private var scenePhase
-    @State private var pending: Int?
+    @State private var queue: PremiumArchive.Queue?
     @State private var page: PremiumArchive.Page?
-    @State private var selected: PremiumArchive.Item?
+    @State private var selected: Selection?
     @State private var confirming = false
     @State private var busy = false
     @State private var error: String?
@@ -191,8 +195,11 @@ private struct PremiumArchiveScreen: View {
     var body: some View {
         List {
             Section {
-                if let pending {
-                    Text(pending == 0 ? "No clips waiting on this device." : "Clips waiting on this device: \(pending)")
+                if let queue {
+                    Text(queue.pendingCount == 0 ? "No clips waiting on this device." : "Pending clips on this device · \(queue.pendingCount)")
+                    if queue.deletions > 0 {
+                        Text("Waiting for Katari to confirm deletion.")
+                    }
                 }
                 if busy { ProgressView("Checking backups") }
                 if let error { Text(error) }
@@ -200,6 +207,30 @@ private struct PremiumArchiveScreen: View {
                     .disabled(busy)
             } footer: {
                 Text("Retries use the saved audio and cost no credits. You and Katari’s operator can access your backups in Convex.")
+            }
+            if let queue {
+                let unsent = queue.items.filter { item in
+                    page?.owner != queue.owner || page?.items.contains { $0.creation == item.id } != true
+                }
+                if !unsent.isEmpty {
+                    Section("Waiting to upload") {
+                        ForEach(unsent) { item in
+                            Button(role: .destructive) {
+                                selected = Selection(owner: queue.owner, creation: item.id, title: item.title)
+                                confirming = true
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Label("Cancel backup of \(item.title)", systemImage: "xmark.circle")
+                                    if let first = item.first, (0..<Int.max).contains(first) {
+                                        Text("From passage \(first + 1)").font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .disabled(busy)
+                    .privacySensitive()
+                }
             }
             if let page {
                 Section("Your backups") {
@@ -220,7 +251,7 @@ private struct PremiumArchiveScreen: View {
                             }
                             Spacer()
                             Button(role: .destructive) {
-                                selected = item
+                                selected = Selection(owner: page.owner, creation: item.creation, title: item.title)
                                 confirming = true
                             } label: {
                                 Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
@@ -235,31 +266,35 @@ private struct PremiumArchiveScreen: View {
                 }
                 .disabled(busy)
                 .privacySensitive()
-                .alert("Delete this backup?", isPresented: $confirming, presenting: selected) { item in
-                    Button("Cancel", role: .cancel) {}
-                    Button("Delete backup", role: .destructive) {
-                        Task {
-                            busy = true
-                            do {
-                                try await archive.delete(item, owner: page.owner)
-                                await load()
-                            } catch {
-                                self.error = "Couldn’t confirm deletion. Refresh backups to check."
-                                busy = false
-                            }
-                        }
-                    }
-                } message: { item in
-                    Text("Delete the backup of \(item.title) and cancel its pending uploads? Downloads on this device are kept.")
-                }
             }
         }
         .navigationTitle("Private backups")
+        .alert("Delete this backup?", isPresented: $confirming, presenting: selected) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete backup", role: .destructive) { Task { await remove(item) } }
+        } message: { item in
+            Text("Delete the backup of \(item.title) and cancel its pending uploads? Downloads on this device are kept.")
+        }
         .task(id: scenePhase) {
             page = nil
+            queue = nil
             selected = nil
             confirming = false
             if scenePhase == .active { await load() }
+        }
+    }
+
+    private func remove(_ item: Selection) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await archive.delete(item.creation, owner: item.owner)
+            await load()
+        } catch PremiumArchiveError.deletionPending {
+            queue = try? await archive.queue()
+            self.error = "Uploads cancelled. Katari will retry deletion when you’re connected."
+        } catch {
+            self.error = "Couldn’t confirm deletion. Refresh backups to check."
         }
     }
 
@@ -267,7 +302,7 @@ private struct PremiumArchiveScreen: View {
         busy = true
         defer { busy = false }
         error = nil
-        pending = try? await archive.pendingCount()
+        queue = try? await archive.queue()
         if retry { await archive.retry() }
         do {
             let result = try await archive.list(after: previous)
@@ -277,6 +312,6 @@ private struct PremiumArchiveScreen: View {
             page = nil
             self.error = "Couldn’t load your backups. Check your connection and try again."
         }
-        pending = try? await archive.pendingCount()
+        queue = try? await archive.queue()
     }
 }

@@ -13,6 +13,8 @@ actor PrivateBackupFixture: PremiumArchiveTransport {
         switch route {
         case "archiveMatch":
             return Data(#"{"clips":[]}"#.utf8)
+        case "archiveHistory":
+            return Data(#"{"requests":[]}"#.utf8)
         case "archiveList":
             if deleted { return Data(#"{"items":[],"next":null}"#.utf8) }
             return Data(#"""

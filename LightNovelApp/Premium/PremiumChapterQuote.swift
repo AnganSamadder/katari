@@ -108,6 +108,20 @@ struct PremiumChapterQuote: Equatable, Sendable {
         return quote
     }
 
+    // Reconstruct legacy excerpt/spine boundaries from the EPUB itself. A set
+    // of hashes can suggest a layout, never authorize an incomplete paid job.
+    func historicalLayout(in edition: Edition, requests: Set<String>) async throws -> (quote: Self, history: PremiumAttemptHistory)? {
+        guard edition.id == editionID, !requests.isEmpty, !Set(requestIDs).isSubset(of: requests) else { return nil }
+        let history = PremiumAttemptHistory(attempts: requests, excerptAttempts: requests)
+        do {
+            let other = try await Self.estimate(edition: edition, position: passages.lowerBound, voice: voice, model: model,
+                                                history: history, cachedBytesByRequest: cachedBytesByRequest)
+            guard other.passages == passages, Set(other.requestIDs).isSubset(of: requests) else { return nil }
+            return (other, history)
+        } catch is PremiumQuoteError { return nil }
+        catch PremiumReservationError.stale { return nil }
+    }
+
     private static func makeChunks(in range: Range<Int>, edition: Edition) throws -> [Chunk] {
         var chunks: [Chunk] = []
         var parts: [String] = []

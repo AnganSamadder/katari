@@ -43,21 +43,28 @@ actor ArchiveFixture: PremiumArchiveTransport {
             receipt["archived"] = true
             if mode == .badReceipt { receipt["sha256"] = String(repeating: "0", count: 64) }
             return try JSONSerialization.data(withJSONObject: receipt)
+        case "archiveHistory":
+            let keys = try uploads.compactMap { try Self.split($0).header["request"] as? String }
+            return try JSONEncoder().encode(["requests": keys])
         case "archiveMatch":
             let wanted = try JSONDecoder().decode([String: [String]].self, from: body)
-            guard let first = uploads.first else { return Data(#"{"clips":[]}"#.utf8) }
-            var meta = try Self.split(first).header
-            let key = try #require(meta["request"] as? String)
-            meta["voice"] = (meta["voices"] as? [[String: String]])?.first?["voiceId"]
-            if mode == .wrongEdition { meta["edition"] = String(repeating: "c", count: 64) }
-            let results = wanted["requests"]?.contains(key) == true ? [meta] : []
+            var results = [[String: Any]]()
+            var keys = Set(wanted["requests"] ?? [])
+            for upload in uploads {
+                var meta = try Self.split(upload).header
+                guard let key = meta["request"] as? String, keys.remove(key) != nil else { continue }
+                meta["voice"] = (meta["voices"] as? [[String: String]])?.first?["voiceId"]
+                if mode == .wrongEdition { meta["edition"] = String(repeating: "c", count: 64) }
+                results.append(meta)
+            }
             return try JSONSerialization.data(withJSONObject: ["clips": results])
         case "archiveAudio":
-            let first = try #require(uploads.first)
-            let original = try Self.split(first)
             let query = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            #expect(query["creation"] as? String == original.header["creation"] as? String)
-            #expect(query["index"] as? Int == original.header["index"] as? Int)
+            let matches = try uploads.map(Self.split).filter {
+                $0.header["creation"] as? String == query["creation"] as? String &&
+                $0.header["index"] as? Int == query["index"] as? Int
+            }
+            let original = try #require(matches.first)
             return mode == .corrupted ? original.audio + Data([1]) : original.audio
         case "archiveList":
             let cursor = try JSONSerialization.jsonObject(with: body) as? [String: Any]
@@ -69,6 +76,7 @@ actor ArchiveFixture: PremiumArchiveTransport {
             item["updated"] = 1_800_000_000_000
             return try JSONSerialization.data(withJSONObject: ["items": [item], "next": NSNull()])
         case "archiveDelete":
+            if mode == .offline { throw AudiobookServiceError.unavailable }
             let request = try JSONDecoder().decode([String: String].self, from: body)
             deletions.append(try #require(request["creation"]))
             return Data("{}".utf8)
@@ -105,7 +113,7 @@ struct PremiumArchiveTests {
         let creation = try await archive.begin(quote: quote, edition: edition)
         try await creation.enqueue(chunk: quote.chunks[1], audio: audio, duration: 2, starts: [0, 1.2])
         await archive.retry()
-        #expect(try await archive.pendingCount() == 1)
+        #expect(try await archive.queue().pendingCount == 1)
         let original = try #require(await service.uploads.first)
         let envelope = try ArchiveFixture.split(original)
         #expect(envelope.audio == audio)
@@ -134,17 +142,94 @@ struct PremiumArchiveTests {
                         ArchiveFixture(.accepted, account: String(repeating: "c", count: 64))] {
             let other = PremiumArchive(service: foreign, root: root)
             await other.retry()
-            #expect(try await other.pendingCount() == 0)
+            #expect(try await other.queue().pendingCount == 0)
             #expect(await foreign.uploads.isEmpty)
         }
         let reopened = PremiumArchive(service: service, root: root)
         await service.setMode(.badReceipt)
         await reopened.retry()
-        #expect(try await reopened.pendingCount() == 1)
+        #expect(try await reopened.queue().pendingCount == 1)
         await service.setMode(.accepted)
         await reopened.retry()
-        #expect(try await reopened.pendingCount() == 0)
+        #expect(try await reopened.queue().pendingCount == 0)
         #expect(await service.uploads.allSatisfy { $0 == original })
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func aFreshPhoneRecoversTheExactHistoricalExcerptWithoutChangingItsSpendingHistory(sharedPrefix: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ArchiveFixture(.accepted)
+        let archive = PremiumArchive(service: service, root: root.appending(path: "Outbox"))
+        var edition = book()
+        edition.passages[0].spokenText = "One."
+        edition.passages[1].spokenText = "Two."
+        if sharedPrefix {
+            var first = edition.passages[0]
+            first.spokenText = String(repeating: "x", count: 1200)
+            edition.passages.insert(first, at: 0)
+        }
+        let last = edition.passages.count - 1
+        let excerpt = PremiumChapterQuote.Chunk(passages: last...last, passageTexts: ["Two."])
+        let id = excerpt.requestID(editionID: edition.id, language: edition.language, voice: "A", model: .flash)
+        let historic = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "A", model: .flash,
+                                                              history: .init(attempts: [id], excerptAttempts: [id]))
+        #expect(historic.chunks.count == last + 1)
+        let creation = try await archive.begin(quote: historic, edition: edition)
+        for chunk in historic.chunks {
+            try await creation.enqueue(chunk: chunk, audio: NarrationFixtureAudio.wave(), duration: 1, starts: [0])
+        }
+        await archive.retry()
+        let downloads = PremiumDownloads(directory: root.appending(path: "Downloads"))
+        try await downloads.setRetention(true)
+        let ledger = root.appending(path: "authorization.json")
+        let before = try Data(contentsOf: ledger)
+        let session = PremiumSessionAudio(downloads: downloads)
+        let current = try await session.estimate(edition: edition, position: 0, voice: "A", model: .flash, history: .init())
+        #expect(current.chunks.count == last)
+        let result = try await archive.restoreChapter(current, edition: edition)
+        #expect(result.requested == last + 1)
+        #expect(result.clips.count == last + 1)
+        for clip in result.clips { session.remember(clip) }
+        let restored = try await session.estimate(edition: edition, position: 0, voice: "A", model: .flash, history: .init())
+        #expect(restored.requestIDs == historic.requestIDs)
+        #expect(restored.microdollars == 0)
+        let approval = try #require(try await session.storageApproval(for: restored))
+        try await session.save(approval)
+        let reopened = PremiumSessionAudio(downloads: downloads)
+        let saved = try await reopened.estimate(edition: edition, position: 0, voice: "A", model: .flash, history: .init())
+        #expect(saved.missingIndices.isEmpty)
+        #expect(try Data(contentsOf: ledger) == before)
+        edition.passages[last].spokenText = "Different."
+        let changed = try await reopened.estimate(edition: edition, position: 0, voice: "A", model: .flash, history: .init())
+        #expect(changed.microdollars > 0)
+        #expect(try await archive.restoreChapter(changed, edition: edition).clips.isEmpty)
+    }
+
+    @Test func offlineCancellationSurvivesRestartWithoutUploadingThePendingAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ArchiveFixture(.offline)
+        let archive = PremiumArchive(service: service, root: root)
+        let edition = book()
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "A", model: .flash)
+        let creation = try await archive.begin(quote: quote, edition: edition)
+        try await creation.enqueue(chunk: quote.chunks[0], audio: audio, duration: 2, starts: [0])
+        await archive.retry()
+        let queue = try await archive.queue()
+        let item = try #require(queue.items.first)
+        #expect(item.title == "Test book")
+        #expect(item.count == 1)
+        let attempts = await service.uploads.count
+        await #expect(throws: PremiumArchiveError.deletionPending) {
+            try await archive.delete(item.id, owner: queue.owner)
+        }
+        #expect(try await archive.queue().pendingCount == 0)
+        let reopened = PremiumArchive(service: service, root: root)
+        #expect(try await reopened.queue().deletions == 1)
+        await service.setMode(.accepted)
+        await reopened.retry()
+        #expect(try await reopened.queue().deletions == 0)
+        #expect(await service.uploads.count == attempts)
+        #expect(await service.deletions == [item.id])
     }
 
     @Test func confirmedDeletionAndRemoteTombstonesStopPendingRetries() async throws {
@@ -161,13 +246,13 @@ struct PremiumArchiveTests {
         #expect(item.title == "Test book")
         #expect(item.saved == 1)
         #expect(item.count == 2)
-        try await archive.delete(item, owner: page.owner)
+        try await archive.delete(item.creation, owner: page.owner)
         #expect(await service.deletions == [item.creation])
-        #expect(try await archive.pendingCount() == 0)
+        #expect(try await archive.queue().pendingCount == 0)
         await service.setMode(.deleted)
         try await creation.enqueue(chunk: quote.chunks[1], audio: audio, duration: 2, starts: [0, 1])
         await archive.retry()
-        #expect(try await archive.pendingCount() == 0)
+        #expect(try await archive.queue().pendingCount == 0)
         let count = await service.uploads.count
         await archive.retry()
         #expect(await service.uploads.count == count)

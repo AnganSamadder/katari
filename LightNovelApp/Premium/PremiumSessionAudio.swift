@@ -60,13 +60,28 @@ final class PremiumSessionAudio {
         try await lookup(for: quote, promote: promote, firstOnly: false).hits
     }
 
-    func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
-                  history: PremiumAttemptHistory) async throws -> PremiumChapterQuote {
-        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model, history: history)
+    private func verifiedSizes(for quote: PremiumChapterQuote) async throws -> [String: Int] {
         let session = try await sessionClips(for: quote)
         let saved = try await downloads?.verifiedSizes(for: quote, excluding: Set(session.keys)) ?? [:]
         let current = files.filter { session[$0.requestID] === $0 }
-        let sizes = saved.merging(current.map { ($0.requestID, $0.clip.byteCount) }) { _, temporary in temporary }
+        return saved.merging(current.map { ($0.requestID, $0.clip.byteCount) }) { _, temporary in temporary }
+    }
+
+    func estimate(edition: Edition, position: Int, voice: String, model: PremiumModel,
+                  history: PremiumAttemptHistory) async throws -> PremiumChapterQuote {
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model, history: history)
+        let sizes = try await verifiedSizes(for: quote)
+        if sizes.count < quote.chunks.count {
+            var keys = await downloads?.savedRequestIDs() ?? []
+            keys.formUnion(files.filter { $0.editionID == edition.id }.map(\.requestID))
+            if let old = try await quote.historicalLayout(in: edition, requests: keys) {
+                let hits = try await verifiedSizes(for: old.quote)
+                if hits.count == old.quote.chunks.count {
+                    return try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model,
+                                                                 history: old.history, cachedBytesByRequest: hits)
+                }
+            }
+        }
         guard !sizes.isEmpty else { return quote }
         return try await PremiumChapterQuote.estimate(edition: edition, position: position, voice: voice, model: model,
                                                      history: history, cachedBytesByRequest: sizes)
