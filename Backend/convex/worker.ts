@@ -90,7 +90,9 @@ export const perform = internalAction({
           ...config, passages: texts, cast, previousText: previous, nextText: next,
         });
         cast = directed.cast;
-        await check();
+        if (!enabled() || !await ctx.runMutation(internal.jobs.dispatchSpeech, ticket)) {
+          throw new ConvexError("access_denied");
+        }
         dispatched = true;
         const rendered = await renderScene(
           process.env.ELEVENLABS_API_KEY!, directed.spans, book.language, previous, next,

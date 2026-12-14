@@ -51,6 +51,7 @@ struct AudiobookStatus: Codable, Sendable, Equatable {
     var catalogUnavailable: Bool? = nil
     var contribution: String? = nil
     var cast: [Role]? = nil
+    var stopping: Bool? = nil
 
     func validate() throws {
         guard !id.isEmpty, ["queued", "running", "ready", "failed", "uncertain", "cancelled"].contains(state),

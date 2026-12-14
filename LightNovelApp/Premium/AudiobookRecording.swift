@@ -27,10 +27,14 @@ struct AudiobookRecording: View {
                 }
                 if let api {
                     Button("Refresh status", action: refresh)
-                    Button("Stop generating", role: .destructive) {
-                        run {
-                            let updated = try await api.cancel(entry.id)
-                            try library.record(updated, offset: entry.offset, edition: edition)
+                    if status.stopping == true {
+                        Text("Finishing the current request. You’ll pay only for completed passages.")
+                    } else {
+                        Button("Stop generating", role: .destructive) {
+                            run {
+                                let updated = try await api.cancel(entry.id)
+                                try library.record(updated, offset: entry.offset, edition: edition)
+                            }
                         }
                     }
                 }

@@ -263,6 +263,52 @@ test("cancelling before dispatch releases the hold and scheduled work cannot res
   expect(provider).not.toHaveBeenCalled();
 });
 
+test.each(["cancel", "delete"] as const)("%s during provider speech preserves only the requested work", async action => {
+  await grant();
+  const { order } = await prepare(original, key, [0, 1]);
+  const job = await call("start", order);
+  const { id } = job;
+  let receipt;
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await provider(...args);
+    if (String(args[0]).includes("elevenlabs.io")) {
+      receipt = await call("cancel", { id });
+      await call(action, { id });
+    }
+    return response;
+  });
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10));
+  expect(receipt).toMatchObject({ state: "running", stopping: true });
+  expect(render).toHaveBeenCalledOnce();
+  expect(await t.run(ctx => ctx.db.query("scripts").collect())).toEqual([]);
+  if (action === "delete") {
+    await denied("status", { id });
+    expect(await balance()).toBe(initial);
+    expect(await t.run(ctx => ctx.db.system.query("_storage").collect())).toEqual([]);
+    return;
+  }
+  const book = await call("status", { id });
+  const used = [...original[0]].length;
+  expect(book).toMatchObject({ state: "cancelled", completed: 1, used });
+  expect(await balance()).toBe(initial - used);
+  await audio(book.parts[0]);
+  expect(await denied("audio", { id: book.parts[0].id }, reader)).toBe("access_denied");
+  expect((await prepare(original, key, [0, 1])).quote).toMatchObject({ reused: 1, credits: price - used });
+});
+
+test("stop during direction never dispatches speech", async () => {
+  await grant();
+  const { order } = await prepare();
+  const job = await call("start", order);
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    await call("cancel", { id: job.id });
+    return provider(...args);
+  });
+  expect(await finish(job)).toMatchObject({ state: "cancelled", used: 0 });
+  expect(render).not.toHaveBeenCalled();
+  expect(await balance()).toBe(initial);
+});
+
 test("private recordings, votes, audio and deletion stay with the buyer", async () => {
   await grant();
   const { order } = await prepare();

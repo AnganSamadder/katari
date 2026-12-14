@@ -41,6 +41,7 @@ export default defineSchema({
     landmarks: v.optional(v.array(v.string())), related: v.optional(v.array(v.id("books"))),
     parent: v.optional(v.id("books")), cast: v.optional(cast), narrator: v.optional(v.string()),
     total: v.number(), completed: v.number(), credits: v.number(), used: v.number(),
+    speech: v.optional(v.union(v.literal("dispatched"), v.literal("stopping"))),
     attempt: v.number(), updated: v.number(), error: v.optional(v.string()),
   }).index("by_owner_work", ["owner", "work", "language"])
     .index("by_owner_request", ["owner", "request"])
