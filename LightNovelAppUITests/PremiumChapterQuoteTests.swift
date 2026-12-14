@@ -3,10 +3,41 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class PremiumChapterQuoteScreenTests: XCTestCase {
+    @MainActor func testPersonalBackupsCanRefreshAndDeleteWithoutConnectingAProvider() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library", "--premium-qa", "--qa-private-backups"]
+        app.launchEnvironment["KATARI_QA_NARRATION_RUN"] = UUID().uuidString
+        app.launch()
+        let settings = app.buttons["shelf.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        app.buttons["Premium voice"].tap()
+        let backups = app.buttons["Private backups"]
+        for _ in 0..<3 where !backups.isHittable { app.swipeUp() }
+        XCTAssertTrue(backups.isHittable)
+        backups.tap()
+        let row = app.buttons["Delete backup of The Paper Ferry"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["iPhone · 1 of 2 clips"].exists)
+        XCTAssertTrue(app.staticTexts["From passage 4 · Flash v2.5 · FixtureVoice"].exists)
+        XCTAssertTrue(app.staticTexts["No clips waiting on this device."].exists)
+        app.buttons["Retry backups and refresh"].tap()
+        row.tap()
+        let confirm = app.alerts["Delete this backup?"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Cancel"].tap()
+        XCTAssertTrue(row.exists)
+        row.tap()
+        confirm.buttons["Delete backup"].tap()
+        XCTAssertTrue(app.staticTexts["No backups on this account."].waitForExistence(timeout: 5))
+        XCTAssertFalse(row.exists)
+    }
+
     @MainActor func testReviewDemoChapterFromReaderAndListen() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--qa-reset-library", "--premium-qa"]
+        app.launchArguments = ["--qa-reset-library", "--premium-qa", "--qa-private-backups"]
         // A historical attempt for the first chapter of the bundled English demo with FixtureVoice.
         let request = "3f1df95abd73cfdc70f10a381d26fc72a32c3c20a1679e4db46cc0f5b9e5ca31"
         app.launchEnvironment["KATARI_QA_BUDGET_JSON"] = #"{"consent":true,"retain":false,"spent":5360,"attempts":["\#(request)"]}"#
@@ -36,6 +67,10 @@ final class PremiumChapterQuoteScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The last crossing"].exists)
         let priorRequest = app.staticTexts["premium.recordedAttempt"]
         XCTAssertTrue(priorRequest.exists)
+        let restore = app.buttons["premium.restore"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        restore.tap()
+        XCTAssertTrue(app.staticTexts["No matching clips in your private backups."].waitForExistence(timeout: 5))
         let details = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Request details")).firstMatch
         details.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Request 1")).firstMatch.exists)

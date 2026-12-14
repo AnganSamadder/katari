@@ -2,6 +2,33 @@
 import CryptoKit
 import Foundation
 
+/// A past partial backup. The settings flow must work even without a provider key.
+actor PrivateBackupFixture: PremiumArchiveTransport {
+    let origin = URL(string: "https://backups.invalid")!
+    private var deleted = false
+    nonisolated func accountID() -> String { String(repeating: "a", count: 64) }
+
+    func request(_ route: String, body: Data, owner: String?) async throws -> Data {
+        guard owner == accountID() else { throw AudiobookServiceError.invalidResponse }
+        switch route {
+        case "archiveMatch":
+            return Data(#"{"clips":[]}"#.utf8)
+        case "archiveList":
+            if deleted { return Data(#"{"items":[],"next":null}"#.utf8) }
+            return Data(#"""
+            {"items":[{"creation":"ca5f292d-9b5d-47c7-bd6b-5aae742d4d57","source":"iphone","title":"The Paper Ferry",
+            "voice":"FixtureVoice","model":"eleven_flash_v2_5","first":3,"saved":1,"count":2,"updated":1800000000000}],"next":null}
+            """#.utf8)
+        case "archiveDelete":
+            guard try JSONDecoder().decode([String: String].self, from: body)["creation"] == "ca5f292d-9b5d-47c7-bd6b-5aae742d4d57"
+            else { throw AudiobookServiceError.invalidResponse }
+            deleted = true
+            return Data("{}".utf8)
+        default: throw AudiobookServiceError.invalidResponse
+        }
+    }
+}
+
 /// Local-only, silent recordings for exercising the app's consent, transport and playback flow.
 actor AudiobookFixture: AudiobookTransport {
     private struct Query: Decodable {
@@ -52,7 +79,7 @@ actor AudiobookFixture: AudiobookTransport {
             let status = AudiobookStatus(id: id, state: "ready", total: total, completed: total,
                                          credits: credits, used: credits, shared: shared, narrator: query.narrator ?? "a",
                                          parts: parts, error: nil, recommended: false,
-                                         contribution: shared ? nil : "eligible", cast: [
+                                         contribution: nil, cast: [
                                             .init(id: "narrator", name: "Narrator", voice: query.narrator == "b" ? "Crisp and bright" : "Warm and reflective")
                                          ])
             jobs[id] = status
@@ -79,10 +106,10 @@ actor AudiobookFixture: AudiobookTransport {
             }
             jobs[command.id] = job
         case "contribute":
-            guard !job.shared, let enabled = command.enabled, command.consent == "reader-stream-v1" else {
+            guard !job.shared, command.enabled == false, command.consent == "reader-stream-v1" else {
                 throw AudiobookServiceError.invalidResponse
             }
-            job.contribution = enabled ? "pending" : "eligible"
+            job.contribution = nil
             jobs[command.id] = job
             return try encoder.encode(job)
         case "status":

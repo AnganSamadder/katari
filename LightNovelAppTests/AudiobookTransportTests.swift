@@ -42,6 +42,41 @@ struct AudiobookTransportTests {
         }
     }
 
+    @Test func privateAudioRequiresTheRightMediaTypeAndAccount() async throws {
+        let owner = try service.accountID()
+        let body = Data(#"{"fixture":"mp3"}"#.utf8)
+        let bytes = try await service.request("archiveAudio", body: body, owner: owner)
+        #expect(bytes == Data([255, 251, 144, 0]))
+        await #expect(throws: AudiobookServiceError.invalidResponse) {
+            try await service.request("archiveAudio", body: Data(#"{"fixture":"account"}"#.utf8), owner: owner)
+        }
+        await #expect(throws: AudiobookServiceError.unavailable) {
+            try await service.request("archiveAudio", body: body)
+        }
+    }
+
+    @Test func binaryUploadRequiresTheApprovedIdentityAndRefusesRedirects() async throws {
+        let owner = try service.accountID()
+        let body = Data(#"{"fixture":"account"}"#.utf8)
+        await #expect(throws: AudiobookServiceError.unavailable) {
+            try await service.request("archive", body: body)
+        }
+        await #expect(throws: AudiobookServiceError.service("wrong_account")) {
+            try await service.request("archive", body: body, owner: String(repeating: "0", count: 64))
+        }
+        let ack = try await service.request("archive", body: body, owner: owner)
+        #expect(ack == Data(#"{"credits":20}"#.utf8))
+        await #expect(throws: AudiobookServiceError.invalidResponse) {
+            try await service.request("archive", body: Data(#"{"fixture":"redirect"}"#.utf8), owner: owner)
+        }
+        await #expect(throws: AudiobookServiceError.invalidResponse) {
+            try await service.request("archive", body: Data(#"{"fixture":"unexpectedDelete"}"#.utf8), owner: owner)
+        }
+        await #expect(throws: AudiobookServiceError.service("archive_deleted")) {
+            try await service.request("archive", body: Data(#"{"fixture":"deleted"}"#.utf8), owner: owner)
+        }
+    }
+
     @Test func errorsRetainServiceCodesWithoutShowingServerText() async throws {
         let expected = AudiobookServiceError.service("insufficient_credits")
         await #expect(throws: expected) { try await send("credits", route: "audio") }
@@ -94,8 +129,10 @@ private final class AudiobookFixture: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url, url.host == "service.invalid",
-              ["/v1/audiobooks/account", "/v1/audiobooks/audio"].contains(url.path), url.query == nil,
-              request.httpMethod == "POST", request.value(forHTTPHeaderField: "Content-Type") == "application/json",
+              ["/v1/audiobooks/account", "/v1/audiobooks/audio", "/v1/audiobooks/archive", "/v1/audiobooks/archiveAudio"].contains(url.path), url.query == nil,
+              request.httpMethod == "POST", request.value(forHTTPHeaderField: "Content-Type") ==
+                (url.lastPathComponent == "archive" ? "application/octet-stream" : "application/json"),
+              request.value(forHTTPHeaderField: "xi-api-key") == nil,
               request.value(forHTTPHeaderField: "X-Katari-Key") == String(repeating: "0123456789abcdef", count: 4),
               request.value(forHTTPHeaderField: "Cookie") == nil,
               let data = payload(), let scenario = try? JSONDecoder().decode([String: String].self, from: data)["fixture"] else {
@@ -108,6 +145,9 @@ private final class AudiobookFixture: URLProtocol {
         var status = 200
         var body = Data(#"{"credits":20}"#.utf8)
         switch scenario {
+        case "mp3":
+            headers["Content-Type"] = "audio/mpeg"
+            body = Data([255, 251, 144, 0])
         case "hold":
             holding = true
             Self.lifecycle.continuation.yield("started")
@@ -126,6 +166,9 @@ private final class AudiobookFixture: URLProtocol {
             headers["Content-Type"] = "application/json"
             body = Data(#"{"error":"insufficient_credits"}"#.utf8)
             if scenario == "largeError" { headers["Content-Length"] = "4194305" }
+        case "deleted", "unexpectedDelete":
+            status = scenario == "deleted" ? 409 : 500
+            body = Data(#"{"error":"archive_deleted"}"#.utf8)
         case "malformed":
             status = 500
             body = Data(#"{"error":"private server message"}"#.utf8)

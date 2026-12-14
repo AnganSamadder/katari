@@ -44,6 +44,15 @@ enum PremiumEnvironment {
     }()
 
     static let downloads = PremiumDownloads(directory: storageDirectory.appending(path: "Downloads"))
+    static let archive: PremiumArchive? = {
+        #if READER_QA
+        guard CommandLine.arguments.contains("--qa-private-backups") else { return nil }
+        let service = PrivateBackupFixture()
+        #else
+        guard let service = AudiobookHTTP.configured else { return nil }
+        #endif
+        return PremiumArchive(service: service, root: storageDirectory.appending(path: "PendingArchive-v1"))
+    }()
 
     static let preferenceStore: UserDefaults? = {
         #if READER_QA
@@ -129,6 +138,9 @@ struct PremiumConnectionSettings: View {
             }
             Section {
                 NavigationLink("Premium downloads") { PremiumDownloadsScreen(store: PremiumEnvironment.downloads) }
+                if let archive = PremiumEnvironment.archive {
+                    NavigationLink("Private backups") { PremiumArchiveScreen(archive: archive) }
+                }
             }
         }
         .navigationTitle("Premium voice")
@@ -163,5 +175,108 @@ private struct ProviderVoiceSettings: View {
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("premium.model")
+    }
+}
+
+private struct PremiumArchiveScreen: View {
+    let archive: PremiumArchive
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pending: Int?
+    @State private var page: PremiumArchive.Page?
+    @State private var selected: PremiumArchive.Item?
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            Section {
+                if let pending {
+                    Text(pending == 0 ? "No clips waiting on this device." : "Clips waiting on this device: \(pending)")
+                }
+                if busy { ProgressView("Checking backups") }
+                if let error { Text(error) }
+                Button("Retry backups and refresh") { Task { await load(retry: true) } }
+                    .disabled(busy)
+            } footer: {
+                Text("Retries use the saved audio and cost no credits. You and Katari’s operator can access your backups in Convex.")
+            }
+            if let page {
+                Section("Your backups") {
+                    if page.items.isEmpty { Text("No backups on this account.") }
+                    ForEach(page.items) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: item.title).font(.headline)
+                                Text("\(item.source == "mac" ? "Mac" : "iPhone") · \(item.saved) of \(item.count) clips")
+                                if let first = item.first, first >= 0, first < Int.max, let id = item.voice,
+                                   let raw = item.model, let model = PremiumModel(rawValue: raw) {
+                                    let label = model == .flash ? "Flash v2.5" : "Multilingual v2"
+                                    Text("From passage \(first + 1) · \(label) · \(id)")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Text(Date(timeIntervalSince1970: item.updated / 1_000).formatted())
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                selected = item
+                                confirming = true
+                            } label: {
+                                Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Delete backup of \(item.title)")
+                        }
+                    }
+                    if page.next != nil {
+                        Button("Older backups") { Task { await load(after: page) } }
+                    }
+                }
+                .disabled(busy)
+                .privacySensitive()
+                .alert("Delete this backup?", isPresented: $confirming, presenting: selected) { item in
+                    Button("Cancel", role: .cancel) {}
+                    Button("Delete backup", role: .destructive) {
+                        Task {
+                            busy = true
+                            do {
+                                try await archive.delete(item, owner: page.owner)
+                                await load()
+                            } catch {
+                                self.error = "Couldn’t confirm deletion. Refresh backups to check."
+                                busy = false
+                            }
+                        }
+                    }
+                } message: { item in
+                    Text("Delete the backup of \(item.title) and cancel its pending uploads? Downloads on this device are kept.")
+                }
+            }
+        }
+        .navigationTitle("Private backups")
+        .task(id: scenePhase) {
+            page = nil
+            selected = nil
+            confirming = false
+            if scenePhase == .active { await load() }
+        }
+    }
+
+    private func load(after previous: PremiumArchive.Page? = nil, retry: Bool = false) async {
+        busy = true
+        defer { busy = false }
+        error = nil
+        pending = try? await archive.pendingCount()
+        if retry { await archive.retry() }
+        do {
+            let result = try await archive.list(after: previous)
+            try Task.checkCancellation()
+            page = result
+        } catch {
+            page = nil
+            self.error = "Couldn’t load your backups. Check your connection and try again."
+        }
+        pending = try? await archive.pendingCount()
     }
 }

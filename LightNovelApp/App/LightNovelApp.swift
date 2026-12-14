@@ -6,6 +6,7 @@ struct LightNovelApp: App {
 }
 
 private struct LibraryRoot: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: LibraryStore?
     @State private var playback = BookPlaybackSession()
     @AppStorage("audio.private") private var privateLockScreen = true
@@ -33,6 +34,9 @@ private struct LibraryRoot: View {
         .tint(Color("ControlAccent"))
         .task { if store == nil && !openFailed { load() } }
         .task { await AudiobookPurchases.observe() }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await PremiumEnvironment.archive?.retry() }
+        }
         .onPlaybackInterruption { playback.player?.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             if playback.player?.hasPreview == true { playback.player?.pause() }

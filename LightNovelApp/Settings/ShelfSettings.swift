@@ -45,10 +45,14 @@ struct ShelfSettings: View {
                             }
                             Section("Premium narration") {
                                 if AudiobookEnvironment.api != nil {
-                                    Text("Checking for an audiobook sends book and passage fingerprints, language and lengths to Katari. They can identify a book. A free match plays without sending the original text.")
-                                    Text("If you approve new audio, Katari sends your title and selected text to OpenAI to direct the cast. ElevenLabs receives the lines to speak and nearby context. Katari stores your cast, passage fingerprints and recordings. Delete a recording in Premium voice. Only the narrator choice is shared when you vote.")
+                                    Text("Checking for an audiobook sends book and passage fingerprints, language and lengths to Katari. They can identify a book. A match in your own recordings plays without sending the original text.")
+                                    Text("If you approve new audio, Katari sends your title and selected text to OpenAI to direct the cast. ElevenLabs receives the lines to speak and nearby context. You and Katari’s operator can access your title, cast, passage fingerprints, timing and recordings in private Convex storage. Other readers can’t. Delete a recording in Premium voice. Only the narrator choice is shared when you vote.")
                                 }
                                 Text("Turn on Allow cloud text submission in Premium voice, then review the passage range and estimated cost for each chapter. When you approve the chapter, Katari sends the passage text to ElevenLabs to generate audio.")
+                                if PremiumEnvironment.archive != nil {
+                                    Text("With a personal key, your iPhone sends new audio, title, voice ID, timing and passage fingerprints to Katari’s private Convex storage. You and Katari’s operator can access these backups. The backup excludes your key and the original text.")
+                                    Text("Pending clips stay on this device until uploaded. Removing a book, deleting downloads or disconnecting your key leaves backups in place. To retry or delete backups, open Premium voice → Private backups.")
+                                }
                                 Text("To disconnect your key, choose Disconnect in Premium voice. To manage saved audio, choose Manage downloaded narration in On-device storage.")
                             }
                             Section("Remove a book") {

@@ -10,8 +10,10 @@ struct PremiumQuoteScreen: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let hasAudiobooks = AudiobookEnvironment.api != nil || !AudiobookLibrary.shared.entries(for: edition).isEmpty
-        let audiobooks = showingAudiobooks ?? (hasAudiobooks || PremiumEnvironment.connection == nil)
+        let hasRecording = !AudiobookLibrary.shared.entries(for: edition).isEmpty
+        let hasAudiobooks = AudiobookEnvironment.api != nil || hasRecording
+        // Configuring private backups alone must not switch new books to managed billing.
+        let audiobooks = showingAudiobooks ?? (hasRecording || PremiumEnvironment.connection == nil)
         NavigationStack {
             Group {
                 if audiobooks {
@@ -80,6 +82,10 @@ private struct ChapterEstimate: View {
     @Binding var job: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
     @State private var loadingSample = false
+    @State private var restoring = false
+    @State private var backingUp = false
+    @State private var confirmingBackup = false
+    @State private var recoveryMessage: String?
     @State private var generating = false
     @State private var requests = 0
     @State private var status: String?
@@ -110,6 +116,9 @@ private struct ChapterEstimate: View {
         let authorized = connection.status == .connected && connection.allowsCloudText
         List {
             if loaded == scope, let result {
+                if case let .success(quote) = result, let archive = PremiumEnvironment.archive {
+                    privateBackups(quote, archive: archive)
+                }
                 if case let .success(quote) = result, quote.missingIndices.isEmpty, let player {
                     Section("Narration chapter \(quote.chapter)") {
                         if let title = quote.title { Text(verbatim: title) }
@@ -156,6 +165,8 @@ private struct ChapterEstimate: View {
             job?.cancel()
             player?.stopCachedPreview()
             status = nil
+            recoveryMessage = nil
+            confirmingBackup = false
         }
         .onPlaybackInterruption { job?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -252,14 +263,19 @@ private struct ChapterEstimate: View {
                     #if READER_QA
                     Text("Approval generates test audio on this device.")
                     #else
-                    Text("Approval sends the listed passages to ElevenLabs. Only send text you have permission to share. Choose Approve and play for temporary playback.")
+                    if PremiumEnvironment.archive == nil {
+                        Text("This build can’t back up new narration. Cached audio and device voices are still available.")
+                    } else {
+                        Text("Approval sends the listed passages to ElevenLabs. Katari backs up each new clip, the book title, voice ID and passage fingerprints in Convex. You and Katari’s operator can access the backups. Only approve if you have permission to share and store this material.")
+                        Text("This device keeps pending clips until backed up. Manage backups in Settings → Premium voice.")
+                    }
                     #endif
                     Button(quote.cachedRequestIDs.isEmpty ? "Approve and play chapter" : "Approve remaining requests and play") { submit(quote, player: player) }
-                        .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
+                        .disabled(!canApprove)
                         .accessibilityIdentifier("premium.approve")
                     if let saving = generationSave, saving.quote == quote {
                         Button("Approve and save for offline playback") { confirmingGenerationSave = true }
-                            .disabled(job != nil || refreshedRevision != revision || !PremiumEnvironment.budgetURL.isFileURL)
+                            .disabled(!canApprove)
                             .accessibilityIdentifier("premium.generateAndSave")
                             .alert("Generate and save this chapter?", isPresented: $confirmingGenerationSave, presenting: saving) { selection in
                                 Button("Cancel", role: .cancel) {}
@@ -270,11 +286,22 @@ private struct ChapterEstimate: View {
                             }
                     }
                 } else if quote.hasRecordedAttempt {
-                    Text("A previous attempt is recorded. Use device voice to continue.")
+                    if PremiumEnvironment.archive != nil {
+                        Text("A previous attempt is recorded. Try restoring a backup or use device voice.")
+                    } else {
+                        Text("A previous attempt is recorded. Use device voice to continue.")
+                    }
                 }
                 if let status { Text(status).accessibilityIdentifier("premium.status") }
             }
         }
+    }
+
+    private var canApprove: Bool {
+        #if !READER_QA
+        guard PremiumEnvironment.archive != nil else { return false }
+        #endif
+        return job == nil && refreshedRevision == revision && PremiumEnvironment.budgetURL.isFileURL
     }
 
     private func previewButton(_ quote: PremiumChapterQuote, player: PlaybackCoordinator) -> some View {
@@ -289,6 +316,83 @@ private struct ChapterEstimate: View {
     private func stopSample() {
         if loadingSample { job?.cancel() }
         player?.stopCachedPreview()
+    }
+
+    private func privateBackups(_ quote: PremiumChapterQuote, archive: PremiumArchive) -> some View {
+        Section {
+            if restoring {
+                ProgressView("Restoring backups")
+            } else if backingUp {
+                ProgressView("Checking saved clips")
+            } else {
+                if !quote.missingIndices.isEmpty {
+                    Button("Restore my backed-up clips") { restore(quote, from: archive) }
+                        .disabled(job != nil)
+                        .accessibilityIdentifier("premium.restore")
+                }
+                if !quote.cachedRequestIDs.isEmpty {
+                    Button("Back up saved clips") { confirmingBackup = true }
+                        .disabled(job != nil)
+                        .accessibilityIdentifier("premium.backUpSaved")
+                        .alert("Back up this chapter’s saved clips?", isPresented: $confirmingBackup) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Back up clips") { backUp(quote, to: archive) }
+                        } message: {
+                            Text("Allow Katari to store the audio, title, voice, timing and fingerprints for \(quote.bookTitle), chapter \(quote.chapter), in Convex. You and Katari’s operator can access them. Only continue if you have permission to store this material.")
+                        }
+                }
+            }
+            if let recoveryMessage { Text(recoveryMessage) }
+        } footer: {
+            Text("Katari checks your private backups using chapter and voice fingerprints. No text is sent and no credits are used.")
+        }
+    }
+
+    private func backUp(_ quote: PremiumChapterQuote, to archive: PremiumArchive) {
+        guard job == nil else { return }
+        player?.stopCachedPreview()
+        recoveryMessage = nil
+        backingUp = true
+        job = Task { @MainActor in
+            defer { job = nil; backingUp = false }
+            do {
+                let files = try await connection.sessionAudio.verifiedClips(for: quote)
+                try Task.checkCancellation()
+                let added = try await archive.backUpSaved(quote, edition: edition, files: files)
+                try Task.checkCancellation()
+                recoveryMessage = added == 0 ? "These clips are already backed up." : "Backup queued. Check Private backups in Settings for progress."
+            } catch {
+                if !Task.isCancelled { recoveryMessage = "Couldn’t queue all clips. Check Private backups in Settings and try again." }
+            }
+        }
+    }
+
+    private func restore(_ quote: PremiumChapterQuote, from archive: PremiumArchive) {
+        guard job == nil else { return }
+        player?.stopCachedPreview()
+        recoveryMessage = nil
+        restoring = true
+        job = Task { @MainActor in
+            defer { job = nil; restoring = false }
+            do {
+                let clips = try await archive.restore(quote)
+                try Task.checkCancellation()
+                guard quote.editionID == edition.id, quote.passages.contains(position),
+                      voice == quote.voice, model == quote.model else { return }
+                if clips.isEmpty {
+                    recoveryMessage = "No matching clips in your private backups."
+                    return
+                }
+                for clip in clips { connection.sessionAudio.remember(clip) }
+                if clips.count == quote.missingIndices.count {
+                    status = "Chapter restored from your private backups."
+                } else {
+                    recoveryMessage = "Restored \(clips.count) of \(quote.missingIndices.count) missing clips."
+                }
+            } catch {
+                if !Task.isCancelled { recoveryMessage = "Couldn’t verify your backups. Check your connection and try again." }
+            }
+        }
     }
 
     private func playCached(_ quote: PremiumChapterQuote, player: PlaybackCoordinator, sample: Bool) {
@@ -383,6 +487,8 @@ private struct ChapterEstimate: View {
 
     private static func message(for error: Error) -> String {
         switch error {
+        case PremiumArchiveError.unavailable: "Katari couldn’t verify private backups. No narration request was sent."
+        case PremiumArchiveError.storage: "This device couldn’t queue a backup. Generation stopped. The completed clip is available this session."
         case PremiumDispatchError.accessDenied: "The provider rejected the key. Reconnect in Premium voice settings."
         case PremiumDispatchError.quotaLimited: "The provider reported a quota limit. Review the estimate before retrying."
         case PremiumTransportError.offline: "Offline. Try again when connected."

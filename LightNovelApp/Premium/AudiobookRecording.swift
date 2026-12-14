@@ -12,9 +12,9 @@ struct AudiobookRecording: View {
     @State private var operation: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var deleting = false
-    @State private var offering = false
     private let library = AudiobookLibrary.shared
     private var status: AudiobookStatus { entry.status }
+    private var previousOffer: Bool { status.contribution == "pending" || status.contribution == "published" }
     private var hasPersonalAudio: Bool { status.parts.contains { $0.licensed == false } }
 
     var body: some View {
@@ -50,7 +50,7 @@ struct AudiobookRecording: View {
                 Text("Generation stopped. Check for audio again to continue from available passages.")
                     .foregroundStyle(.secondary)
             }
-            if !status.isActive, let api, status.shared || status.contribution != nil {
+            if !status.isActive, let api, status.shared || previousOffer {
                 Button("Refresh catalog status") {
                     run {
                         let updated = try await api.status(entry.id)
@@ -86,8 +86,16 @@ struct AudiobookRecording: View {
                         }
                     }
                     .accessibilityIdentifier("audiobook.recommend")
-                    if let contribution = status.contribution, !status.shared {
-                        contributionControls(contribution, api: api)
+                    if previousOffer, !status.shared {
+                        Text("Sharing is off. You can withdraw your earlier offer.")
+                            .foregroundStyle(.secondary)
+                        Button("Withdraw recording from catalog", role: .destructive) {
+                            run {
+                                let updated = try await api.contribute(entry.id, enabled: false)
+                                try library.record(updated, offset: entry.offset, edition: edition)
+                            }
+                        }
+                        .accessibilityIdentifier("audiobook.withdraw")
                     }
                 }
             }
@@ -116,7 +124,7 @@ struct AudiobookRecording: View {
                     }
             }
         } header: {
-            Text(entry.isImported ? "Recording from Mac" : status.shared ? "Catalog recording" : status.contribution == "published" ? "Published recording" : "Your recording")
+            Text(entry.isImported ? "Recording from Mac" : status.shared ? "Catalog recording" : "Your recording")
         } footer: {
             if entry.isImported {
                 Text("If audio is missing, import the original .katariaudio file again.")
@@ -133,31 +141,6 @@ struct AudiobookRecording: View {
         .onDisappear { if progress != nil { operation?.cancel() } }
         if progress != nil {
             Button("Pause download") { operation?.cancel() }
-        }
-    }
-
-    @ViewBuilder private func contributionControls(_ state: String, api: AudiobookAPI) -> some View {
-        if state == "eligible" {
-            Button("Offer recording to the catalog", systemImage: "person.2") { offering = true }
-                .accessibilityIdentifier("audiobook.offer")
-                .alert("Offer this recording for review?", isPresented: $offering) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Offer recording") { contribute(true, api: api) }
-                } message: {
-                    Text("I authorize Katari to review this recording and, if the rights are verified, stream it and reuse matching passages for eligible readers. My EPUB stays private. I can withdraw the recording at any time.")
-                }
-        } else if state == "pending" || state == "published" {
-            Text(state == "pending" ? "Offered for rights review" : "Available to eligible readers")
-                .foregroundStyle(.secondary)
-            Button("Withdraw recording from catalog", role: .destructive) { contribute(false, api: api) }
-                .accessibilityIdentifier("audiobook.withdraw")
-        }
-    }
-
-    private func contribute(_ enabled: Bool, api: AudiobookAPI) {
-        run {
-            let updated = try await api.contribute(entry.id, enabled: enabled)
-            try library.record(updated, offset: entry.offset, edition: edition)
         }
     }
 

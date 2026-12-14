@@ -2,10 +2,11 @@
 import XCTest
 
 @MainActor final class AudiobookScreenTests: XCTestCase {
-    private func open(_ catalog: Bool = false) -> XCUIApplication {
+    private func open(_ catalog: Bool = false, personalFirst: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library", "--audiobook-qa"]
+        if personalFirst { app.launchArguments += ["--premium-qa", "--qa-private-backups"] }
         if catalog { app.launchArguments += ["--qa-audiobook-catalog", "--qa-audiobook-expire-on-vote"] }
         app.launch()
         let demo = app.buttons["shelf.demo"]
@@ -21,8 +22,17 @@ import XCTest
         XCTAssertTrue(options.waitForExistence(timeout: 10))
         options.tap()
         app.buttons["Premium voice"].tap()
+        if personalFirst {
+            XCTAssertTrue(app.navigationBars["Premium voice"].waitForExistence(timeout: 10))
+            app.navigationBars["Premium voice"].buttons["Audiobook"].tap()
+        }
         XCTAssertTrue(app.navigationBars["Audiobook"].waitForExistence(timeout: 10))
         return app
+    }
+
+    func testNewBookOpensPersonalModeWithAnArchiveConfigured() {
+        let app = open(personalFirst: true)
+        XCTAssertTrue(app.buttons["Personal key"].exists)
     }
 
     private func tap(_ id: String, in app: XCUIApplication) {
@@ -40,6 +50,7 @@ import XCTest
         tap("audiobook.review", in: app)
         let prompt = app.alerts["Create this audiobook?"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "operator")).firstMatch.exists)
         prompt.buttons["Cancel"].tap()
         XCTAssertFalse(app.buttons["audiobook.play"].exists)
         tap("audiobook.review", in: app)
@@ -47,15 +58,8 @@ import XCTest
         XCTAssertTrue(app.staticTexts["audiobook.recording"].waitForExistence(timeout: 8))
         tap("audiobook.download", in: app)
         XCTAssertTrue(app.buttons["audiobook.removeDownload"].waitForExistence(timeout: 8))
-        tap("audiobook.offer", in: app)
-        let offer = app.alerts["Offer this recording for review?"]
-        XCTAssertTrue(offer.waitForExistence(timeout: 5))
-        offer.buttons["Cancel"].tap()
+        XCTAssertFalse(app.buttons["audiobook.offer"].exists)
         XCTAssertFalse(app.buttons["audiobook.withdraw"].exists)
-        tap("audiobook.offer", in: app)
-        offer.buttons["Offer recording"].tap()
-        tap("audiobook.withdraw", in: app)
-        XCTAssertTrue(app.buttons["audiobook.offer"].waitForExistence(timeout: 5))
         tap("audiobook.play", in: app)
         XCTAssertTrue(app.staticTexts["player.premium"].waitForExistence(timeout: 10))
     }

@@ -69,6 +69,7 @@ qa_controls = (
     b"--audiobook-qa",
     b"--qa-audiobook-catalog",
     b"--qa-audiobook-expire-on-vote",
+    b"--qa-private-backups",
 )
 executable = app / info["CFBundleExecutable"]
 for binary in [executable, *app.glob("*.debug.dylib")]:
