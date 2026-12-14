@@ -105,7 +105,7 @@ it("resumes a committed Mac upload through Convex HTTP after losing the first re
     return response;
   });
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
-  vi.spyOn(books, "importBook").mockResolvedValue(book(["One.", "☆", "Two."]));
+  vi.spyOn(books, "importBook").mockResolvedValue(book(["One.", "☆", "End of the tale."]));
   vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
   vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 500, balance: "500", tier: "free" });
   vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
@@ -143,8 +143,19 @@ it("resumes a committed Mac upload through Convex HTTP after losing the first re
   expect(await readFile(file)).toEqual(original);
   expect((await stat(file)).mode & 0o777).toBe(0o600);
   await writeFile(file, "unrelated");
-  await expect(run(restore, dir)).rejects.toThrow(/damaged/);
+  const gap = join(directory, parts[1].sha256 + ".wav");
+  const last = join(directory, parts[2].sha256 + ".wav");
+  const expected = await readFile(last);
+  await rm(gap);
+  await rm(last);
+  await backend.run(async ctx => {
+    await ctx.storage.delete(parts[1].file);
+    await ctx.db.delete(parts[1]._id);
+  });
+  await expect(run(restore, dir)).rejects.toThrow(/damaged.*missing/i);
   expect(await readFile(file, "utf8")).toBe("unrelated");
+  await expect(stat(gap)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(last)).toEqual(expected);
   expect(synth).toHaveBeenCalledTimes(2);
 });
 

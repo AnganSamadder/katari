@@ -66,6 +66,10 @@ export async function openArchive(profile: string, management = false) {
         headers: { "X-Katari-Key": key, "Content-Type": binary ? "application/octet-stream" : "application/json" },
         body: binary ? data : JSON.stringify(data),
       });
+      if (action === "archiveAudio" && (response.status === 403 || response.status === 400)) {
+        const { error } = await response.json();
+        if (error === "access_denied" || error === "not_ready") return null;
+      }
       if (response.status === 200 && action === "archiveAudio") {
         if (!response.body || response.headers.get("content-type")?.split(";")[0] !== "audio/wav" ||
             Number(response.headers.get("content-length")) > 10_000_000) throw new Error();
@@ -142,12 +146,18 @@ export function queueSaved(archive: Archive, take: Take, book: Production["book"
 export async function restoreBackup(archive: Archive, take: Take, directory: string) {
   if (!take.backup || !matches(archive, take)) throw new LocalError("Restore the original archive and profile.");
   await privateDirectory(directory);
+  let damaged = 0, missing = 0;
   for (const [index, part] of take.clips.entries()) {
     try { await readAudio(directory, part); continue; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    catch (error) {
+      if (error instanceof LocalError) { damaged++; continue; }
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     const audio = await archive.post("archiveAudio", { creation: take.backup.creation, index });
-    if (!Buffer.isBuffer(audio) || audio.length !== 44 + part.frames * 2 || sha(audio) !== part.sha256)
-      throw new LocalError("The backup did not match the local recording.");
+    if (!Buffer.isBuffer(audio) || audio.length !== 44 + part.frames * 2 || sha(audio) !== part.sha256) {
+      missing++;
+      continue;
+    }
     const file = join(directory, part.sha256 + ".wav");
     const temp = file + "." + randomUUID();
     try {
@@ -155,6 +165,8 @@ export async function restoreBackup(archive: Archive, take: Take, directory: str
       await link(temp, file);
     } finally { await rm(temp, { force: true }); }
   }
+  if (damaged || missing) throw new LocalError(
+    `Recovered the verified clips. Skipped ${damaged} damaged local files and ${missing} missing or mismatched backups.`);
 }
 
 export function startTake(archive: Archive, { book, scenes }: Production, takes: Take[]): Take {

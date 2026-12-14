@@ -63,7 +63,7 @@ For earlier recordings, `archive-saved` offers to back up all unqueued takes fro
 
 A failed upload leaves a pending entry on this Mac. Retry sends saved clips without calling the AI providers. If a file or recording index is damaged, Katari reports it and continues with the other clips. Deleting a backup cancels its pending uploads and keeps your local library and exports. Deleting local files does not remove a backup.
 
-If an audio file is missing, `archive-restore` checks the backup against the local index and recovers the missing clips. Keep the profile key and recording index. Restore does not replace damaged files or recover clips that never reached Convex. Once the files are back, re-export the selection as usual.
+If an audio file is missing, `archive-restore` checks the backup against the local index and recovers the missing clips. Keep the profile key and recording index. Restore skips damaged local files and gaps in the backup, then reports how many it skipped. Once the files are back, re-export the selection as usual.
 
 ## Resume or change editions
 
