@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { voicesFor } from "../convex/config";
 import { voice, type Voice } from "../convex/director";
 import { LocalError } from "./book";
 
@@ -22,8 +23,15 @@ async function get<T>(key: string, path: string, permission: string, schema: z.Z
   throw new LocalError("Could not check ElevenLabs. Verify the key and " + permission + " permission.");
 }
 
+export function checkRoster(key: string, language: string, saved?: Voice[], assigned?: string[]) {
+  const explicit = process.env.KATARI_VOICES !== undefined;
+  return checkVoices(key, language, explicit ? voicesFor(language) : saved, assigned, !explicit);
+}
+
 // Metadata checks cannot prove that a given account can synthesize timed dialogue.
-export async function checkVoices(key: string, language: string, selected?: Voice[], assigned?: string[]) {
+export async function checkVoices(key: string, language: string, selected?: Voice[], assigned?: string[], automatic = !selected) {
+  if (selected && (!selected.length || assigned?.some(id => !selected.some(v => v.voiceId === id))))
+    throw new LocalError("A selected voice is missing from the current roster. Check KATARI_VOICES.");
   const quota = await get(key, "/v1/user/subscription", "User read", usage);
   const remaining = Math.max(0, quota.character_limit - quota.character_count);
   const balance = `ElevenLabs · ${quota.tier} · ${remaining} account units remaining. `;
@@ -34,14 +42,15 @@ export async function checkVoices(key: string, language: string, selected?: Voic
     const result = await get(key, "/v2/voices?" + query, "Voices read", page);
     for (const entry of result.voices) {
       if (entry.available_for_tiers?.length && !entry.available_for_tiers.includes(quota.tier)) continue;
+      if (automatic && (entry.sharing || !["generated", "premade"].includes(entry.category ?? ""))) continue;
       const saved = selected?.find(v => v.voiceId === entry.voice_id);
+      const { language: lang, age, accent, gender, description, use_case } = entry.labels ?? {};
+      if (automatic && typeof lang === "string" && lang.split("-")[0].toLowerCase() !== language) continue;
       if (saved) {
         options.set(entry.voice_id, saved);
         continue;
       }
-      if (selected || entry.sharing || !["generated", "premade"].includes(entry.category ?? "")) continue;
-      const { language: lang, age, accent, gender, description, use_case } = entry.labels ?? {};
-      if (typeof lang === "string" && lang.split("-")[0].toLowerCase() !== language) continue;
+      if (selected) continue;
       const style = [age, accent, gender, description, use_case].filter(x =>
         typeof x === "string" && x.trim() && !/[\p{Cc}\p{Cf}\[\]<>]/u.test(x)).join(", ")
         .slice(0, 200).replace(/[\uD800-\uDBFF]$/, "").trim();
@@ -50,7 +59,7 @@ export async function checkVoices(key: string, language: string, selected?: Voic
     if (!result.has_more || !result.next_page_token || options.size >= (selected?.length ?? 8)) break;
     query.set("next_page_token", result.next_page_token);
   }
-  if (selected && (!selected.length || (assigned ?? selected.map(v => v.voiceId)).some(id => !options.has(id))))
+  if (selected && (assigned ?? selected.map(v => v.voiceId)).some(id => !options.has(id)))
     throw new LocalError(balance + "A selected voice is missing. Check the ElevenLabs workspace and existing cast.");
   const voices = selected?.filter(v => options.has(v.voiceId)) ?? [...options.values()].slice(0, 8);
   if (!voices.length)

@@ -13,10 +13,13 @@ export function sha(content: string | Uint8Array) {
   return createHash("sha256").update(content).digest("hex");
 }
 
+// A preview knows the adjacent fingerprints but does not send that prose.
+// Distinguish an unseen neighbor from the same line read in a wider selection.
+const outside = selection.shape.work.transform(hash => sha("katari-unseen-v1\n" + hash));
 const transcript = selection.omit({ narrator: true }).extend({
   editionID: selection.shape.work,
   offset: z.int().nonnegative(),
-  edges: z.object({ previous: selection.shape.work.optional(), next: selection.shape.work.optional() }).default({}),
+  edges: z.object({ previous: outside.optional(), next: outside.optional() }).default({}),
   title: z.string().max(512),
   texts: z.array(z.string().min(1).max(3200)).min(1).max(30_000),
 });

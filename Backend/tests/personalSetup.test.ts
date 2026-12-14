@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { checkVoices } from "../personal/voices";
+import { checkVoices, checkRoster } from "../personal/voices";
 import { parseCommand, approvalText, billingFor, describe, requireVoiceBalance } from "../personal/commands";
 import { prepareBook, readTranscript, sha } from "../personal/book";
 import { measure } from "../personal/estimate";
@@ -108,6 +108,27 @@ it("keeps voice labels decodable when a non-BMP character would cross the iPhone
     voices: [{ ...example, labels: { description: "x".repeat(199) + "🛶" } }], has_more: false,
   })));
   expect((await checkVoices("key", "en")).voices[0].style).toBe("x".repeat(199));
+});
+
+it("applies a narrowed roster before reusing saved choices and refuses to cast around a removed actor", async () => {
+  const selected = ["narrator", "guest"].map(voiceId => ({ voiceId, language: "en", style: "Warm" }));
+  const fetcher = vi.fn<typeof fetch>(async url => String(url).includes("subscription")
+    ? quota() : Response.json({ voices: [example, { ...example, voice_id: "guest" }], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubEnv("KATARI_VOICES", JSON.stringify(selected.slice(0, 1)));
+  expect((await checkRoster("key", "en", selected, ["narrator"])).voices).toEqual(selected.slice(0, 1));
+  await expect(checkRoster("key", "en", selected, ["guest"])).rejects.toThrow(/missing/);
+  vi.stubEnv("KATARI_VOICES", "");
+  await expect(checkRoster("key", "en", selected, ["narrator"])).rejects.toThrow();
+});
+
+it("revalidates automatic voice sources when reopening a cast", async () => {
+  vi.stubEnv("KATARI_VOICES", undefined);
+  const saved = [{ voiceId: "narrator", language: "en", style: "Warm" }];
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [{ ...example, sharing: { rate: 3 } }], has_more: false,
+  })));
+  await expect(checkRoster("key", "en", saved, ["narrator"])).rejects.toThrow(/missing/);
 });
 
 it("normalizes local profile names on a case-insensitive Mac and refuses contradictory billing flags", () => {

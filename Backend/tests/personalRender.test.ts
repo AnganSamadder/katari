@@ -181,7 +181,7 @@ it("finds a reordered title or author by strong passage overlap and saves revise
 });
 
 it("rejects a contextual preview after the previous or following attribution outside its range changes", async () => {
-  const initial = { ...book(["“Yes.”"]), edges: { previous: sha("Mira said"), next: sha("She left.") } };
+  const initial = readTranscript({ ...book(["“Yes.”"]), edges: { previous: sha("Mira said"), next: sha("She left.") } });
   send.mockImplementationOnce(async () => ({ status: "completed", output: [{ type: "message", status: "completed",
     role: "assistant", content: [{ type: "output_text", text: JSON.stringify(cast) }] }] }))
     .mockImplementationOnce(async () => ({ status: "completed", output: [{ type: "message", status: "completed",
@@ -190,6 +190,9 @@ it("rejects a contextual preview after the previous or following attribution out
       ] }) }] }] }));
   await render(await openLibrary(dir, initial), output, options);
   expect((await openLibrary(dir, initial)).production.reused).toBe(1);
+  // The same words are now available to the director, who can resolve a previously uncertain speaker.
+  const chapter = { ...book(["Mira said", "“Yes.”", "She left."]), editionID: initial.editionID, offset: 1 };
+  expect((await openLibrary(dir, chapter)).production.reused).toBe(0);
   for (const change of [{ previous: sha("The ferryman said") }, { next: sha("He left.") }]) {
     const revised = { ...initial, editionID: sha("revision"), edges: { ...initial.edges, ...change } };
     expect((await openLibrary(dir, revised)).production.reused).toBe(0);

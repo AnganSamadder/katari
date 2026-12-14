@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { voicesFor } from "../convex/config";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
 import { importBook, LocalError, needsDirector } from "./book";
@@ -15,7 +14,7 @@ import { measure } from "./estimate";
 import { connectDirector, listModels, PlanError } from "./inference";
 import { openLibrary, render } from "./render";
 import { exclusive, privateDirectory } from "./storage";
-import { checkVoices } from "./voices";
+import { checkRoster } from "./voices";
 
 const root = join(homedir(), "Library", "Application Support", "Katari Narration");
 const manage = "https://chatgpt.com/settings/usage";
@@ -89,8 +88,7 @@ async function run() {
   }
   if (cmd.action === "models") return models();
   if (cmd.action === "voices") {
-    const { tier, remaining, voices } = await checkVoices(await key("ELEVENLABS_API_KEY"), "en",
-      process.env.KATARI_VOICES ? voicesFor("en") : undefined);
+    const { tier, remaining, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en");
     console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} English voice choices.`);
     return;
   }
@@ -121,8 +119,7 @@ async function run() {
   if (send) console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
   else console.log("Directions are saved. No OpenAI access is needed.");
   const elevenKey = await key("ELEVENLABS_API_KEY");
-  const selected = library.voices ?? (process.env.KATARI_VOICES ? voicesFor(book.language) : undefined);
-  const { voices, tier, remaining } = await checkVoices(elevenKey, book.language, selected, library.requiredVoices);
+  const { voices, tier, remaining } = await checkRoster(elevenKey, book.language, library.voices, library.requiredVoices);
   console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} voice choices.`);
   if (voices.length === 1) console.log("One voice is available. Add more eligible voices for a distinct cast.");
   const quote = await measure(library.production, voices);
