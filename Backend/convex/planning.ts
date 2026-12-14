@@ -142,9 +142,10 @@ export class Planner {
       const matching = groups.reduce((n, group) => n + group.count, 0);
       if (matching < 4 || matching < shorter * 0.7 || score < 64) return;
     }
-    if (!score && candidate.parent) return;
+    const hasPersonalTake = !candidate.parent || candidate.parts.some(part => part.licensed === false);
+    if (!score && !hasPersonalTake) return;
     const personal = groups.filter(g => !g.source?.licensed);
-    if (!candidate.parent || personal.length) this.add(candidate, personal);
+    if (hasPersonalTake) this.add(candidate, personal);
     const shared = groups.filter(g => g.source?.licensed);
     if (shared.length && candidate.parent) this.add(candidate, shared, candidate.parent);
   }

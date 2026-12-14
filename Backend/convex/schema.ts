@@ -17,6 +17,7 @@ export const take = {
   frames: v.number(), sha256: v.string(), starts: v.array(v.number()),
   cuts: v.array(v.union(v.number(), v.null())), contextual: v.array(v.boolean()),
   hashes: v.array(v.string()),
+  speakers: v.optional(v.array(v.array(v.string()))),
   previousHash: v.optional(v.string()), nextHash: v.optional(v.string()),
 };
 export default defineSchema({

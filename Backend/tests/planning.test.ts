@@ -83,6 +83,17 @@ test("a matching early chapter retains the character and reading introduced late
   expect(result.credits).toBe(10);
   expect(result.cast).toEqual(later.cast);
 });
+
+test("only the reader's mixed production can carry a cast into a disjoint chapter", () => {
+  const mixed = candidate("a", "master");
+  mixed.parent = mixed.id;
+  expect(plan(selection("xyz"), [mixed]).cast).toBeUndefined();
+  mixed.parts.push({ ...candidate("b", "addition").parts[0], licensed: false });
+  const next = plan(selection("xyz"), [mixed]);
+  expect(next.cast).toEqual(mixed.cast);
+  expect(next.parent).toBeUndefined();
+  expect(next.credits).toBe(30);
+});
 test("split new scenes at chapters, 32 passages and natural text limits", () => {
   const request = selection("a".repeat(60));
   request.passages[5].count = 1500;

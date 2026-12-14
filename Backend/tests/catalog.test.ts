@@ -103,7 +103,7 @@ test("review sees only the offered recording's ordered fingerprints and stops on
   expect(page.parts).toEqual(parts.slice(0, 16));
   expect(page.next).toBeTruthy();
   expect(await t.query(catalog.inspect, { offerId, cursor: page.next }))
-    .toEqual({ parts: parts.slice(16), next: null });
+    .toEqual({ parts: parts.slice(16), roles: [], next: null });
   await actions.set(false);
   await expect(t.query(catalog.inspect, { offerId, cursor: page.next })).rejects.toThrow("access_denied");
   expect(await actions.offers()).toEqual([]);

@@ -121,18 +121,28 @@ export const submissions = internalQuery({
   },
 });
 
+// A private cast can include other chapters. Share only the role IDs and voices
+// heard in the offered recording, with no aliases, notes or pronunciation list.
+export function catalogRoles(book: Doc<"books">, parts: Doc<"parts">[]) {
+  const used = new Set(parts.flatMap(part => part.speakers?.flat() ?? []));
+  return (book.cast?.roles ?? []).filter(role => role.roleId === "narrator" || used.has(role.roleId))
+    .map(({ roleId, voiceId }) => ({ roleId, voiceId }));
+}
+
 export const inspect = internalQuery({
   args: { offerId, cursor },
   returns: v.object({
     parts: v.array(v.object({ first: v.number(), hashes: v.array(v.string()), sha256: v.string() })), next: cursor,
+    roles: v.array(v.object({ roleId: v.string(), voiceId: v.string() })),
   }),
   handler: async (ctx, { offerId, cursor }) => {
     const offer = await ctx.db.get(offerId);
-    if (!offer || !liveOffer(await ctx.db.get(offer.jobId), offer)) throw new ConvexError("access_denied");
+    const book = offer && await ctx.db.get(offer.jobId);
+    if (!offer || !liveOffer(book, offer)) throw new ConvexError("access_denied");
     const page = await ctx.db.query("parts").withIndex("by_book", q => q.eq("book", offer.jobId))
       .paginate({ cursor, numItems: 16 });
     const parts = page.page.map(({ first, hashes, sha256 }) => ({ first, hashes, sha256 }));
-    return { parts, next: page.isDone ? null : page.continueCursor };
+    return { parts, roles: catalogRoles(book, page.page), next: page.isDone ? null : page.continueCursor };
   },
 });
 

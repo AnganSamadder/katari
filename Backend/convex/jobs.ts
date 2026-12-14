@@ -2,10 +2,10 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { authorizeCatalog, contribute, contributionState, popularVoice, vote } from "./catalog";
+import { authorizeCatalog, catalogRoles, contribute, contributionState, popularVoice, vote } from "./catalog";
 import { balance, hold, settle } from "./credits";
 import { voicesFor } from "./config";
-import { cursor, forgetEdition, indexEdition, matches as matchEditions } from "./editions";
+import { cursor, forgetEdition, indexEdition, landmarks, matches as matchEditions } from "./editions";
 import { cast, take } from "./schema";
 import type { Candidate, Script } from "./planning";
 
@@ -43,6 +43,9 @@ export const options = internalQuery({
   handler: async (ctx, args) => {
     const { owner, work, language } = args;
     const last = await byWork(ctx, args).first();
+    // An active order is absent from history. It could finish after this
+    // snapshot and before enqueue, retaining the same ID but changing the price.
+    if (last && active(last)) throw new ConvexError("busy");
     return { latest: last?._id ?? null, balance: await balance(ctx, owner),
       popular: await popularVoice(ctx, work, language) };
   },
@@ -75,7 +78,11 @@ export const candidate = internalQuery({
     const rows = await parts(ctx, id);
     if (!entitled && rows.every(p => p.license)) return null;
     return {
-      id, work: b.work, parent: !entitled ? undefined : b.owner === owner ? b.parent : id, cast: b.cast, narrator: b.narrator,
+      id, work: b.work, parent: !entitled ? undefined : b.owner === owner ? b.parent : id, narrator: b.narrator,
+      cast: b.owner === owner ? b.cast : {
+        roles: catalogRoles(b, rows).map(role => ({ ...role, aliases: [], description: "Recorded voice" })),
+        pronunciations: [],
+      },
       parts: rows.map(p => ({
         id: p._id, hashes: !entitled && p.license ? p.hashes.map(() => "") : p.hashes,
         previousHash: p.previousHash, nextHash: p.nextHash,
@@ -235,6 +242,10 @@ async function stop(ctx: MutationCtx, b: Doc<"books">, state: "cancelled" | "fai
   if (!active(b)) return;
   if (b.credits) await settle(ctx, b.owner, b._id, b.used);
   await clearPages(ctx, b._id);
+  if (b.completed) {
+    const delivered = (await parts(ctx, b._id)).flatMap(p => p.hashes.map(hash => ({ hash })));
+    await indexEdition(ctx, { ...b, landmarks: landmarks(delivered) });
+  }
   await ctx.db.patch(b._id, { state, error, updated: Date.now() });
 }
 
@@ -355,7 +366,7 @@ async function attachExisting(ctx: MutationCtx, b: Doc<"books">, page: Id<"scrip
     await ctx.db.patch(asset._id, { references: asset.references + 1 });
     await ctx.db.insert("parts", {
       book: b._id, first: completed, asset: asset._id, license, frames, sha256, starts, cuts, hashes, contextual,
-      previousHash: p.previousHash, nextHash: p.nextHash,
+      previousHash: p.previousHash, nextHash: p.nextHash, speakers: p.speakers,
     });
     completed += scene.count;
     exhausted = scene === scripts.at(-1);

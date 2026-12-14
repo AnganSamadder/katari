@@ -2,18 +2,18 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
-import type { Selection } from "./planning";
 
 // Bottom-k sketches over adjacent triples find an edition even when metadata
 // differs. These keys only suggest candidates. Full matches still use all 256 bits.
 const count = 10;
 const published = "catalog";
 
-export function landmarks(passages: Selection["passages"]) {
+export function landmarks(passages: { hash: string; count?: number }[]) {
   const keys = new Set<string>();
   for (let i = 2; i < passages.length; i++) {
     const triple = passages.slice(i - 2, i + 1);
-    if (triple.reduce((sum, p) => sum + p.count, 0) < 24) continue;
+    // Partial orders retain only hashes. Candidate alignment still checks the matched length.
+    if (triple.every(p => p.count !== undefined) && triple.reduce((sum, p) => sum + p.count!, 0) < 24) continue;
     keys.add(triple.map(p => p.hash.slice(0, 16)).join(""));
   }
   return [...keys].sort().slice(0, count);

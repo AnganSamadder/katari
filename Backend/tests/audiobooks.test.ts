@@ -234,6 +234,20 @@ test("authentication, approval, exact text and an affordable bound precede any p
   expect(provider).not.toHaveBeenCalled();
 });
 
+test("an active order cannot be skipped while quoting the same work on another device", async () => {
+  await grant();
+  const { order } = await prepare();
+  const running = await call("start", order);
+  expect(await denied("quote", selection())).toBe("busy");
+  const second = { ...order, request: randomUUID() };
+  expect(await denied("start", second)).toBe("busy");
+  await finish(running);
+  expect(await denied("start", second)).toBe("stale");
+  expect((await prepare()).quote.credits).toBe(0);
+  expect(await balance()).toBe(initial - price);
+  expect(render).toHaveBeenCalledOnce();
+});
+
 test("cancelling before dispatch releases the hold and scheduled work cannot restart it", async () => {
   await grant();
   const { order } = await prepare();
@@ -343,6 +357,19 @@ test("a lost acknowledgement can be recovered without another submission", async
   expect(await (await post("receipt", { request, token }, reader)).json()).toEqual({ status: null });
   expect(await denied("receipt", { request, token: hash("other") })).toBe("stale");
   expect(render).toHaveBeenCalledOnce();
+});
+
+test("a paid chapter survives a new title after the following chapter failed", async () => {
+  await grant();
+  const chapter = Array.from({ length: 10 }, (_, i) => "The lantern passed landing " + i + ".");
+  const text = [...chapter, "Another chapter."];
+  const { order } = await prepare(text, key, [0, chapter.length]);
+  render.mockImplementationOnce(recording).mockReturnValueOnce(new Response(null, { status: 502 }));
+  const book = await finish(await call("start", order));
+  expect(book).toMatchObject({ state: "uncertain", completed: chapter.length });
+  const changed = { ...selection(text), chapters: order.chapters, work: hash("Corrected title") };
+  expect(await call("quote", changed)).toMatchObject({ credits: text.at(-1)!.length, reused: 10 });
+  expect(await call("quote", changed, reader)).toMatchObject({ reused: 0 });
 });
 
 test("an empty receipt closes the exact late request before releasing the phone's pending order", async () => {
@@ -463,6 +490,8 @@ test("reader consent and independent review are both required, and withdrawing r
   const cleared = await prepare(original, reader);
   expect(cleared.quote.credits).toBe(0);
   const second = await finish(await call("start", cleared.order, reader), reader);
+  // The publisher's director knew Mira from a different chapter, but she never spoke in this offer.
+  expect(second).toMatchObject({ cast: [{ id: "narrator", name: "Narrator", voice: "warm" }] });
   await audio(second.parts[0], reader);
   await denied("contribute", { ...contribute, id: second.id }, reader);
   expect(await (await post("contribute", { ...contribute, enabled:false })).json())
