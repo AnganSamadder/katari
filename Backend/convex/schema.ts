@@ -17,6 +17,7 @@ export const take = {
   frames: v.number(), sha256: v.string(), starts: v.array(v.number()),
   cuts: v.array(v.union(v.number(), v.null())), contextual: v.array(v.boolean()),
   hashes: v.array(v.string()),
+  previousHash: v.optional(v.string()), nextHash: v.optional(v.string()),
 };
 export default defineSchema({
   ...creditTables, ...catalogTables,
@@ -30,6 +31,8 @@ export default defineSchema({
   }).index("by_owner_work", ["owner", "work", "language"])
     .index("by_owner_request", ["owner", "request"])
     .index("by_owner_state", ["owner", "state"]),
+  closedRequests: defineTable({ owner: v.string(), request: v.string() })
+    .index("by_owner_request", ["owner", "request"]),
   // The private, unperformed script is short-lived. Remove pages as production advances.
   scripts: defineTable({
     book: v.id("books"), first: v.number(), json: v.string(),
@@ -37,7 +40,7 @@ export default defineSchema({
   productionDays: defineTable({ day: v.number(), scenes: v.number() }).index("by_day", ["day"]),
   editionKeys: defineTable({
     book: v.id("books"), scope: v.string(), key: v.string(), owner: v.string(), language: v.string(),
-  }).index("by_book", ["book", "scope"]).index("by_key", ["scope", "language", "key"]),
+  }).index("by_book", ["book", "scope"]).index("by_key", ["scope", "language", "key", "book"]),
   assets: defineTable({
     file: v.id("_storage"), references: v.number(),
   }),

@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import { z } from "zod";
 import type { Id } from "./_generated/dataModel";
-import { splitPassages, type Cast } from "./director";
+import { compatibleCast, splitPassages, type Cast } from "./director";
 import { matchPassages, reusableRanges } from "./matching";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -25,13 +25,15 @@ export type Candidate = {
   parent?: Id<"books">;
   narrator: string;
   cast: Cast;
-  parts: { id: Id<"parts">; hashes: string[]; cuts: boolean[]; contextual: boolean[]; licensed?: boolean }[];
+  parts: { id: Id<"parts">; hashes: string[]; cuts: boolean[]; contextual: boolean[]; licensed?: boolean;
+    previousHash?: string; nextHash?: string }[];
 };
-type Source = { id: Id<"parts">; from: number; licensed: boolean };
+type Source = { id: Id<"parts">; from: number; licensed: boolean; alternative?: Id<"books"> };
 export type Scene = { first: number; count: number; source?: Source };
 export type Script = Scene & {
   rest?: boolean;
   hashes?: string[]; texts?: string[]; previous?: string; next?: string;
+  previousHash?: string; nextHash?: string;
   audition?: { title?: string; samples: string[] };
 };
 
@@ -49,14 +51,19 @@ function align(candidate: Candidate, input: Selection) {
   const contextual = candidate.parts.flatMap(p => p.contextual);
   const locations = candidate.parts.flatMap(p => p.hashes.map((_, from) => ({
     id: p.id, from, licensed: p.licensed ?? !!candidate.parent,
+    alternative: candidate.work && candidate.work !== input.work ? candidate.id : undefined,
   })));
+  // Direction may have seen a neighbor whose audio later failed or expired.
+  // Its digest confirms the context without granting access to the neighbor.
+  const previous = candidate.parts.flatMap(p => p.hashes.map((_, i) => p.hashes[i - 1] ?? p.previousHash));
+  const next = candidate.parts.flatMap(p => p.hashes.map((_, i) => p.hashes[i + 1] ?? p.nextHash));
   const mapping = matchPassages(hashes, input.passages.map(p => p.hash));
   const boundaries = new Set(input.chapters);
   const safe = reusableRanges(mapping.map((i,j) => {
     if (i !== null && boundaries.has(j) && !cuts[i]) return null;
     if (i === null || !contextual[i]) return i;
-    if ((!boundaries.has(j) && mapping[j - 1] !== i - 1) ||
-        (j + 1 < mapping.length && !boundaries.has(j + 1) && mapping[j + 1] !== i + 1)) return null;
+    if (!boundaries.has(j) && input.passages[j - 1].hash !== previous[i]) return null;
+    if (j + 1 < mapping.length && !boundaries.has(j + 1) && input.passages[j + 1].hash !== next[i]) return null;
     return i;
   }), cuts);
   const groups: Scene[] = [];
@@ -71,42 +78,34 @@ function align(candidate: Candidate, input: Selection) {
   return { groups, score };
 }
 
-function compatible(a: Cast, b: Cast): boolean {
-  const aliases = new Map<string, string>();
-  const voices = new Map<string, string>();
-  for (const role of [...a.roles, ...b.roles]) {
-    if (voices.has(role.roleId) && voices.get(role.roleId) !== role.voiceId) return false;
-    voices.set(role.roleId, role.voiceId);
-    for (const alias of [role.roleId, ...role.aliases]) {
-      const key = alias.normalize("NFKC").toLowerCase();
-      if (aliases.has(key) && aliases.get(key) !== role.roleId) return false;
-      aliases.set(key, role.roleId);
-    }
-  }
-  const names = new Map(a.pronunciations.map(p => [p.name, p.reading]));
-  return voices.size <= 40 && b.pronunciations.every(p => !names.has(p.name) || names.get(p.name) === p.reading);
-}
+// Keep one source for each safely editable interval. Even a take tied with
+// today's best edit can complete a later chapter without paying for it twice.
+type Takes = {
+  narrator: string;
+  parent?: Id<"books">;
+  cast: Cast;
+  ranges: Map<number, Map<number, Scene>>;
+};
 
-// Groups end only at safe cuts. Pick the combination that saves the most
-// characters, so a newer preview cannot block an older uninterrupted take.
-function combine(previous: Scene[], incoming: Scene[], costs: Float64Array) {
+function choose(costs: Float64Array, first: Takes, second?: Takes) {
   const length = costs.length - 1;
   const scores = new Float64Array(length + 1);
   const choices = new Array<Scene | undefined>(length);
-  let a = previous.length - 1, b = incoming.length - 1;
+  const pools = second ? [first, second] : [first];
   for (let i = length - 1; i >= 0; i--) {
     scores[i] = scores[i + 1];
-    for (const group of [previous[a], incoming[b]]) {
-      if (group?.first !== i) continue;
-      const end = i + group.count;
-      const score = costs[end] - costs[i] + scores[end];
-      if (score > scores[i]) {
-        scores[i] = score;
-        choices[i] = group;
+    for (const pool of pools) {
+      const options = pool.ranges.get(i);
+      if (!options) continue;
+      for (const group of options.values()) {
+        const end = i + group.count;
+        const score = costs[end] - costs[i] + scores[end];
+        if (score > scores[i]) {
+          scores[i] = score;
+          choices[i] = group;
+        }
       }
     }
-    if (previous[a]?.first === i) a--;
-    if (incoming[b]?.first === i) b--;
   }
   const groups: Scene[] = [];
   for (let i = 0; i < length;) {
@@ -117,9 +116,8 @@ function combine(previous: Scene[], incoming: Scene[], costs: Float64Array) {
   return { groups, score: scores[0] };
 }
 
-// Only the selected take and the candidate currently being compared live in
-// memory. A history of many separate chapters must not evict a paid chapter.
 export class Planner {
+  private takes: Takes[] = [];
   private groups: Scene[] = [];
   private costs: Float64Array;
   private cast?: Cast;
@@ -144,51 +142,60 @@ export class Planner {
       const matching = groups.reduce((n, group) => n + group.count, 0);
       if (matching < 4 || matching < shorter * 0.7 || score < 64) return;
     }
-    if (!score) {
-      if (!this.cast && !candidate.parent) {
-        this.cast = candidate.cast;
-        this.narrator = candidate.narrator;
-      }
-      return;
+    if (!score && candidate.parent) return;
+    const personal = groups.filter(g => !g.source?.licensed);
+    if (!candidate.parent || personal.length) this.add(candidate, personal);
+    const shared = groups.filter(g => g.source?.licensed);
+    if (shared.length && candidate.parent) this.add(candidate, shared, candidate.parent);
+  }
+
+  private add({ narrator, cast }: Candidate, groups: Scene[], parent?: Id<"books">) {
+    let pool: Takes | undefined;
+    for (const take of this.takes) {
+      if (take.parent !== parent || take.narrator !== narrator) continue;
+      const merged = compatibleCast(take.cast, cast);
+      if (!merged) continue;
+      take.cast = merged;
+      pool = take;
+      break;
     }
-    const switching = this.parent && candidate.parent && this.parent !== candidate.parent;
-    let parent = candidate.parent ?? this.parent;
-    let best = { groups, score };
-    if (this.groups.length && this.cast && compatible(this.cast, candidate.cast)) {
-      const personal = (scene: Scene) => !scene.source?.licensed;
-      best = combine(switching ? this.groups.filter(personal) : this.groups, groups, this.costs);
-      if (switching) {
-        const keep = combine(this.groups, groups.filter(personal), this.costs);
-        if (keep.score > best.score) {
-          best = keep;
-          parent = this.parent;
-        }
-      }
+    if (!pool) {
+      pool = { narrator, cast, parent, ranges: new Map() };
+      this.takes.push(pool);
     }
-    if (best.score <= this.score) return;
-    if (best.score === score) {
-      this.groups = groups;
-      this.score = score;
-      this.narrator = candidate.narrator;
-      this.cast = candidate.cast;
-      this.parent = groups.some(group => group.source?.licensed) ? candidate.parent : undefined;
-      return;
+    // Earlier or later chapters can teach the director a new character or reading.
+    if (!parent && (!this.cast || this.narrator === narrator)) {
+      this.cast = this.cast ? compatibleCast(this.cast, cast) ?? this.cast : cast;
+      this.narrator = narrator;
     }
-    const roles = new Map(this.cast?.roles.map(r => [r.roleId, r]));
-    const names = new Map(this.cast?.pronunciations.map(p => [p.name, p]));
-    for (const role of candidate.cast.roles) {
-      const existing = roles.get(role.roleId);
-      const aliases = [...new Set([...(existing?.aliases ?? []), ...role.aliases])];
-      if (aliases.length > 8) return;
-      roles.set(role.roleId, { ...(existing ?? role), aliases });
+    let changed = false;
+    for (const group of groups) {
+      const lengths = pool.ranges.get(group.first) ?? new Map<number, Scene>();
+      if (lengths.has(group.count)) continue;
+      lengths.set(group.count, group);
+      pool.ranges.set(group.first, lengths);
+      changed = true;
     }
-    for (const p of candidate.cast.pronunciations) names.set(p.name, p);
-    if (names.size > 100) return;
-    this.groups = best.groups;
-    this.score = best.score;
-    this.cast = { roles: [...roles.values()], pronunciations: [...names.values()] };
-    this.narrator = candidate.narrator;
-    this.parent = best.groups.some(group => group.source?.licensed) ? parent : undefined;
+    if (!changed) return;
+    this.consider(pool, pool.cast);
+    // A recording may depend on at most one revocable grant. Don't copy
+    // unrelated production notes from an unselected catalog master.
+    for (const other of this.takes) {
+      if (other.narrator !== narrator || !!other.parent === !!parent) continue;
+      const [personal, shared] = parent ? [other, pool] : [pool, other];
+      const mixed = compatibleCast(personal.cast, shared.cast);
+      if (mixed) this.consider(personal, mixed, shared);
+    }
+  }
+
+  private consider(first: Takes, cast: Cast, second?: Takes) {
+    const { groups, score } = choose(this.costs, first, second);
+    if (score <= this.score) return;
+    this.groups = groups;
+    this.score = score;
+    this.cast = cast;
+    this.narrator = first.narrator;
+    this.parent = groups.some(group => group.source?.licensed) ? first.parent ?? second?.parent : undefined;
   }
 
   result() {
@@ -284,6 +291,8 @@ export function scripts(input: Order, scenes: Scene[], needsCast: boolean): Scri
       first, count, hashes, texts: texts.slice(first, end),
       previous: !chapters.has(first) ? [...texts[first - 1]].slice(-400).join("") : "",
       next: texts[end] && !chapters.has(end) ? [...texts[end]].slice(0, 400).join("") : "",
+      previousHash: chapters.has(first) ? undefined : input.passages[first - 1].hash,
+      nextHash: chapters.has(end) ? undefined : input.passages[end]?.hash,
     };
     if (needsCast) {
       needsCast = false;

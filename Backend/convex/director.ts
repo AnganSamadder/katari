@@ -111,6 +111,16 @@ function mergeCast(base: Cast, addition: Cast, code: Failure): Cast {
   }, code);
 }
 
+// Reuse the director's role, alias and pronunciation rules when combining takes.
+export function compatibleCast(base: Cast, addition: Cast): Cast | undefined {
+  try {
+    return mergeCast(base, addition, "invalid_input");
+  } catch (error) {
+    if (error instanceof DirectorError) return undefined;
+    throw error;
+  }
+}
+
 function prepare(input: BookInput, limit: number) {
   const { apiKey, model, passages, title, language, voices, cast } = input;
   if (passages.reduce((n, p) => n + [...p].length, 0) > limit) throw new DirectorError("invalid_input");

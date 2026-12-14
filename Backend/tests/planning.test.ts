@@ -63,6 +63,26 @@ test("switching masters preserves compatible privately paid passages", () => {
   expect(result.credits).toBe(0);
   expect(result.scenes.map(s => s.source?.id)).toEqual(["newer", "paid"]);
 });
+
+test("equal overlapping takes stay available for a later compatible match in any order", () => {
+  const left = candidate("ab", "left"), right = candidate("bc", "right"), end = candidate("c", "catalog");
+  left.parts[0].cuts = right.parts[0].cuts = [true, false];
+  end.parent = end.id;
+  for (const history of [[right, left, end], [left, right, end], [end, right, left]]) {
+    const result = plan(selection("abc"), history);
+    expect(result.credits).toBe(0);
+    expect(result.scenes.map(s => s.source?.id)).toEqual(["left", "catalog"]);
+  }
+});
+
+test("a matching early chapter retains the character and reading introduced later", () => {
+  const later = candidate("d", "later");
+  later.cast.roles.push({ roleId: "mira", voiceId: "m", description: "Traveler", aliases: ["ミラ"] });
+  later.cast.pronunciations.push({ name: "Mira", reading: "MEER-ah" });
+  const result = plan(selection("abZ"), [later, candidate("ab", "earlier")]);
+  expect(result.credits).toBe(10);
+  expect(result.cast).toEqual(later.cast);
+});
 test("split new scenes at chapters, 32 passages and natural text limits", () => {
   const request = selection("a".repeat(60));
   request.passages[5].count = 1500;

@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { digest, enabled, version, voicesFor } from "./config";
-import { landmarks } from "./editions";
+import { landmarks, related } from "./editions";
 import { order, Planner, scripts, selection, validateSelection, type Order, type Selection } from "./planning";
 
 const http = httpRouter();
@@ -28,8 +28,8 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
   const approved = new Set(voices.map(v => v.voiceId));
   const config = await version(voices);
   const keys = landmarks(input.passages);
-  const { alternatives, latest, balance, popular } = await ctx.runQuery(internal.jobs.options, {
-    owner, work, language, landmarks: keys,
+  const { latest, balance, popular } = await ctx.runQuery(internal.jobs.options, {
+    owner, work, language,
   });
   const planner = new Planner(input);
   const compared = new Set<Id<"books">>();
@@ -54,9 +54,11 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
       cursor = page.next;
     }
   }
-  for (const id of alternatives) {
-    if (planner.full) break;
-    await compare(id);
+  if (!planner.full && keys.length >= 2) {
+    for (const id of await related(ctx, owner, language, keys)) {
+      await compare(id);
+      if (planner.full) break;
+    }
   }
   const result = planner.result();
   const chapters = new Set(input.chapters);
@@ -79,6 +81,7 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
     popular: popular && approved.has(popular) ? popular : null,
     voices: voices.map(({ voiceId, style }) => ({ voiceId, style })),
   };
+  const alternatives = [...new Set(result.scenes.flatMap(scene => scene.source?.alternative ?? []))];
   return { quote, result, config, latest, keys, alternatives };
 }
 
@@ -150,12 +153,13 @@ async function handle(ctx: ActionCtx, route: string, owner: string, body: unknow
     }
     case "receipt": {
       const key = parse(z.strictObject({ request: z.uuid(), token: z.string().regex(/^[a-f0-9]{64}$/) }), body);
-      const id = await ctx.runQuery(internal.jobs.existing, { owner, ...key });
+      const id = await ctx.runMutation(internal.jobs.receipt, { owner, ...key });
       return { status: id ? await ctx.runQuery(internal.jobs.status, { owner, id }) : null };
     }
-    case "audio": {
+    case "authorize": case "audio": {
       const id = parse(job, body).id as Id<"parts">;
       const file = await ctx.runQuery(internal.jobs.audio, { owner, id });
+      if (route === "authorize") return {};
       const blob = await ctx.storage.get(file);
       if (!blob) throw new ConvexError("not_ready");
       return new Response(blob, { headers: { ...headers, "Content-Type": "audio/wav" } });

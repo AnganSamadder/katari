@@ -115,7 +115,7 @@ test("an offer requires independent clearance and can be withdrawn while disable
   const jobId = await book(t, owner);
   const actions = readerActions(t, jobId);
   const landmarks = ["a".repeat(48), "b".repeat(48)];
-  const matches = () => t.query(ctx => related(ctx, other, language, landmarks));
+  const matches = () => t.action(ctx => related(ctx, other, language, landmarks));
   await t.run(ctx => ctx.db.patch(jobId, { landmarks }));
   await actions.set(true);
   const [{ offerId }] = await actions.offers();
@@ -275,6 +275,22 @@ test("other readers' licensed editions cannot hide a playable recording", async 
   await t.mutation(catalog.entitle, { jobId: licensed[0], owner, ...proof });
   expect(await candidates(t, owner, work, language)).toEqual([jobId, licensed[0]]);
   expect(await candidates(t, other, work, language)).toEqual([jobId]);
+});
+
+test("a metadata change still finds a playable recording behind many restricted matches", async () => {
+  const t = convexTest(schema, modules);
+  const keys = ["a".repeat(48), "b".repeat(48), "c".repeat(48)];
+  const playable = await book(t);
+  const others = await Promise.all(Array.from({ length: 40 }, () => book(t)));
+  await t.run(async ctx => {
+    await ctx.db.patch(playable, { landmarks: keys.slice(0, 2) });
+    for (const id of others) await ctx.db.patch(id, { landmarks: keys });
+  });
+  await t.mutation(catalog.grant, { editions: [
+    { jobId: playable, ...proof, access: "global" },
+    ...others.map(jobId => ({ jobId, ...proof, access: "entitled" as const })),
+  ] });
+  expect(await t.action(ctx => related(ctx, other, language, keys))).toEqual([playable]);
 });
 
 test("withdrawn grants never hide a still-entitled short edition on the next page", async () => {

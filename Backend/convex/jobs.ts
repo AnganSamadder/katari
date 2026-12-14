@@ -5,7 +5,7 @@ import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from
 import { authorizeCatalog, contribute, contributionState, popularVoice, vote } from "./catalog";
 import { balance, hold, settle } from "./credits";
 import { voicesFor } from "./config";
-import { forgetEdition, indexEdition, related } from "./editions";
+import { cursor, forgetEdition, indexEdition, matches as matchEditions } from "./editions";
 import { cast, take } from "./schema";
 import type { Candidate, Script } from "./planning";
 
@@ -39,14 +39,19 @@ function byWork(ctx: QueryCtx, { owner, work, language }: { owner: string; work:
 }
 
 export const options = internalQuery({
-  args: { ...identity, landmarks: v.array(v.string()) },
+  args: identity,
   handler: async (ctx, args) => {
     const { owner, work, language } = args;
     const last = await byWork(ctx, args).first();
-    const alternatives = await related(ctx, owner, language, args.landmarks);
-    return { alternatives, latest: last?._id ?? null, balance: await balance(ctx, owner),
+    return { latest: last?._id ?? null, balance: await balance(ctx, owner),
       popular: await popularVoice(ctx, work, language) };
   },
+});
+
+export const matches = internalQuery({
+  args: { ...account, language: v.string(), keys: v.array(v.string()), cursor },
+  returns: v.object({ hits: v.array(v.id("books")), next: cursor }),
+  handler: (ctx, args) => matchEditions(ctx, args, id => authorizeCatalog(ctx, args.owner, id)),
 });
 
 export const history = internalQuery({
@@ -73,6 +78,7 @@ export const candidate = internalQuery({
       id, work: b.work, parent: !entitled ? undefined : b.owner === owner ? b.parent : id, cast: b.cast, narrator: b.narrator,
       parts: rows.map(p => ({
         id: p._id, hashes: !entitled && p.license ? p.hashes.map(() => "") : p.hashes,
+        previousHash: p.previousHash, nextHash: p.nextHash,
         contextual: p.contextual, cuts: p.cuts.map(c => c !== null), licensed: b.owner !== owner || !!p.license,
       })),
     };
@@ -158,6 +164,25 @@ async function prior(ctx: QueryCtx, { owner, request, token }: { owner: string; 
 }
 export const existing = internalQuery({ args: requestKey, handler: prior });
 
+function closed(ctx: QueryCtx, { owner, request }: { owner: string; request: string }) {
+  return ctx.db.query("closedRequests").withIndex("by_owner_request", q =>
+    q.eq("owner", owner).eq("request", request)).unique();
+}
+
+// Returning an empty receipt lets the phone discard its order. Record that
+// decision in the same transaction that checked for a committed reservation.
+export const receipt = internalMutation({
+  args: requestKey, returns: v.union(v.null(), v.id("books")),
+  handler: async (ctx, args) => {
+    const id = await prior(ctx, args);
+    if (id) return id;
+    if (!await closed(ctx, args)) {
+      await ctx.db.insert("closedRequests", { owner: args.owner, request: args.request });
+    }
+    return null;
+  },
+});
+
 async function dispatch(ctx: MutationCtx, id: Id<"books">, attempt: number) {
   await ctx.scheduler.runAfter(0, internal.worker.perform, { id, attempt });
   // An action can disappear after a charge. Stop and reconcile instead of replaying it.
@@ -176,10 +201,10 @@ export const enqueue = internalMutation({
   handler: async (ctx, { latest, pages, ...args }): Promise<Id<"books">> => {
     const found = await prior(ctx, args);
     if (found) return found;
+    if (await closed(ctx, args)) throw new ConvexError("stale");
     const last = await byWork(ctx, args).first();
     if ((last?._id ?? null) !== latest) throw new ConvexError("stale");
     if (last && active(last)) throw new ConvexError("busy");
-    if (last?.token === args.token && last.state === "ready") return last._id;
     if (args.parent && !await authorizeCatalog(ctx, args.owner, args.parent)) throw new ConvexError("access_denied");
     for (const state of ["queued", "running"] as const) {
       const occupied = await ctx.db.query("books").withIndex("by_owner_state", q =>
@@ -330,6 +355,7 @@ async function attachExisting(ctx: MutationCtx, b: Doc<"books">, page: Id<"scrip
     await ctx.db.patch(asset._id, { references: asset.references + 1 });
     await ctx.db.insert("parts", {
       book: b._id, first: completed, asset: asset._id, license, frames, sha256, starts, cuts, hashes, contextual,
+      previousHash: p.previousHash, nextHash: p.nextHash,
     });
     completed += scene.count;
     exhausted = scene === scripts.at(-1);
@@ -390,6 +416,7 @@ export const remove = internalMutation({
     if (!b || b.state === "deleting") return null;
     if (b.owner !== args.owner) throw new ConvexError("access_denied");
     await stop(ctx, b, "cancelled");
+    await ctx.db.insert("closedRequests", { owner: b.owner, request: b.request });
     await contribute(ctx, b, false);
     await forgetEdition(ctx, b._id);
     const recommendation = await ctx.db.query("narratorVotes").withIndex("by_owner_edition", q =>

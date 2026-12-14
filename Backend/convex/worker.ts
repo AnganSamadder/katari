@@ -34,6 +34,7 @@ export const perform = internalAction({
       let clip: {
         sha256: string; frames: number; starts: number[]; cuts: (number | null)[];
         hashes: string[]; contextual: boolean[]; providerId?: string; providerCost?: number; license?: Id<"books">;
+        previousHash?: string; nextHash?: string;
       };
       if (scene.rest && scene.hashes) {
         // The importer preserves standalone scene breaks as EPUB anchors.
@@ -52,6 +53,7 @@ export const perform = internalAction({
         const slice = <T>(xs: T[]) => xs.slice(from, end);
         clip = {
           sha256: p.sha256, frames: stopFrame - startFrame, hashes: slice(p.hashes), contextual: slice(p.contextual),
+          previousHash: p.hashes[from - 1] ?? p.previousHash, nextHash: p.hashes[end] ?? p.nextHash,
           license: source.license,
           starts: slice(p.starts).map((x, i) => i ? x - startFrame : 0),
           cuts: slice(p.cuts).map(x => x === null ? null : x - startFrame),
@@ -94,6 +96,7 @@ export const perform = internalAction({
         bytes = wav(pcm);
         clip = {
           sha256: "", frames, hashes, starts: timings.map((t, i) => i ? t.startFrame : 0),
+          previousHash: scene.previousHash, nextHash: scene.nextHash,
           cuts: timings.map(t => t.cutBefore),
           contextual: texts.map((_, i) => directed.spans.some(s => s.passageIndex === i && s.dependsOnContext)),
           providerCost: characterCost ?? undefined, providerId: requestId ?? undefined,

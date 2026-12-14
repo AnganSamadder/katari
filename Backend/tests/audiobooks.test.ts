@@ -108,7 +108,7 @@ type Job = {
   id: Id<"books">; state: string; used: number;
   parts: { id: Id<"parts">; sha256: string; frames: number; starts: number[] }[];
 };
-type Quote = { token: string; credits: number; balance: number; uploads: number[] };
+type Quote = { token: string; credits: number; balance: number; reused: number; uploads: number[] };
 type Routes = {
   account: { balance: number }; quote: Quote; start: Job; cancel: Job; status: Job; delete: object; vote: object;
 };
@@ -282,8 +282,11 @@ test("a licensed master becomes free only for an entitled reader and revocation 
   provider.mockClear();
   const shared = await call("start", entitled.order, reader);
   expect(shared).toMatchObject({ state: "ready", shared: true, used: 0 });
+  expect(await (await post("authorize", { id: shared.parts[0].id }, reader)).json()).toEqual({});
+  await denied("authorize", { id: shared.parts[0].id });
   await audio(shared.parts[0], reader);
   await t.mutation(internal.catalog.revoke, ticket);
+  expect(await denied("authorize", { id: shared.parts[0].id }, reader)).toBe("access_denied");
   await denied("audio", { id: shared.parts[0].id }, reader);
   expect(await call("status", { id: shared.id }, reader)).toMatchObject({ catalogUnavailable: true, cast: [] });
   const { request, token } = entitled.order;
@@ -335,11 +338,25 @@ test("a lost acknowledgement can be recovered without another submission", async
   await grant();
   const { order } = await prepare();
   const { request, token } = order;
-  expect(await (await post("receipt", { request, token })).json()).toEqual({ status: null });
   const book = await finish(await call("start", order));
   expect(await (await post("receipt", { request, token })).json()).toEqual({ status: book });
   expect(await (await post("receipt", { request, token }, reader)).json()).toEqual({ status: null });
   expect(await denied("receipt", { request, token: hash("other") })).toBe("stale");
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("an empty receipt closes the exact late request before releasing the phone's pending order", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { request, token } = order;
+  for (let i = 0; i < 2; i++) {
+    expect(await (await post("receipt", { request, token })).json()).toEqual({ status: null });
+  }
+  expect(await denied("start", order)).toBe("stale");
+  expect(await balance()).toBe(initial);
+  expect(provider).not.toHaveBeenCalled();
+  const completed = await finish(await call("start", { ...order, request: randomUUID() }));
+  expect(completed.used).toBe(price);
   expect(render).toHaveBeenCalledOnce();
 });
 
@@ -363,7 +380,7 @@ test("a private addition remains available and reusable after revoking the catal
   await t.mutation(internal.catalog.grant, { editions: [{ ...proof, jobId: source.id, access: "entitled" }] });
   await t.mutation(internal.catalog.entitle, { ...proof, ...ticket });
   await t.mutation(internal.credits.grant, { owner: hash(reader), key: "trial", amount: initial });
-  const addition = "The bell rang.";
+  const addition = "“Wait!”";
   const edition = [...original, addition];
   const mixed = await prepare(edition, reader);
   expect(mixed.quote).toMatchObject({ credits: addition.length, shared: true, reused: 2 });
@@ -378,6 +395,18 @@ test("a private addition remains available and reusable after revoking the catal
   const privateBook = await finish(await call("start", next.order, reader), reader);
   await audio(privateBook.parts[0], reader);
   expect((await prepare(edition, reader)).quote).toMatchObject({ credits: price, reused: 1, shared: false });
+  expect((await prepare(["A different speaker.", addition], reader)).quote.reused).toBe(0);
+});
+
+test("a failed scene does not invalidate its paid neighbor when the context stays the same", async () => {
+  await grant();
+  const passages = [...Array.from({ length: 31 }, (_, i) => "Line " + i + "."), "“Wait!”", "Mira called."];
+  render.mockImplementationOnce(recording).mockImplementationOnce(() => new Response("", { status: 502 }));
+  const partial = await finish(await call("start", (await prepare(passages)).order));
+  expect(partial).toMatchObject({ completed: 32, state: "uncertain" });
+  expect((await prepare(passages)).quote).toMatchObject({ reused: 32, credits: "Mira called.".length });
+  passages[32] = "He called.";
+  expect((await prepare(passages)).quote).toMatchObject({ reused: 31, credits: "“Wait!”He called.".length });
 });
 
 test("later chapters cannot push the first paid chapter out of a book estimate", async () => {
