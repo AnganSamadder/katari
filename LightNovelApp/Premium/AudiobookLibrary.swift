@@ -4,7 +4,28 @@ import Observation
 
 @MainActor @Observable
 final class AudiobookLibrary {
-    static let shared = AudiobookLibrary(directory: AudiobookFiles.root.appending(path: "Library", directoryHint: .isDirectory), files: .shared)
+    static let shared: AudiobookLibrary = {
+        let root = AudiobookFiles.root
+        adoptLocalImports(at: root)
+        return AudiobookLibrary(directory: root.appending(path: "Library", directoryHint: .isDirectory), files: .shared)
+    }()
+
+    // A build without a service can only import from Mac. On first configuration
+    // keep its verified local library together. Never merge two service accounts.
+    static func adoptLocalImports(at root: URL) {
+        let manager = FileManager.default
+        let local = root.deletingLastPathComponent().appending(path: "Unconfigured", directoryHint: .isDirectory)
+        guard root.lastPathComponent.range(of: #"\A[0-9a-f]{64}\z"#, options: .regularExpression) != nil,
+              !manager.fileExists(atPath: root.path), manager.fileExists(atPath: local.path),
+              local.resolvingSymlinksInPath().path == local.path else { return }
+        let library = AudiobookLibrary(directory: local.appending(path: "Library"),
+                                       files: AudiobookFiles(directory: local.appending(path: "Downloads")))
+        let ids = library.index.ids
+        guard library.readable, !ids.isEmpty, library.index.pending.isEmpty,
+              library.index.downloads.isSubset(of: ids), Set(library.index.selected.values).isSubset(of: ids),
+              ids.allSatisfy({ $0.hasPrefix(AudiobookImport.prefix) && (try? library.status($0)) != nil }) else { return }
+        try? manager.moveItem(at: local, to: root)
+    }
 
     struct Entry: Codable, Sendable, Equatable, Identifiable {
         let status: AudiobookStatus

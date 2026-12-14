@@ -179,6 +179,36 @@ struct MacRecordingImportTests {
         try data.write(to: source)
     }
 
+    @Test func configuringTheFirstServiceKeepsVerifiedOfflineImportsButNeverOverwritesAnotherLibrary() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeRecording()
+        let base = root.resolvingSymlinksInPath()
+        let local = base.appending(path: "Unconfigured")
+        let configured = base.appending(path: String(repeating: "a", count: 64))
+        func open(_ folder: URL) -> AudiobookLibrary {
+            AudiobookLibrary(directory: folder.appending(path: "Library"),
+                             files: AudiobookFiles(directory: folder.appending(path: "Downloads")))
+        }
+        let original = open(local)
+        try await original.importRecording(source, edition: edition)
+        let entry = try #require(original.entries(for: edition).first)
+        #expect(original.select(entry, edition: edition))
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.createDirectory(at: configured, withIntermediateDirectories: true)
+        AudiobookLibrary.adoptLocalImports(at: configured)
+        #expect(open(configured).entries(for: edition).isEmpty)
+        #expect(open(local).selected(for: edition) == entry)
+        try FileManager.default.removeItem(at: configured)
+        AudiobookLibrary.adoptLocalImports(at: configured)
+        let reopened = open(configured)
+        #expect(reopened.selected(for: edition) == entry)
+        #expect(await reopened.downloaded(entry))
+        #expect(!FileManager.default.fileExists(atPath: local.path))
+        let another = base.appending(path: String(repeating: "b", count: 64))
+        AudiobookLibrary.adoptLocalImports(at: another)
+        #expect(open(another).entries(for: edition).isEmpty)
+    }
+
     @Test func offlineSelectionFollowsPassagesAcrossPauseAndPartBoundary() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeRecording()
