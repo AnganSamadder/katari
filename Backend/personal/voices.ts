@@ -13,35 +13,41 @@ const page = z.object({
   })), has_more: z.boolean(), next_page_token: z.string().nullish(),
 });
 
-async function get<T>(key: string, path: string, permission: string, schema: z.ZodType<T>) {
+async function get<T>(key: string, path: string, permission: "User read" | "Voices read", schema: z.ZodType<T>) {
   try {
     const response = await fetch("https://api.elevenlabs.io" + path, {
       method: "GET", redirect: "error", signal: AbortSignal.timeout(20_000), headers: { "xi-api-key": key },
     });
     if (response.ok) return schema.parse(await response.json());
   } catch { /* Keep provider diagnostics and key material private. */ }
-  throw new LocalError("Could not check ElevenLabs. Verify the key and " + permission + " permission.");
+  const hint = permission === "User read" ? " With a Voices read key, use --skip-quota for voices or check only." : "";
+  throw new LocalError("Could not check ElevenLabs. Verify the key and " + permission + " permission." + hint);
 }
 
-export function checkRoster(key: string, language: string, saved?: Voice[], assigned?: string[]) {
+type RosterOptions = { saved?: Voice[]; assigned?: string[]; skipQuota?: boolean };
+export function checkRoster(key: string, language: string, { saved, assigned, skipQuota }: RosterOptions = {}) {
   const explicit = process.env.KATARI_VOICES !== undefined;
-  return checkVoices(key, language, explicit ? voicesFor(language) : saved, assigned, !explicit);
+  return checkVoices(key, language, explicit ? voicesFor(language) : saved, assigned, { automatic: !explicit, skipQuota });
 }
 
 // Metadata checks cannot prove that a given account can synthesize timed dialogue.
-export async function checkVoices(key: string, language: string, selected?: Voice[], assigned?: string[], automatic = !selected) {
+export async function checkVoices(key: string, language: string, selected?: Voice[], assigned?: string[],
+  { automatic = !selected, skipQuota = false } = {}) {
   if (selected && (!selected.length || assigned?.some(id => !selected.some(v => v.voiceId === id))))
     throw new LocalError("A selected voice is missing from the current roster. Check KATARI_VOICES.");
-  const quota = await get(key, "/v1/user/subscription", "User read", usage);
-  const remaining = Math.max(0, quota.character_limit - quota.character_count);
-  const balance = `ElevenLabs · ${quota.tier} · ${remaining} account units remaining. `;
+  const quota = skipQuota ? undefined : await get(key, "/v1/user/subscription", "User read", usage);
+  const remaining = quota ? Math.max(0, quota.character_limit - quota.character_count) : undefined;
+  const balance = quota ? `ElevenLabs · ${quota.tier} · ${remaining} account units remaining.`
+    : "ElevenLabs · Check plan eligibility and remaining credits in your dashboard.";
   const options = new Map<string, Voice>();
+  let listed = 0;
   const query = new URLSearchParams({ page_size: "100", include_total_count: "false" });
   if (selected) for (const v of selected) query.append("voice_ids", v.voiceId);
   for (let i = 0; i < 10; i++) {
     const result = await get(key, "/v2/voices?" + query, "Voices read", page);
+    listed += result.voices.length;
     for (const entry of result.voices) {
-      if (entry.available_for_tiers?.length && !entry.available_for_tiers.includes(quota.tier)) continue;
+      if (quota && entry.available_for_tiers?.length && !entry.available_for_tiers.includes(quota.tier)) continue;
       if (automatic && (entry.sharing || !["generated", "premade"].includes(entry.category ?? ""))) continue;
       const saved = selected?.find(v => v.voiceId === entry.voice_id);
       const { language: lang, age, accent, gender, description, use_case } = entry.labels ?? {};
@@ -60,9 +66,9 @@ export async function checkVoices(key: string, language: string, selected?: Voic
     query.set("next_page_token", result.next_page_token);
   }
   if (selected && (assigned ?? selected.map(v => v.voiceId)).some(id => !options.has(id)))
-    throw new LocalError(balance + "A selected voice is missing. Check the ElevenLabs workspace and existing cast.");
+    throw new LocalError(balance + " A selected voice is missing. Check the ElevenLabs workspace and existing cast.");
   const voices = selected?.filter(v => options.has(v.voiceId)) ?? [...options.values()].slice(0, 8);
   if (!voices.length)
-    throw new LocalError(balance + "No suitable voices found. Add voices you can use or supply approved IDs in KATARI_VOICES.");
-  return { voices, tier: quota.tier, remaining };
+    throw new LocalError(balance + ` No suitable voices found among ${listed} checked. Add voices you can use or supply approved IDs in KATARI_VOICES.`);
+  return { voices, tier: quota?.tier, remaining, balance };
 }

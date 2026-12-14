@@ -88,8 +88,8 @@ async function run() {
   }
   if (cmd.action === "models") return models();
   if (cmd.action === "voices") {
-    const { tier, remaining, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en");
-    console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} English voice choices.`);
+    const { balance, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en", { skipQuota: cmd.skipQuota });
+    console.log(`${balance} ${voices.length} English voice candidates.`);
     return;
   }
   const book = await importBook(cmd.path!, cmd);
@@ -119,8 +119,10 @@ async function run() {
   if (send) console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
   else console.log("Directions are saved. No OpenAI access is needed.");
   const elevenKey = await key("ELEVENLABS_API_KEY");
-  const { voices, tier, remaining } = await checkRoster(elevenKey, book.language, library.voices, library.requiredVoices);
-  console.log(`ElevenLabs · ${tier} · ${remaining} account units remaining · ${voices.length} voice choices.`);
+  const { voices, remaining, balance } = await checkRoster(elevenKey, book.language, {
+    saved: library.voices, assigned: library.requiredVoices, skipQuota: cmd.skipQuota,
+  });
+  console.log(`${balance} ${voices.length} voice candidates.`);
   if (voices.length === 1) console.log("One voice is available. Add more eligible voices for a distinct cast.");
   const quote = await measure(library.production, voices);
   console.log(describe(quote, cmd.billing));

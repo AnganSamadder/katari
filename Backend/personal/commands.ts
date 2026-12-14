@@ -19,6 +19,7 @@ export const usage = `Katari personal narration · Mac
   --model gpt-6.3-astra|gpt-6.2-sol    Defaults to Astra
   --scope preview|chapter|book         Defaults to a short preview
   --from N                 One-based passage for a preview or chapter
+  --skip-quota             Use only Voices read for voices or check
   --json                   Aggregate counts for an offline estimate
 
 Render asks for separate approval before sending book text. Sign-in never starts a recording.`;
@@ -32,6 +33,7 @@ const command = z.strictObject({
   scope: z.enum(["preview", "chapter", "book"]).default("preview"),
   from: z.string().regex(/^[1-9]\d{0,7}$/).transform(Number).optional().transform(n => n ?? 0),
   json: z.boolean().default(false),
+  skipQuota: z.boolean().default(false),
 });
 
 export function parseCommand(args: string[]) {
@@ -39,15 +41,18 @@ export function parseCommand(args: string[]) {
     const { values, positionals, tokens } = parseArgs({ args, strict: true, allowPositionals: true, tokens: true, options: {
       profile: { type: "string" }, billing: { type: "string" }, model: { type: "string" },
       scope: { type: "string" }, from: { type: "string" }, output: { type: "string" }, json: { type: "boolean" },
+      "skip-quota": { type: "boolean" },
     } });
     const names = tokens.filter(t => t.kind === "option").map(t => t.name);
     if (new Set(names).size !== names.length) throw new Error();
     const [action, path] = positionals;
-    const result = command.parse({ action, path, ...values });
+    const { "skip-quota": skipQuota, ...options } = values;
+    const result = command.parse({ action, path, skipQuota, ...options });
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
     if (positionals.length !== (book ? 2 : 1) || !!values.output !== (action === "render") ||
         (!book && (values.scope || values.from || values.model)) || (result.scope === "book" && result.from) ||
         (values.json && action !== "estimate") ||
+        (skipQuota && !["voices", "check"].includes(action)) ||
         (values.billing && !["models", "estimate", "check", "render"].includes(action))) throw new Error();
     return result;
   } catch {
@@ -79,6 +84,7 @@ export function approvalText(quote: Estimate, route: Route) {
   return `RECORD ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}`;
 }
 
-export function requireVoiceBalance(remaining: number) {
-  if (!(remaining > 0)) throw new LocalError("No ElevenLabs balance is available. Check usage before recording.");
+export function requireVoiceBalance(remaining: number | undefined) {
+  if (remaining === undefined || !(remaining > 0))
+    throw new LocalError("No ElevenLabs balance is available. Check usage before recording.");
 }

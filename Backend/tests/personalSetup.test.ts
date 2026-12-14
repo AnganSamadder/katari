@@ -41,7 +41,7 @@ it("will not substitute a different voice or expose a provider error", async () 
   })).mockResolvedValueOnce(Response.json({ message: "Private error" }, { status: 401 }));
   vi.stubGlobal("fetch", requests);
   await expect(checkVoices("key", "en", [{ voiceId: "lost", style: "voice", language: "en" }])).rejects.toThrow(/voice/i);
-  await expect(checkVoices("key", "en")).rejects.toThrow(/User read/);
+  await expect(checkVoices("key", "en")).rejects.toThrow(/User read.*--skip-quota.*voices.*check/);
 });
 
 it("defaults to ChatGPT and an Astra preview, and requires an explicit API choice", async () => {
@@ -80,6 +80,24 @@ it("can check voice availability alone without choosing a book or starting a gen
   expect(() => parseCommand(["voices", "file.epub"])).toThrow();
 });
 
+it("checks voices without User access and never treats an unknown balance as permission to record", async () => {
+  vi.stubEnv("KATARI_VOICES", undefined);
+  expect(parseCommand(["check", "file.epub", "--skip-quota"]).skipQuota).toBe(true);
+  expect(parseCommand(["voices", "--skip-quota"]).skipQuota).toBe(true);
+  for (const args of [["render", "file.epub", "--output", "test.katariaudio"], ["estimate", "file.epub"], ["login"]])
+    expect(() => parseCommand([...args, "--skip-quota"])).toThrow();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ voices: [example], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  const check = await checkRoster("key", "en", { skipQuota: true });
+  expect(check.tier).toBeUndefined();
+  expect(check.balance).toContain("dashboard");
+  expect(check.voices.length).toBe(1);
+  expect(() => requireVoiceBalance(check.remaining)).toThrow(/balance/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0][0])).toContain("/v2/voices?");
+  expect(fetcher.mock.calls[0][1]?.method).toBe("GET");
+});
+
 it("reports remaining quota even for a new account with no automatic voice choices", async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
     voices: [], has_more: false,
@@ -116,10 +134,11 @@ it("applies a narrowed roster before reusing saved choices and refuses to cast a
     ? quota() : Response.json({ voices: [example, { ...example, voice_id: "guest" }], has_more: false }));
   vi.stubGlobal("fetch", fetcher);
   vi.stubEnv("KATARI_VOICES", JSON.stringify(selected.slice(0, 1)));
-  expect((await checkRoster("key", "en", selected, ["narrator"])).voices).toEqual(selected.slice(0, 1));
-  await expect(checkRoster("key", "en", selected, ["guest"])).rejects.toThrow(/missing/);
+  const options = { saved: selected, assigned: ["narrator"] };
+  expect((await checkRoster("key", "en", options)).voices).toEqual(selected.slice(0, 1));
+  await expect(checkRoster("key", "en", { ...options, assigned: ["guest"] })).rejects.toThrow(/missing/);
   vi.stubEnv("KATARI_VOICES", "");
-  await expect(checkRoster("key", "en", selected, ["narrator"])).rejects.toThrow();
+  await expect(checkRoster("key", "en", options)).rejects.toThrow();
 });
 
 it("revalidates automatic voice sources when reopening a cast", async () => {
@@ -128,7 +147,7 @@ it("revalidates automatic voice sources when reopening a cast", async () => {
   vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
     voices: [{ ...example, sharing: { rate: 3 } }], has_more: false,
   })));
-  await expect(checkRoster("key", "en", saved, ["narrator"])).rejects.toThrow(/missing/);
+  await expect(checkRoster("key", "en", { saved, assigned: ["narrator"] })).rejects.toThrow(/missing/);
 });
 
 it("normalizes local profile names on a case-insensitive Mac and refuses contradictory billing flags", () => {
