@@ -123,3 +123,17 @@ test("long opening paragraphs cannot crowd the final chapters out of casting", (
   expect(samples.at(-1)).toMatch(/^Passage 199 /);
   expect([...samples.join("")].length).toBeLessThanOrEqual(9600);
 });
+
+test("a licensed passage cannot displace a compatible personal cast on a partial match", () => {
+  const mixed = candidate("a", "mixed"), master = candidate("x", "catalog");
+  mixed.parent = master.parent = master.id;
+  mixed.parts.push({ ...candidate("b", "addition").parts[0], licensed: false });
+  mixed.cast.roles.push({ roleId: "mira", voiceId: "m", description: "Traveler", aliases: ["ミラ"] });
+  mixed.cast.pronunciations.push({ name: "Mira", reading: "MEER-ah" });
+  for (const history of [[mixed, master], [master, mixed]]) {
+    const result = plan(selection("xY"), history);
+    expect(result.parent).toBe(master.id);
+    expect(result.credits).toBe(10);
+    expect(result.cast).toEqual(mixed.cast);
+  }
+});

@@ -178,7 +178,9 @@ export class Planner {
       changed = true;
     }
     if (!changed) return;
-    this.consider(pool, pool.cast);
+    // Prefer a compatible personal cast on equal coverage, including when
+    // only the licensed take provides audio for this particular chapter.
+    if (!parent) this.consider(pool, pool.cast);
     // A recording may depend on at most one revocable grant. Don't copy
     // unrelated production notes from an unselected catalog master.
     for (const other of this.takes) {
@@ -187,6 +189,7 @@ export class Planner {
       const mixed = compatibleCast(personal.cast, shared.cast);
       if (mixed) this.consider(personal, mixed, shared);
     }
+    if (parent) this.consider(pool, pool.cast);
   }
 
   private consider(first: Takes, cast: Cast, second?: Takes) {
