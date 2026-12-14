@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { authorizeCatalog, candidates, contribute, contributionState, popularVoice, vote } from "./catalog";
+import { authorizeCatalog, contribute, contributionState, popularVoice, vote } from "./catalog";
 import { balance, hold, settle } from "./credits";
 import { forgetEdition, indexEdition, related } from "./editions";
 import { cast, take } from "./schema";
@@ -42,9 +42,8 @@ export const options = internalQuery({
   handler: async (ctx, args) => {
     const { owner, work, language } = args;
     const last = await byWork(ctx, args).first();
-    const ids = await candidates(ctx, owner, work, language);
     const alternatives = await related(ctx, owner, language, args.landmarks);
-    return { ids, alternatives, latest: last?._id ?? null, balance: await balance(ctx, owner),
+    return { alternatives, latest: last?._id ?? null, balance: await balance(ctx, owner),
       popular: await popularVoice(ctx, work, language) };
   },
 });

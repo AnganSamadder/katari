@@ -28,7 +28,7 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
   const approved = new Set(voices.map(v => v.voiceId));
   const config = await version(voices);
   const keys = landmarks(input.passages);
-  const { ids, alternatives, latest, balance, popular } = await ctx.runQuery(internal.jobs.options, {
+  const { alternatives, latest, balance, popular } = await ctx.runQuery(internal.jobs.options, {
     owner, work, language, landmarks: keys,
   });
   const planner = new Planner(input);
@@ -39,16 +39,22 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
     const value = await ctx.runQuery(internal.jobs.candidate, { owner, id });
     if (value) planner.include(value);
   }
-  let cursor: string | null = null;
-  do {
-    const page: { ids: Id<"books">[]; next: string | null } = await ctx.runQuery(internal.jobs.history, { owner, work, language, cursor });
-    for (const id of page.ids) {
-      await compare(id);
-      if (planner.full) break;
+  for (const access of ["personal", "global", "entitled"] as const) {
+    let cursor: string | null = null;
+    while (!planner.full) {
+      const args = { owner, work, language, cursor };
+      const page: { ids: Id<"books">[]; next: string | null } = access === "personal"
+        ? await ctx.runQuery(internal.jobs.history, args)
+        : await ctx.runQuery(internal.catalog.candidates, { ...args, access });
+      for (const id of page.ids) {
+        await compare(id);
+        if (planner.full) break;
+      }
+      if (!page.next) break;
+      cursor = page.next;
     }
-    cursor = page.next;
-  } while (cursor && !planner.full);
-  for (const id of [...ids, ...alternatives]) {
+  }
+  for (const id of alternatives) {
     if (planner.full) break;
     await compare(id);
   }

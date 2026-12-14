@@ -504,3 +504,11 @@ test("a changed speaker cue also re-records a dependent reply", async () => {
   const { quote } = await prepare(["The ferryman called.", ...source.slice(1)]);
   expect(quote).toMatchObject({ reused: 1, credits: "The ferryman called.“Wait!”".length });
 });
+
+test("a contextual reply at the chapter break stays free when chapters are combined", async () => {
+  await grant();
+  const one = ["Mira called.", "“Wait!”"], two = ["He stopped."];
+  for (const chapter of [one, two]) await finish(await call("start", (await prepare(chapter)).order));
+  const { quote } = await prepare([...one, ...two], key, [0, 2]);
+  expect(quote).toMatchObject({ credits: 0, reused: 3, uploads: [] });
+});

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  authorizeCatalog, candidates, contribute, contributionState, popularVoice, removeVotes, vote,
+  authorizeCatalog, contribute, contributionState, popularVoice, removeVotes, vote,
 } from "../convex/catalog";
 import { related } from "../convex/editions";
 import schema from "../convex/schema";
@@ -29,12 +29,26 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+async function candidates(t: TestConvex<typeof schema>, owner: string, work: string, language: string) {
+  const ids: Id<"books">[] = [];
+  for (const access of ["global", "entitled"] as const) {
+    let cursor: string | null = null;
+    do {
+      const page: { ids: Id<"books">[]; next: string | null } =
+        await t.query(catalog.candidates, { owner, work, language, access, cursor });
+      ids.push(...page.ids);
+      cursor = page.next;
+    } while (cursor);
+  }
+  return ids;
+}
+
 function readerActions(t: TestConvex<typeof schema>, jobId: Id<"books">) {
   return {
     set: (enabled: boolean) => t.mutation(async ctx => contribute(ctx, (await ctx.db.get(jobId))!, enabled)),
     state: () => t.query(async ctx => contributionState(ctx, (await ctx.db.get(jobId))!)),
     read: () => t.query(ctx => authorizeCatalog(ctx, other, jobId)),
-    lookup: () => t.query(ctx => candidates(ctx, other, work, language)),
+    lookup: () => candidates(t, other, work, language),
     offers: async () => (await t.query(catalog.submissions, { cursor: null })).offers,
   };
 }
@@ -184,7 +198,7 @@ test("publication requires reviewed operator masters and proof for the entire ba
     { evidence: "  " }, { expiresAt: now }, { expiresAt: Infinity }]) {
     await expect(t.mutation(catalog.grant, { editions: [entry, { ...entry, ...invalid }] }))
       .rejects.toThrow("invalid_publication");
-    expect(await t.query(ctx => candidates(ctx, owner, work, language))).toEqual([]);
+    expect(await candidates(t, owner, work, language)).toEqual([]);
   }
   vi.stubEnv("KATARI_CATALOG_OWNER", undefined);
   await expect(t.mutation(catalog.grant, { editions: [entry] })).rejects.toThrow("invalid_publication");
@@ -194,7 +208,7 @@ test("catalog lookup and each read enforce the current edition, operator, state 
   const t = convexTest(schema, modules);
   const jobId = await book(t);
   const access = () => t.query(ctx => authorizeCatalog(ctx, owner, jobId));
-  const lookup = () => t.query(ctx => candidates(ctx, owner, work, language));
+  const lookup = () => candidates(t, owner, work, language);
   expect(await access()).toBe(false);
   const entry = { jobId, ...proof, access: "global" } as const;
   await t.mutation(catalog.grant, { editions: [entry, entry] });
@@ -202,8 +216,8 @@ test("catalog lookup and each read enforce the current edition, operator, state 
     .rejects.toThrow("withdraw_before_replacing");
   expect(await access()).toBe(true);
   expect(await lookup()).toEqual([jobId]);
-  expect(await t.query(ctx => candidates(ctx, owner, work, "ja"))).toEqual([]);
-  expect(await t.query(ctx => candidates(ctx, owner, "22".repeat(32), language))).toEqual([]);
+  expect(await candidates(t, owner, work, "ja")).toEqual([]);
+  expect(await candidates(t, owner, "22".repeat(32), language)).toEqual([]);
   vi.stubEnv("KATARI_CATALOG_OWNER", other);
   expect(await access()).toBe(false);
   vi.stubEnv("KATARI_CATALOG_OWNER", publisher);
@@ -235,8 +249,8 @@ test("purchases apply only to one reader and grant, and can expire or be revoked
   await t.mutation(catalog.entitle, purchase);
   expect(await read()).toBe(true);
   expect(await read(other)).toBe(false);
-  expect(await t.query(ctx => candidates(ctx, other, work, language))).toEqual([]);
-  expect(await t.query(ctx => candidates(ctx, owner, work, language))).toEqual([jobId]);
+  expect(await candidates(t, other, work, language)).toEqual([]);
+  expect(await candidates(t, owner, work, language)).toEqual([jobId]);
   await t.mutation(catalog.revoke, { owner, jobId });
   expect(await read()).toBe(false);
   await t.mutation(catalog.entitle, purchase);
@@ -259,8 +273,21 @@ test("other readers' licensed editions cannot hide a playable recording", async 
     ...licensed.map(id => ({ jobId: id, ...proof, access: "entitled" as const })),
   ] });
   await t.mutation(catalog.entitle, { jobId: licensed[0], owner, ...proof });
-  expect(await t.query(ctx => candidates(ctx, owner, work, language))).toEqual([jobId, licensed[0]]);
-  expect(await t.query(ctx => candidates(ctx, other, work, language))).toEqual([jobId]);
+  expect(await candidates(t, owner, work, language)).toEqual([jobId, licensed[0]]);
+  expect(await candidates(t, other, work, language)).toEqual([jobId]);
+});
+
+test("withdrawn grants never hide a still-entitled short edition on the next page", async () => {
+  const t = convexTest(schema, modules);
+  const first = await book(t);
+  const withdrawn = await Promise.all(Array.from({ length: 34 }, () => book(t)));
+  const editions = [first, ...withdrawn].map(jobId => ({ jobId, ...proof, access: "entitled" as const }));
+  await t.mutation(catalog.grant, { editions });
+  for (const { jobId } of editions) {
+    await t.mutation(catalog.entitle, { jobId, owner, ...proof, expiresAt: proof.expiresAt - Number(jobId === first) });
+  }
+  await t.mutation(catalog.withdraw, { jobIds: withdrawn });
+  expect(await candidates(t, owner, work, language)).toEqual([first]);
 });
 
 test("one retractable vote per reader, work and language, with a three-reader threshold", async () => {

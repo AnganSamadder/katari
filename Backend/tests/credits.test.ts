@@ -72,6 +72,16 @@ test("competing holds cannot overspend, and cancellation releases the winner onl
   expect(await t.query(ctx => balance(ctx, owner))).toBe(10);
 });
 
+test("a delayed first delivery can redeem a retired pack without offering it for sale", async () => {
+  const t = convexTest(schema, modules);
+  vi.stubEnv("APPLE_BUNDLE_ID", "test.katari");
+  vi.stubEnv("APPLE_ROOT_CERTIFICATES", "test");
+  vi.stubEnv("APPLE_RETIRED_CREDIT_PRODUCTS", '["pack"]');
+  expect((await t.query(internal.credits.account, { owner })).products)
+    .toEqual([{ productId: "pack", credits: 10, retired: true }]);
+  expect(await t.mutation(internal.credits.applyTransaction, purchase)).toBe(10);
+});
+
 test("a purchase is bound to one buyer, product, environment and original award", async () => {
   const t = convexTest(schema, modules);
   const apply = internal.credits.applyTransaction;

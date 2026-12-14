@@ -30,12 +30,38 @@ test("a preview and later chapter can both contribute if their cast is compatibl
   expect(plan(selection("abcdef"), [candidate("abc"),candidate("def","b","other")]).credits).toBe(30);
   expect(plan({...selection("abc"), narrator:"other"}, [candidate("abc")]).credits).toBe(30);
 });
+test("an overlapping preview never hides the complete take, even with no interior cuts", () => {
+  const original = candidate("abc", "book");
+  original.parts[0].cuts = [true, false, false];
+  const result = plan(selection("abcd"), [candidate("a", "preview"), candidate("d", "end"), original]);
+  expect(result.credits).toBe(0);
+  expect(result.scenes.map(s => [s.source?.id, s.count])).toEqual([["book", 3], ["end", 1]]);
+});
+
+test("the chosen edit preserves a longer intact take over a shorter overlapping replacement", () => {
+  const a = candidate("abc", "earlier"), b = candidate("cd", "later");
+  a.parts[0].cuts = [true, false, false];
+  b.parts[0].cuts = [true, false];
+  const result = plan(selection("abcd"), [b, a]);
+  expect(result.credits).toBe(10);
+  expect(result.scenes[0]).toMatchObject({ count: 3, source: { id: "earlier" } });
+});
 test("separate masters never get mixed and a private cast cannot leak across readers", () => {
   const a = candidate("abc"), b = candidate("def","b");
   a.parent = a.id; b.parent = b.id;
   const result = plan(selection("abcdef"), [a,b]);
   expect(result.credits).toBe(30);
   expect(result.parent).toBe(a.id);
+});
+test("switching masters preserves compatible privately paid passages", () => {
+  const mixed = candidate("a", "older"), newer = candidate("ab", "newer");
+  mixed.parent = mixed.id;
+  mixed.parts.push({ ...candidate("c", "paid").parts[0], licensed: false });
+  newer.parent = newer.id;
+  const result = plan(selection("abc"), [mixed, newer]);
+  expect(result.parent).toBe(newer.id);
+  expect(result.credits).toBe(0);
+  expect(result.scenes.map(s => s.source?.id)).toEqual(["newer", "paid"]);
 });
 test("split new scenes at chapters, 32 passages and natural text limits", () => {
   const request = selection("a".repeat(60));

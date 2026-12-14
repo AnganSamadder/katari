@@ -50,14 +50,16 @@ export function appAccountToken(owner: string): string {
 
 function products() {
   const config = JSON.parse(process.env.APPLE_CREDIT_PRODUCTS || "{}");
-  if (!config || typeof config !== "object" || Array.isArray(config)) {
+  const retired = JSON.parse(process.env.APPLE_RETIRED_CREDIT_PRODUCTS || "[]");
+  if (!config || typeof config !== "object" || Array.isArray(config) || !Array.isArray(retired) ||
+      retired.some(id => typeof id !== "string" || !Object.hasOwn(config, id))) {
     throw new ConvexError("invalid_store_configuration");
   }
   return Object.entries(config).map(([productId, credits]) => {
     if (!productId || typeof credits !== "number" || !Number.isSafeInteger(credits) || credits <= 0) {
       throw new ConvexError("invalid_store_configuration");
     }
-    return { productId, credits };
+    return { productId, credits, ...(retired.includes(productId) && { retired: true }) };
   });
 }
 
@@ -74,7 +76,7 @@ export const account = internalQuery({
   args: { owner: v.string() },
   returns: v.object({
     balance: v.number(), appAccountToken: v.string(),
-    products: v.array(v.object({ productId: v.string(), credits: v.number() })),
+    products: v.array(v.object({ productId: v.string(), credits: v.number(), retired: v.optional(v.boolean()) })),
   }),
   handler: async (ctx, { owner }) => ({
     balance: await balance(ctx, owner),

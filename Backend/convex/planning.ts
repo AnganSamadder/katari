@@ -55,8 +55,8 @@ function align(candidate: Candidate, input: Selection) {
   const safe = reusableRanges(mapping.map((i,j) => {
     if (i !== null && boundaries.has(j) && !cuts[i]) return null;
     if (i === null || !contextual[i]) return i;
-    if ((j > 0 && mapping[j - 1] !== i - 1) ||
-        (j + 1 < mapping.length && mapping[j + 1] !== i + 1)) return null;
+    if ((!boundaries.has(j) && mapping[j - 1] !== i - 1) ||
+        (j + 1 < mapping.length && !boundaries.has(j + 1) && mapping[j + 1] !== i + 1)) return null;
     return i;
   }), cuts);
   const groups: Scene[] = [];
@@ -87,22 +87,53 @@ function compatible(a: Cast, b: Cast): boolean {
   return voices.size <= 40 && b.pronunciations.every(p => !names.has(p.name) || names.get(p.name) === p.reading);
 }
 
+// Groups end only at safe cuts. Pick the combination that saves the most
+// characters, so a newer preview cannot block an older uninterrupted take.
+function combine(previous: Scene[], incoming: Scene[], costs: Float64Array) {
+  const length = costs.length - 1;
+  const scores = new Float64Array(length + 1);
+  const choices = new Array<Scene | undefined>(length);
+  let a = previous.length - 1, b = incoming.length - 1;
+  for (let i = length - 1; i >= 0; i--) {
+    scores[i] = scores[i + 1];
+    for (const group of [previous[a], incoming[b]]) {
+      if (group?.first !== i) continue;
+      const end = i + group.count;
+      const score = costs[end] - costs[i] + scores[end];
+      if (score > scores[i]) {
+        scores[i] = score;
+        choices[i] = group;
+      }
+    }
+    if (previous[a]?.first === i) a--;
+    if (incoming[b]?.first === i) b--;
+  }
+  const groups: Scene[] = [];
+  for (let i = 0; i < length;) {
+    const group = choices[i];
+    if (group) groups.push(group);
+    i += group?.count ?? 1;
+  }
+  return { groups, score: scores[0] };
+}
+
 // Only the selected take and the candidate currently being compared live in
 // memory. A history of many separate chapters must not evict a paid chapter.
 export class Planner {
-  private sources: (Source | undefined)[];
+  private groups: Scene[] = [];
+  private costs: Float64Array;
   private cast?: Cast;
   private parent?: Id<"books">;
   private narrator?: string;
-  private covered = 0;
   private score = 0;
 
   constructor(private input: Selection) {
-    this.sources = new Array(input.passages.length);
+    this.costs = new Float64Array(input.passages.length + 1);
+    input.passages.forEach((p, i) => { this.costs[i + 1] = this.costs[i] + p.count; });
     this.narrator = input.narrator;
   }
 
-  get full() { return this.covered === this.input.passages.length; }
+  get full() { return this.score === this.costs[this.costs.length - 1]; }
 
   include(candidate: Candidate) {
     if (this.full || (this.input.narrator && this.input.narrator !== candidate.narrator)) return;
@@ -120,14 +151,28 @@ export class Planner {
       }
       return;
     }
-    const conflicting = (this.parent && candidate.parent && this.parent !== candidate.parent) ||
-      (this.cast && !compatible(this.cast, candidate.cast));
-    if (conflicting && this.score >= score) return;
-    if (conflicting) {
-      this.sources.fill(undefined);
-      this.cast = undefined;
-      this.parent = undefined;
-      this.score = this.covered = 0;
+    const switching = this.parent && candidate.parent && this.parent !== candidate.parent;
+    let parent = candidate.parent ?? this.parent;
+    let best = { groups, score };
+    if (this.groups.length && this.cast && compatible(this.cast, candidate.cast)) {
+      const personal = (scene: Scene) => !scene.source?.licensed;
+      best = combine(switching ? this.groups.filter(personal) : this.groups, groups, this.costs);
+      if (switching) {
+        const keep = combine(this.groups, groups.filter(personal), this.costs);
+        if (keep.score > best.score) {
+          best = keep;
+          parent = this.parent;
+        }
+      }
+    }
+    if (best.score <= this.score) return;
+    if (best.score === score) {
+      this.groups = groups;
+      this.score = score;
+      this.narrator = candidate.narrator;
+      this.cast = candidate.cast;
+      this.parent = groups.some(group => group.source?.licensed) ? candidate.parent : undefined;
+      return;
     }
     const roles = new Map(this.cast?.roles.map(r => [r.roleId, r]));
     const names = new Map(this.cast?.pronunciations.map(p => [p.name, p]));
@@ -139,26 +184,19 @@ export class Planner {
     }
     for (const p of candidate.cast.pronunciations) names.set(p.name, p);
     if (names.size > 100) return;
-    const before = this.covered;
-    for (const group of groups) {
-      const { first, count } = group;
-      const source = group.source!;
-      if (this.sources.slice(first, first + count).some(Boolean)) continue;
-      if (source.licensed) this.parent = candidate.parent;
-      for (let i = 0; i < count; i++) {
-        this.sources[first + i] = { ...source, from: source.from + i };
-        this.score += this.input.passages[first + i].count;
-      }
-      this.covered += count;
-    }
-    if (this.covered > before) {
-      this.cast = { roles: [...roles.values()], pronunciations: [...names.values()] };
-      this.narrator = candidate.narrator;
-    }
+    this.groups = best.groups;
+    this.score = best.score;
+    this.cast = { roles: [...roles.values()], pronunciations: [...names.values()] };
+    this.narrator = candidate.narrator;
+    this.parent = best.groups.some(group => group.source?.licensed) ? parent : undefined;
   }
 
   result() {
-    const { input, sources, cast, parent, narrator } = this;
+    const { input, cast, parent, narrator } = this;
+    const sources = new Array<Source | undefined>(input.passages.length);
+    for (const { first, count, source } of this.groups) {
+      for (let i = 0; i < count; i++) sources[first + i] = { ...source!, from: source!.from + i };
+    }
     const scenes: Scene[] = [];
     const chapters = new Set(input.chapters);
     let credits = 0, reused = 0, size = 0;

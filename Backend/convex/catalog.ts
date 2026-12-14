@@ -245,22 +245,32 @@ export async function authorizeCatalog(ctx: QueryCtx, owner: string, jobId: Id<"
   return !!current && allowed(ctx, owner, current);
 }
 
-export async function candidates(ctx: QueryCtx, owner: string, work: string, language: string): Promise<Id<"books">[]> {
-  // Other readers' licensed editions cannot crowd out an available recording.
-  const tickets = await ctx.db.query("entitlements").withIndex("by_owner_edition_expiry", q =>
-    q.eq("owner", owner).eq("work", work).eq("language", language).gt("expiresAt", Date.now()))
-    .order("desc").take(4);
-  const matches = await ctx.db.query("publications").withIndex("by_edition_access_expiry", q =>
-    q.eq("work", work).eq("language", language).eq("access", "global").gt("expiresAt", Date.now()))
-    .order("desc").take(4);
-  for (const ticket of tickets) {
-    const grant = await ctx.db.get(ticket.publicationId);
-    if (grant?.jobId === ticket.jobId && grant.work === work && grant.language === language) matches.push(grant);
-  }
-  const ids = [];
-  for (const match of matches) if (await allowed(ctx, owner, match)) ids.push(match.jobId);
-  return ids;
-}
+// Page each index separately. Withdrawn tickets and other editions of the
+// same title can precede a valid grant, particularly for individual chapters.
+export const candidates = internalQuery({
+  args: { owner: v.string(), ...edition, access: rights.access, cursor },
+  returns: v.object({ ids: v.array(v.id("books")), next: cursor }),
+  handler: async (ctx, { owner, work, language, access, cursor }) => {
+    const options = { cursor, numItems: 32 };
+    const ids: Id<"books">[] = [];
+    if (access === "global") {
+      const page = await ctx.db.query("publications").withIndex("by_edition_access_expiry", q =>
+        q.eq("work", work).eq("language", language).eq("access", "global").gt("expiresAt", Date.now()))
+        .order("desc").paginate(options);
+      for (const grant of page.page) if (await allowed(ctx, owner, grant)) ids.push(grant.jobId);
+      return { ids, next: page.isDone ? null : page.continueCursor };
+    }
+    const page = await ctx.db.query("entitlements").withIndex("by_owner_edition_expiry", q =>
+      q.eq("owner", owner).eq("work", work).eq("language", language).gt("expiresAt", Date.now()))
+      .order("desc").paginate(options);
+    for (const ticket of page.page) {
+      const grant = await ctx.db.get(ticket.publicationId);
+      if (grant?.jobId === ticket.jobId && grant.work === work && grant.language === language &&
+          await allowed(ctx, owner, grant)) ids.push(grant.jobId);
+    }
+    return { ids, next: page.isDone ? null : page.continueCursor };
+  },
+});
 
 async function adjust(ctx: MutationCtx, work: string, language: string, voiceId: string, delta: 1 | -1) {
   const current = await ctx.db.query("narratorCounts").withIndex("by_edition_voice", q =>
