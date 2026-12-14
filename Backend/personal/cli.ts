@@ -89,7 +89,7 @@ async function run() {
   if (cmd.action === "models") return models();
   if (cmd.action === "voices") {
     const { balance, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en", { skipQuota: cmd.skipQuota });
-    console.log(`${balance} ${voices.length} English voice candidates.`);
+    console.log(`${balance} ${voices.length} English voice candidate${voices.length === 1 ? "" : "s"}.`);
     return;
   }
   const book = await importBook(cmd.path!, cmd);
@@ -122,8 +122,8 @@ async function run() {
   const { voices, remaining, balance } = await checkRoster(elevenKey, book.language, {
     saved: library.voices, assigned: library.requiredVoices, skipQuota: cmd.skipQuota,
   });
-  console.log(`${balance} ${voices.length} voice candidates.`);
-  if (voices.length === 1) console.log("One voice is available. Add more eligible voices for a distinct cast.");
+  console.log(`${balance} ${voices.length} voice candidate${voices.length === 1 ? "" : "s"}.`);
+  if (voices.length === 1) console.log("Add more eligible voices for a distinct cast.");
   const quote = await measure(library.production, voices);
   console.log(describe(quote, cmd.billing));
   console.log("Confirm voice eligibility, rate multipliers, v4 dialogue access and any overages in ElevenLabs.");
