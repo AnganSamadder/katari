@@ -1,0 +1,292 @@
+{
+  "en": {
+    "base": [
+      {
+        "id": "p1",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "By the time Mira reached the landing, the last ferry was a line of yellow windows on the far bank.",
+            "spoken": "By the time Mira reached the landing, the last ferry was a line of yellow windows on the far bank."
+          }
+        ]
+      },
+      {
+        "id": "p2",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "“Wait!”",
+            "spoken": "“Wait!”"
+          },
+          {
+            "speaker": "narrator",
+            "display": " she called. ",
+            "spoken": " she called. "
+          },
+          {
+            "speaker": "Mira",
+            "display": "“You forgot me.”",
+            "spoken": "“You forgot me.”"
+          }
+        ]
+      },
+      {
+        "id": "p3",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "“Wait!”",
+            "spoken": "“Wait!”"
+          },
+          {
+            "speaker": "narrator",
+            "display": " said a voice beside her.",
+            "spoken": " said a voice beside her."
+          }
+        ]
+      },
+      {
+        "id": "p4",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "The ferryman sat under the lantern, folding a paper boat.",
+            "spoken": "The ferryman sat under the lantern, folding a paper boat."
+          }
+        ]
+      },
+      {
+        "id": "p5",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "“Then who’s steering?”",
+            "spoken": "“Then who’s steering?”"
+          },
+          {
+            "speaker": "narrator",
+            "display": " Mira asked.",
+            "spoken": " Mira asked."
+          }
+        ]
+      },
+      {
+        "id": "p6",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "He smoothed the crease with his thumbnail.",
+            "spoken": "He smoothed the crease with his thumbnail."
+          }
+        ]
+      },
+      {
+        "id": "p7",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "“Look at your ticket.”",
+            "spoken": "“Look at your ticket.”"
+          }
+        ]
+      },
+      {
+        "id": "p8",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "The blue stamp read “Return.”",
+            "spoken": "The blue stamp read “Return.”"
+          }
+        ]
+      },
+      {
+        "id": "p9",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "“I haven’t crossed yet.”",
+            "spoken": "“I haven’t crossed yet.”"
+          }
+        ]
+      },
+      {
+        "id": "p10",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "“I know,”",
+            "spoken": "“I know,”"
+          },
+          {
+            "speaker": "narrator",
+            "display": " he said, and set the little boat on the water. ",
+            "spoken": " he said, and set the little boat on the water. "
+          },
+          {
+            "speaker": "ferryman",
+            "display": "“That’s why I came back.”",
+            "spoken": "“That’s why I came back.”"
+          }
+        ]
+      }
+    ],
+    "insertAfter": "p4",
+    "insertion": {
+      "id": "bell",
+      "spans": [
+        {
+          "speaker": "narrator",
+          "display": "A bell rang on the far bank.",
+          "spoken": "A bell rang on the far bank."
+        }
+      ]
+    }
+  },
+  "ja": {
+    "base": [
+      {
+        "id": "p1",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "ミラが船着き場に着いたとき、最終の渡し舟はもう対岸にいた。窓の明かりが一列に並んでいた。",
+            "spoken": "ミラが船着き場に着いたとき、最終の渡し舟はもう対岸にいた。窓の明かりが一列に並んでいた。"
+          }
+        ]
+      },
+      {
+        "id": "p2",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "「待って！」",
+            "spoken": "「待って！」"
+          },
+          {
+            "speaker": "narrator",
+            "display": "ミラは叫んだ。",
+            "spoken": "ミラは叫んだ。"
+          },
+          {
+            "speaker": "Mira",
+            "display": "「私、まだ乗ってない！」",
+            "spoken": "「私、まだ乗ってない！」"
+          }
+        ]
+      },
+      {
+        "id": "p3",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "「待って！」",
+            "spoken": "「待って！」"
+          },
+          {
+            "speaker": "narrator",
+            "display": "すぐ隣で声がした。",
+            "spoken": "すぐ隣で声がした。"
+          }
+        ]
+      },
+      {
+        "id": "p4",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "提灯の下で、船頭が紙の舟を折っていた。",
+            "spoken": "ちょうちんの下で、船頭が紙の舟を折っていた。"
+          }
+        ]
+      },
+      {
+        "id": "p5",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "「じゃあ、あの舟、誰がこいでるの？」",
+            "spoken": "「じゃあ、あの舟、誰がこいでるの？」"
+          },
+          {
+            "speaker": "narrator",
+            "display": "ミラは尋ねた。",
+            "spoken": "ミラは尋ねた。"
+          }
+        ]
+      },
+      {
+        "id": "p6",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "船頭は親指の爪で折り目をなぞった。",
+            "spoken": "船頭は親指の爪で折り目をなぞった。"
+          }
+        ]
+      },
+      {
+        "id": "p7",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "「切符を見てごらん」",
+            "spoken": "「切符を見てごらん」"
+          }
+        ]
+      },
+      {
+        "id": "p8",
+        "spans": [
+          {
+            "speaker": "narrator",
+            "display": "青いはんこで「帰り」とある。",
+            "spoken": "青いはんこで「帰り」とある。"
+          }
+        ]
+      },
+      {
+        "id": "p9",
+        "spans": [
+          {
+            "speaker": "Mira",
+            "display": "「私、まだ向こうに行ってないよ」",
+            "spoken": "「私、まだ向こうに行ってないよ」"
+          }
+        ]
+      },
+      {
+        "id": "p10",
+        "spans": [
+          {
+            "speaker": "ferryman",
+            "display": "「知ってるよ」",
+            "spoken": "「知ってるよ」"
+          },
+          {
+            "speaker": "narrator",
+            "display": "船頭は小さな舟を水に浮かべた。",
+            "spoken": "船頭は小さな舟を水に浮かべた。"
+          },
+          {
+            "speaker": "ferryman",
+            "display": "「だから迎えに来たんだ」",
+            "spoken": "「だから迎えに来たんだ」"
+          }
+        ]
+      }
+    ],
+    "insertAfter": "p4",
+    "insertion": {
+      "id": "bell",
+      "spans": [
+        {
+          "speaker": "narrator",
+          "display": "対岸で鐘が鳴った。",
+          "spoken": "対岸で鐘が鳴った。"
+        }
+      ]
+    }
+  }
+}

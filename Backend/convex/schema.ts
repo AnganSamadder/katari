@@ -1,0 +1,50 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+import { catalogTables } from "./catalog";
+import { creditTables } from "./credits";
+
+export const cast = v.object({
+  roles: v.array(v.object({
+    roleId: v.string(), description: v.string(), aliases: v.array(v.string()), voiceId: v.string(),
+  })),
+  pronunciations: v.array(v.object({ name: v.string(), reading: v.string() })),
+});
+export const state = v.union(
+  v.literal("queued"), v.literal("running"), v.literal("ready"),
+  v.literal("failed"), v.literal("cancelled"), v.literal("uncertain"), v.literal("deleting"),
+);
+export const take = {
+  frames: v.number(), sha256: v.string(), starts: v.array(v.number()),
+  cuts: v.array(v.union(v.number(), v.null())), contextual: v.array(v.boolean()),
+  hashes: v.array(v.string()),
+};
+export default defineSchema({
+  ...creditTables, ...catalogTables,
+  books: defineTable({
+    owner: v.string(), work: v.string(), language: v.string(), state,
+    request: v.string(), token: v.string(), model: v.string(), config: v.string(),
+    landmarks: v.optional(v.array(v.string())), related: v.optional(v.array(v.id("books"))),
+    parent: v.optional(v.id("books")), cast: v.optional(cast), narrator: v.optional(v.string()),
+    total: v.number(), completed: v.number(), credits: v.number(), used: v.number(),
+    attempt: v.number(), updated: v.number(), error: v.optional(v.string()),
+  }).index("by_owner_work", ["owner", "work", "language"])
+    .index("by_owner_request", ["owner", "request"])
+    .index("by_owner_state", ["owner", "state"]),
+  // The private, unperformed script is short-lived. Remove pages as production advances.
+  scripts: defineTable({
+    book: v.id("books"), first: v.number(), json: v.string(),
+  }).index("by_book", ["book", "first"]),
+  productionDays: defineTable({ day: v.number(), scenes: v.number() }).index("by_day", ["day"]),
+  editionKeys: defineTable({
+    book: v.id("books"), scope: v.string(), key: v.string(), owner: v.string(), language: v.string(),
+  }).index("by_book", ["book", "scope"]).index("by_key", ["scope", "language", "key"]),
+  assets: defineTable({
+    file: v.id("_storage"), references: v.number(),
+  }),
+  parts: defineTable({
+    book: v.id("books"), asset: v.id("assets"), first: v.number(), ...take,
+    // The reader's own additions stay private and playable after a catalog grant ends.
+    license: v.optional(v.id("books")),
+    providerId: v.optional(v.string()), providerCost: v.optional(v.number()),
+  }).index("by_book", ["book", "first"]),
+});
