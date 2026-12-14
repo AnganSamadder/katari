@@ -111,15 +111,25 @@ struct PremiumChapterQuote: Equatable, Sendable {
     // Reconstruct legacy excerpt/spine boundaries from the EPUB itself. A set
     // of hashes can suggest a layout, never authorize an incomplete paid job.
     func historicalLayout(in edition: Edition, requests: Set<String>) async throws -> (quote: Self, history: PremiumAttemptHistory)? {
-        guard edition.id == editionID, !requests.isEmpty, !Set(requestIDs).isSubset(of: requests) else { return nil }
-        let history = PremiumAttemptHistory(attempts: requests, excerptAttempts: requests)
+        guard edition.id == editionID, !requests.isEmpty else { return nil }
+        let current = Set(requestIDs)
+        let excerpts = requests.subtracting(current)
+        guard !excerpts.isEmpty else { return nil }
+        // A regular cached prefix can overlap an earlier excerpt. Establish
+        // the earlier layout first, then reuse only identical requests.
+        let history = PremiumAttemptHistory(attempts: requests, excerptAttempts: excerpts)
         do {
-            let other = try await Self.estimate(edition: edition, position: passages.lowerBound, voice: voice, model: model,
-                                                history: history, cachedBytesByRequest: cachedBytesByRequest)
-            guard other.passages == passages, Set(other.requestIDs).isSubset(of: requests) else { return nil }
+            var other = try await Self.estimate(edition: edition, position: passages.lowerBound, voice: voice, model: model,
+                                                history: history)
+            let ids = Set(other.requestIDs)
+            guard other.passages == passages, ids != current, ids.isSubset(of: requests) else { return nil }
+            let shared = cachedBytesByRequest.filter { ids.contains($0.key) }
+            if !shared.isEmpty {
+                other = try await Self.estimate(edition: edition, position: passages.lowerBound, voice: voice, model: model,
+                                                history: history, cachedBytesByRequest: shared)
+            }
             return (other, history)
         } catch is PremiumQuoteError { return nil }
-        catch PremiumReservationError.stale { return nil }
     }
 
     private static func makeChunks(in range: Range<Int>, edition: Edition) throws -> [Chunk] {
