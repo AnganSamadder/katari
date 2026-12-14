@@ -72,7 +72,7 @@ struct AudiobookRecording: View {
                         }
                     }
                 }
-                if let api, status.catalogUnavailable != true {
+                if let api, status.catalogUnavailable != true || status.recommended {
                     Button(status.recommended ? "Withdraw narrator vote" : "Recommend this narrator", systemImage: status.recommended ? "hand.thumbsup.fill" : "hand.thumbsup") {
                         run {
                             try await api.vote(entry.id, recommend: !status.recommended)

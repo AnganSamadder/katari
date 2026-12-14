@@ -144,6 +144,12 @@ final class ReaderAudioFollow: NSObject, UIGestureRecognizerDelegate {
             lastViewport = nil
         }
         revision += 1
+        // Pause remains available while a part loads, but it has no audible text yet.
+        if player.isLoadingAudiobook {
+            pending = nil
+            clearNarrationMark()
+            return nil
+        }
         pending = Request(reader: reader, player: player, index: player.position,
                           recenter: lastViewport == nil, narrating: player.isPlaying, markWhenPaused: markWhenPaused,
                           attachment: attachment, revision: revision)

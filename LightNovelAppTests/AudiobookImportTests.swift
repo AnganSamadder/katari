@@ -77,7 +77,19 @@ final class AudiobookImportTests: XCTestCase {
             XCTAssertEqual(mark, quote, line: line)
         }
         try await expectMark("")
-        player.useAudiobook(loader: library.loader(entry, edition: edition, api: api))
+        let loader = library.loader(entry, edition: edition, api: api)
+        let (buffer, release) = AsyncStream<Void>.makeStream()
+        player.useAudiobook { passage in
+            for await _ in buffer {}
+            return try await loader(passage)
+        }
+        // A pending audio download can be paused, but must not paint the passage as spoken.
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertTrue(player.isPlaying && player.isLoadingAudiobook)
+            try await expectMark("")
+        }
+        release.finish()
         try await expectMark(edition.passages[index].anchor.quote)
         XCTAssertTrue(player.isUsingAudiobook && player.isPlaying)
         try await expectMark(edition.passages[index + 1].anchor.quote)

@@ -79,10 +79,14 @@ struct EPUBReader: View {
     private struct NarrationState: Equatable {
         let position: Int
         let isPlaying: Bool
+        let isLoading: Bool
         let pauseRevision: Int
     }
     private var narrationState: NarrationState? {
-        book.player.map { NarrationState(position: $0.position, isPlaying: $0.isPlaying, pauseRevision: $0.pauseRevision) }
+        book.player.map {
+            NarrationState(position: $0.position, isPlaying: $0.isPlaying, isLoading: $0.isLoadingAudiobook,
+                           pauseRevision: $0.pauseRevision)
+        }
     }
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }

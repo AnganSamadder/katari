@@ -78,14 +78,18 @@ struct AudiobookCreditsTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let token = UUID()
         let first = AudiobookPendingPurchase(token: token, defaults: defaults)
-        #expect(first.begin("small"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(first.begin("small", at: start))
         let reopened = AudiobookPendingPurchase(token: token, defaults: defaults)
         #expect(reopened.product == "small")
         #expect(!reopened.begin("large"))
         reopened.resolve("large")
         AudiobookPendingPurchase(token: UUID(), defaults: defaults).resolve("small")
         #expect(reopened.product == "small")
-        reopened.resolve("small")
+        reopened.resolve("small", purchased: start.addingTimeInterval(-1))
+        reopened.resolve("small", purchased: start.addingTimeInterval(1), revoked: true)
+        #expect(first.product == "small")
+        reopened.resolve("small", purchased: start.addingTimeInterval(1))
         #expect(first.product == nil)
     }
 

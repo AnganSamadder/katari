@@ -6,7 +6,7 @@ import XCTest
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library", "--audiobook-qa"]
-        if catalog { app.launchArguments.append("--qa-audiobook-catalog") }
+        if catalog { app.launchArguments += ["--qa-audiobook-catalog", "--qa-audiobook-expire-on-vote"] }
         app.launch()
         let demo = app.buttons["shelf.demo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 15))
@@ -71,9 +71,12 @@ import XCTest
         tap("audiobook.recommend", in: app)
         let retract = app.buttons["audiobook.recommend"]
         XCTAssertTrue(retract.wait(for: \.label, toEqual: "Withdraw narrator vote", timeout: 5))
+        XCTAssertTrue(app.buttons["audiobook.play"].waitForNonExistence(timeout: 5))
+        tap("audiobook.recommend", in: app)
+        XCTAssertTrue(retract.waitForNonExistence(timeout: 5))
         tap("audiobook.delete", in: app)
         app.alerts["Delete this recording?"].buttons["Delete"].tap()
-        XCTAssertTrue(retract.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["audiobook.delete"].waitForNonExistence(timeout: 5))
     }
 }
 #endif

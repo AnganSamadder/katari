@@ -12,16 +12,18 @@ struct AudiobookPendingPurchase {
         self.key = "audiobook.awaitingPurchase." + token.uuidString
     }
 
-    var product: String? { defaults.string(forKey: key) }
+    var product: String? { defaults.dictionary(forKey: key)?["product"] as? String }
 
-    func begin(_ id: String) -> Bool {
+    func begin(_ id: String, at date: Date = .now) -> Bool {
         guard product == nil else { return false }
-        defaults.set(id, forKey: key)
+        defaults.set(["product": id, "started": date], forKey: key)
         return true
     }
 
-    func resolve(_ id: String) {
-        if product == id { defaults.removeObject(forKey: key) }
+    func resolve(_ id: String, purchased: Date = .now, revoked: Bool = false) {
+        guard product == id, !revoked, let started = defaults.dictionary(forKey: key)?["started"] as? Date,
+              purchased >= started else { return }
+        defaults.removeObject(forKey: key)
     }
 }
 
@@ -97,9 +99,13 @@ enum AudiobookPurchases {
         else { buyer = try await AudiobookCreditAccount.load(using: service) }
         guard let balance = try await buyer.redeem(
             productID: transaction.productID, token: token, signedTransaction: result.jwsRepresentation,
-            using: service, finish: { await transaction.finish() }
+            using: service, finish: {
+                // A refund or delayed duplicate for the same pack cannot clear a newer approval.
+                AudiobookPendingPurchase(token: token).resolve(transaction.productID, purchased: transaction.purchaseDate,
+                                                               revoked: transaction.revocationDate != nil)
+                await transaction.finish()
+            }
         ) else { return false }
-        AudiobookPendingPurchase(token: token).resolve(transaction.productID)
         balances.send((token, balance))
         return true
     }

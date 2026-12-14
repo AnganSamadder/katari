@@ -74,6 +74,9 @@ actor AudiobookFixture: AudiobookTransport {
             for part in job.parts { audio[part.id] = nil }
         case "vote":
             job.recommended = command.recommend == true
+            if job.shared && CommandLine.arguments.contains("--qa-audiobook-expire-on-vote") {
+                job.catalogUnavailable = true
+            }
             jobs[command.id] = job
         case "contribute":
             guard !job.shared, let enabled = command.enabled, command.consent == "reader-stream-v1" else {
