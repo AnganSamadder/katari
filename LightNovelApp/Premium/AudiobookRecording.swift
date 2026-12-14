@@ -50,7 +50,7 @@ struct AudiobookRecording: View {
                 Text("Generation stopped. Check for audio again to continue from available passages.")
                     .foregroundStyle(.secondary)
             }
-            if !status.isActive, let api, status.shared || status.contribution == "pending" || status.contribution == "published" {
+            if !status.isActive, let api, status.shared || status.contribution != nil {
                 Button("Refresh catalog status") {
                     run {
                         let updated = try await api.status(entry.id)

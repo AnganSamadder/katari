@@ -8,6 +8,7 @@ import XCTest
         let audio: Data
         let beforeResponse: @Sendable () async -> Void
         var calls: [String] = []
+        private var authorized = true
         var receipt: Data?
         var receiptRequest: [String: String]?
 
@@ -26,11 +27,16 @@ import XCTest
                 return receipt
             }
             if route == "status" { return try JSONEncoder().encode(status) }
+            if route == "authorize" {
+                guard authorized else { throw AudiobookServiceError.service("access_denied") }
+                return Data("{}".utf8)
+            }
             guard route == "audio" else { throw AudiobookServiceError.invalidResponse }
             return audio
         }
 
         func respondToReceipt(_ data: Data) { receipt = data }
+        func revoke() { authorized = false }
     }
 
     private let edition: Edition = {
@@ -137,7 +143,33 @@ import XCTest
         _ = try await online(1)
         _ = try await online(2)
         let calls = await service.calls
-        XCTAssertEqual(calls, ["status", "audio", "status", "audio"])
+        XCTAssertEqual(calls, ["status", "audio", "status", "audio", "authorize"])
+    }
+
+    func testPreparedCatalogAudioNeedsFreshPermissionAtPlayback() async throws {
+        let (defaults, files) = try store()
+        let library = AudiobookLibrary(defaults: defaults, files: files)
+        let catalog = status("stream", shared: true)
+        try library.record(catalog, offset: 0, edition: edition)
+        let entry = try XCTUnwrap(library.entries(for: edition).first)
+        let service = Service(catalog, audio: audio)
+        let load = library.loader(entry, edition: edition, api: AudiobookAPI(service: service))
+        _ = try await load(0)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await service.calls.count < 4, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let prepared = await service.calls
+        XCTAssertEqual(prepared, ["status", "audio", "status", "audio"])
+        await service.revoke()
+        do {
+            _ = try await load(1)
+            XCTFail("Played a prepared part after its grant ended")
+        } catch AudiobookServiceError.service("access_denied") {}
+        let calls = await service.calls
+        XCTAssertEqual(calls, prepared + ["authorize"])
+        let bytes = try await files.storedBytes()
+        XCTAssertEqual(bytes, 0)
     }
 
     func testPersonalDownloadsWorkOfflineAndKeepSharedBytesUntilLastReferenceIsRemoved() async throws {

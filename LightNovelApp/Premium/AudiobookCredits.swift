@@ -2,6 +2,29 @@ import Combine
 import StoreKit
 import SwiftUI
 
+/// An approval may arrive hours after the purchase sheet disappears.
+struct AudiobookPendingPurchase {
+    private let defaults: UserDefaults
+    private let key: String
+
+    init(token: UUID, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.key = "audiobook.awaitingPurchase." + token.uuidString
+    }
+
+    var product: String? { defaults.string(forKey: key) }
+
+    func begin(_ id: String) -> Bool {
+        guard product == nil else { return false }
+        defaults.set(id, forKey: key)
+        return true
+    }
+
+    func resolve(_ id: String) {
+        if product == id { defaults.removeObject(forKey: key) }
+    }
+}
+
 struct AudiobookCreditAccount: Decodable {
     struct Pack: Decodable, Equatable {
         let productId: String
@@ -76,6 +99,7 @@ enum AudiobookPurchases {
             productID: transaction.productID, token: token, signedTransaction: result.jwsRepresentation,
             using: service, finish: { await transaction.finish() }
         ) else { return false }
+        AudiobookPendingPurchase(token: token).resolve(transaction.productID)
         balances.send((token, balance))
         return true
     }
@@ -98,6 +122,7 @@ struct AudiobookCreditSheet: View {
     @State private var loading = true
     @State private var buying = false
     @State private var pending = false
+    @State private var clearingPending = false
     @State private var message: LocalizedStringKey?
     @State private var revision = 0
 
@@ -111,7 +136,21 @@ struct AudiobookCreditSheet: View {
                     }
                     if loading { ProgressView("Checking balance and purchases") }
                     if buying { ProgressView("Completing purchase") }
-                    if pending { Text("Purchase pending. Your balance will update after approval.") }
+                    if pending, let account {
+                        Text("A purchase is awaiting confirmation. Check your balance before buying again.")
+                        Button("I confirmed the purchase was declined") { clearingPending = true }
+                            .disabled(buying || loading)
+                            .alert("Allow another purchase?", isPresented: $clearingPending) {
+                                Button("Keep waiting", role: .cancel) {}
+                                Button("Clear notice", role: .destructive) {
+                                    let awaiting = AudiobookPendingPurchase(token: account.appAccountToken)
+                                    if let id = awaiting.product { awaiting.resolve(id) }
+                                    pending = false
+                                }
+                            } message: {
+                                Text("This does not cancel an App Store request. If it is approved later, Apple can still charge you.")
+                            }
+                    }
                     if let message { Text(message) }
                 } footer: {
                     Text("One credit covers one new character of text. You’ll see the cost before narration starts. Replays and text already covered are free.")
@@ -155,7 +194,7 @@ struct AudiobookCreditSheet: View {
                 guard update.token == account?.appAccountToken else { return }
                 account?.balance = update.balance
                 onBalance(update.balance)
-                pending = false
+                pending = AudiobookPendingPurchase(token: update.token).product != nil
                 message = "Balance updated."
             }
         }
@@ -175,6 +214,7 @@ struct AudiobookCreditSheet: View {
             let buyer = try await AudiobookCreditAccount.load(using: service)
             try Task.checkCancellation()
             account = buyer
+            pending = AudiobookPendingPurchase(token: buyer.appAccountToken).product != nil
             onBalance(buyer.balance)
             guard !buyer.products.isEmpty else { return }
             guard await AudiobookPurchases.process(StoreKit.Transaction.unfinished, using: service, account: buyer) else {
@@ -206,16 +246,19 @@ struct AudiobookCreditSheet: View {
             message = "Couldn’t confirm the account or credit pack. Check your balance and try again."
             return
         }
+        let awaiting = AudiobookPendingPurchase(token: buyer.appAccountToken)
+        guard awaiting.begin(offer.id) else { pending = true; return }
+        defer { pending = awaiting.product != nil }
         do {
             switch try await purchase(offer.product, options: [.appAccountToken(buyer.appAccountToken)]) {
             case .success(let result):
                 if try await AudiobookPurchases.deliver(result, using: service, account: buyer, expectedID: offer.id) {
                     return
                 }
-            case .pending:
-                pending = true
+            case .pending: return
+            case .userCancelled:
+                awaiting.resolve(offer.id)
                 return
-            case .userCancelled: return
             @unknown default: break
             }
         } catch {

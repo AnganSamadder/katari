@@ -227,13 +227,21 @@ final class AudiobookLibrary {
 
     func loader(_ entry: Entry, edition: Edition, api: AudiobookAPI?) -> PlaybackCoordinator.AudiobookLoader {
         let load = loadPart(entry, edition: edition, api: api)
-        // A catalog grant must still be live when playback reaches each part.
-        guard !entry.status.shared else { return load }
         let buffer = NextPart()
         return { [self] passage in
             try Task.checkCancellation()
             let generation = revision
-            let chapter = try await buffer.read(passage, revision: generation, load: load)
+            let (chapter, prepared) = try await buffer.read(passage, revision: generation, load: load)
+            if prepared, chapter != nil, entry.status.shared {
+                // Prepare the large file while the current take plays. Retain no
+                // offline copy and check its grant again at the transition.
+                guard let api, let job = try? status(entry.id),
+                      let part = job.parts.last(where: { $0.first == passage - entry.offset }) else { return nil }
+                if part.licensed != false {
+                    try await api.authorize(part.id)
+                    guard try status(entry.id).catalogUnavailable != true else { return nil }
+                }
+            }
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
             if let last = chapter?.clips.last?.timings.last?.passage,
@@ -391,7 +399,7 @@ final class AudiobookLibrary {
     }
 }
 
-/// Own just the next verified private part while the current one plays.
+/// Own just the next verified part while the current one plays.
 /// A seek, deletion or changed selection discards any speculative work.
 @MainActor
 private final class NextPart {
@@ -402,12 +410,13 @@ private final class NextPart {
         buffered = (passage, revision, Task { try await load(passage) })
     }
 
-    func read(_ passage: Int, revision: UUID, load: PlaybackCoordinator.AudiobookLoader) async throws -> PremiumGeneratedChapter? {
+    func read(_ passage: Int, revision: UUID, load: PlaybackCoordinator.AudiobookLoader) async throws -> (PremiumGeneratedChapter?, Bool) {
         let next = buffered
         buffered = nil
         if let next, next.passage == passage, next.revision == revision {
             do {
-                return try await withTaskCancellationHandler { try await next.task.value } onCancel: { next.task.cancel() }
+                let result = try await withTaskCancellationHandler { try await next.task.value } onCancel: { next.task.cancel() }
+                return (result, true)
             } catch {
                 // Offline while preparing the next part is recoverable. Fetch once when needed.
                 try Task.checkCancellation()
@@ -415,7 +424,7 @@ private final class NextPart {
         } else {
             next?.task.cancel()
         }
-        return try await load(passage)
+        return (try await load(passage), false)
     }
 
     isolated deinit { buffered?.task.cancel() }

@@ -260,14 +260,30 @@ struct AudiobookAPI: Sendable {
             let enabled: Bool
             let consent = "reader-stream-v1"
         }
-        let result: AudiobookStatus = try await send("contribute", Offer(id: id, enabled: enabled))
-        try result.validate()
-        guard result.id == id, result.state == "ready", !result.shared else { throw AudiobookServiceError.invalidResponse }
-        return result
+        func confirmed(_ status: AudiobookStatus) -> Bool {
+            guard status.id == id, status.state == "ready", !status.shared else { return false }
+            return enabled ? status.contribution == "pending" || status.contribution == "published"
+                           : status.contribution == "eligible" || status.contribution == nil
+        }
+        do {
+            let result: AudiobookStatus = try await send("contribute", Offer(id: id, enabled: enabled))
+            try result.validate()
+            guard confirmed(result) else { throw AudiobookServiceError.invalidResponse }
+            return result
+        } catch {
+            // The response can be lost after an offer or withdrawal commits. Never repeat consent.
+            guard !Task.isCancelled, let current = try? await status(id), confirmed(current) else { throw error }
+            return current
+        }
     }
 
     func audio(_ id: String) async throws -> Data {
         try await request("audio", ["id": id])
+    }
+
+    func authorize(_ id: String) async throws {
+        let result: [String: String] = try await send("authorize", ["id": id])
+        guard result.isEmpty else { throw AudiobookServiceError.invalidResponse }
     }
 
     private func request<Body: Encodable>(_ route: String, _ body: Body) async throws -> Data {

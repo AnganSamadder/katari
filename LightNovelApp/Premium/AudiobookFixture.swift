@@ -12,7 +12,6 @@ actor AudiobookFixture: AudiobookTransport {
         let maxCredits: Int?
     }
     private var jobs: [String: AudiobookStatus] = [:]
-    private var votes: Set<String> = []
     private var audio: [String: Data] = [:]
 
     func request(_ route: String, body: Data) async throws -> Data {
@@ -52,28 +51,39 @@ actor AudiobookFixture: AudiobookTransport {
             }
             let status = AudiobookStatus(id: id, state: "ready", total: total, completed: total,
                                          credits: credits, used: credits, shared: shared, narrator: query.narrator ?? "a",
-                                         parts: parts, error: nil, recommended: false, cast: [
+                                         parts: parts, error: nil, recommended: false,
+                                         contribution: shared ? nil : "eligible", cast: [
                                             .init(id: "narrator", name: "Narrator", voice: query.narrator == "b" ? "Crisp and bright" : "Warm and reflective")
                                          ])
             jobs[id] = status
             return try encoder.encode(status)
         }
-        struct Command: Decodable { let id: String; let recommend: Bool? }
+        struct Command: Decodable {
+            let id: String
+            let recommend: Bool?
+            let enabled: Bool?
+            let consent: String?
+        }
         let command = try JSONDecoder().decode(Command.self, from: body)
         if route == "audio", let bytes = audio[command.id] { return bytes }
-        guard let job = jobs[command.id] else { throw AudiobookServiceError.service("access_denied") }
+        if route == "authorize", audio[command.id] != nil { return Data("{}".utf8) }
+        guard var job = jobs[command.id] else { throw AudiobookServiceError.service("access_denied") }
         switch route {
         case "delete":
             jobs[command.id] = nil
             for part in job.parts { audio[part.id] = nil }
         case "vote":
-            if command.recommend == true { votes.insert(command.id) } else { votes.remove(command.id) }
+            job.recommended = command.recommend == true
+            jobs[command.id] = job
+        case "contribute":
+            guard !job.shared, let enabled = command.enabled, command.consent == "reader-stream-v1" else {
+                throw AudiobookServiceError.invalidResponse
+            }
+            job.contribution = enabled ? "pending" : "eligible"
+            jobs[command.id] = job
+            return try encoder.encode(job)
         case "status":
-            return try encoder.encode(AudiobookStatus(
-                id: job.id, state: job.state, total: job.total, completed: job.completed, credits: job.credits,
-                used: job.used, shared: job.shared, narrator: job.narrator, parts: job.parts, error: nil,
-                recommended: votes.contains(command.id), cast: job.cast
-            ))
+            return try encoder.encode(job)
         default: throw AudiobookServiceError.invalidResponse
         }
         return Data("{}".utf8)

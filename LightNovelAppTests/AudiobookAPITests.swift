@@ -209,4 +209,32 @@ struct AudiobookAPITests {
         try await api.delete("job")
         #expect(try await api.audio("part") == Data([1, 2, 3]))
     }
+
+    @Test func lostContributionResponsesCheckConsentWithoutRepeatingTheOffer() async throws {
+        let part = AudiobookPart(id: "part", sha256: String(repeating: "a", count: 64), frames: 100,
+                                 first: 0, starts: [0, 20, 75])
+        for enabled in [true, false] {
+            var current = job("ready", completed: 3, parts: [part])
+            current.contribution = enabled ? "pending" : "eligible"
+            let response = try JSONEncoder().encode(current)
+            let api = AudiobookAPI(service: Fixture { route, data in
+                let fields = try #require(try JSONSerialization.jsonObject(with: data) as? NSDictionary)
+                if route == "contribute" {
+                    #expect(fields == (["id": "job", "enabled": enabled, "consent": "reader-stream-v1"] as NSDictionary))
+                    throw AudiobookServiceError.unavailable
+                }
+                #expect(route == "status")
+                #expect(fields == (["id": "job"] as NSDictionary))
+                return response
+            })
+            #expect(try await api.contribute("job", enabled: enabled) == current)
+            let unchanged = AudiobookAPI(service: Fixture { route, _ in
+                if route == "status" { return response }
+                throw AudiobookServiceError.unavailable
+            })
+            await #expect(throws: AudiobookServiceError.unavailable) {
+                try await unchanged.contribute("job", enabled: !enabled)
+            }
+        }
+    }
 }

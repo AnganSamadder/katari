@@ -72,6 +72,23 @@ struct AudiobookCreditsTests {
         #expect(await service.submissions == ["delayed"])
     }
 
+    @Test func pendingPurchaseSurvivesRelaunchAndOnlyMatchingDeliveryReleasesIt() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = UUID()
+        let first = AudiobookPendingPurchase(token: token, defaults: defaults)
+        #expect(first.begin("small"))
+        let reopened = AudiobookPendingPurchase(token: token, defaults: defaults)
+        #expect(reopened.product == "small")
+        #expect(!reopened.begin("large"))
+        reopened.resolve("large")
+        AudiobookPendingPurchase(token: UUID(), defaults: defaults).resolve("small")
+        #expect(reopened.product == "small")
+        reopened.resolve("small")
+        #expect(first.product == nil)
+    }
+
     @Test func emptyCatalogStillShowsTheBalance() async throws {
         let buyer = try await AudiobookCreditAccount.load(using: Service(products: "[]"))
         #expect(buyer.products.isEmpty)
