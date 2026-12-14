@@ -8,31 +8,6 @@ protocol AudiobookTransport: Sendable {
     func request(_ route: String, body: Data) async throws -> Data
 }
 
-enum AudiobookServiceError: Error, LocalizedError, Equatable {
-    case service(String), unavailable, invalidResponse
-
-    var errorDescription: String? {
-        switch self {
-        case .service("insufficient_credits"): return "You need more credits for this audiobook."
-        case .service("catalog_unavailable"): return "The voice catalog is unavailable right now."
-        case .service("stale"): return "This preview has changed. Review it again before continuing."
-        case .service("access_denied"): return "This audiobook isn’t available to your account."
-        case .service("invalid_input"): return "The service couldn’t process this request."
-        case .service("no_speech"): return "This selection contains only punctuation. Choose a passage with words to narrate."
-        case .service("not_ready"): return "This audiobook isn’t ready yet."
-        case .service("too_large"): return "This request is too large for the audiobook service."
-        case .service("unknown_outcome"): return "The service couldn’t confirm the result. Check the status before trying again."
-        case .service("busy"), .service("rate_limited"): return "The audiobook service is busy. Try again later."
-        case .service("disabled"): return "Audiobooks are disabled right now."
-        case .service("store_unavailable"): return "Audiobook purchases are unavailable right now."
-        case .service("wrong_account"): return "This purchase belongs to a different audiobook account."
-        case .service("invalid_transaction"): return "The service couldn’t verify this purchase."
-        case .invalidResponse: return "The audiobook service returned an unexpected response."
-        default: return "The audiobook service is unavailable right now."
-        }
-    }
-}
-
 struct AudiobookHTTP: AudiobookTransport {
     private let origin: URL
 

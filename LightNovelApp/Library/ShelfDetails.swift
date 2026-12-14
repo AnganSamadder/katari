@@ -90,7 +90,7 @@ struct BookDetails: View {
             } message: {
                 Text("This deletes the imported EPUB, its reading position, bookmarks, local edits, voice override, and collection memberships. The source file in Files is kept.")
                 if !AudiobookLibrary.shared.entries(for: edition).isEmpty || AudiobookLibrary.shared.pending(for: edition) != nil {
-                    Text("Offline audiobook files are removed. Approved requests keep running. Reimport the same EPUB to manage your recordings.")
+                    Text("Offline audio is removed. Approved requests keep running. Import the same EPUB again to manage your recordings. For recordings from your Mac, import the .katariaudio file again too.")
                 }
             }
             .alert("Library", isPresented: Binding(

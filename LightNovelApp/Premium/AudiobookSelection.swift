@@ -1,0 +1,133 @@
+import CryptoKit
+import Foundation
+
+struct AudiobookSelection: Sendable, Equatable {
+    struct Fingerprint: Codable, Sendable, Equatable {
+        let hash: String
+        let count: Int
+    }
+
+    let range: Range<Int>
+    let work: String
+    let language: String
+    let title: String
+    let texts: [String]
+    let model: String
+    let narrator: String?
+    let chapters: [Int]
+    let passages: [Fingerprint]
+
+    init(edition: Edition, range: Range<Int>, model: String = "gpt-6.3-astra", narrator: String? = nil) throws {
+        let language = edition.language.replacingOccurrences(of: "_", with: "-").lowercased()
+        guard range.lowerBound >= 0, range.upperBound <= edition.passages.count, !range.isEmpty,
+              language.range(of: #"\A[a-z]{2}(?:-[a-z0-9]{1,8})*\z"#, options: .regularExpression) != nil,
+              ["gpt-6.3-astra", "gpt-6.2-sol"].contains(model),
+              narrator.map(AudiobookVoice.validID) ?? true else { throw AudiobookServiceError.service("invalid_input") }
+        guard range.count <= 30_000 else { throw AudiobookServiceError.service("too_large") }
+
+        var chapters = [Int]()
+        var texts = [String]()
+        var passages = [Fingerprint]()
+        var total = 0
+        var nextChapter = range.lowerBound
+        for index in range {
+            try Task.checkCancellation()
+            let text = edition.passages[index].spokenText
+            let count = text.unicodeScalars.count
+            guard count <= 1_600, total + count <= 750_000 else { throw AudiobookServiceError.service("too_large") }
+            guard text.contains(where: { !$0.isWhitespace }) else { throw AudiobookServiceError.service("invalid_input") }
+            if index == nextChapter {
+                chapters.append(index - range.lowerBound)
+                nextChapter = edition.spokenChapterEnd(at: index) ?? range.upperBound
+            }
+            total += count
+            texts.append(text)
+            passages.append(Fingerprint(hash: Self.digest(text), count: count))
+        }
+
+        // Only work metadata is normalized. Audio reuse requires byte-exact spoken text.
+        func normalized(_ value: String) -> String {
+            value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased().precomposedStringWithCanonicalMapping
+        }
+        work = Self.digest("katari-work-v1\n\(normalized(edition.title))\n\(normalized(edition.author))")
+        self.range = range
+        self.language = String(language.prefix(2))
+        title = edition.title
+        self.texts = texts
+        self.model = model
+        self.narrator = narrator
+        self.chapters = chapters
+        self.passages = passages
+    }
+
+    private static let hex = Array("0123456789abcdef".utf8)
+
+    private static func digest(_ value: String) -> String {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(value.utf8)) {
+            bytes.append(hex[Int(byte >> 4)])
+            bytes.append(hex[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+struct AudiobookVoice: Codable, Sendable, Equatable {
+    let voiceId: String
+    let style: String
+
+    static func validID(_ value: String) -> Bool {
+        value.range(of: #"\A[a-zA-Z0-9_-]{1,80}\z"#, options: .regularExpression) != nil
+    }
+}
+
+enum AudiobookScope: String, CaseIterable, Identifiable {
+    case preview = "Preview"
+    case chapter = "Chapter"
+    case book = "Book"
+    var id: Self { self }
+
+    func range(_ edition: Edition, at position: Int) -> Range<Int>? {
+        guard edition.passages.indices.contains(position) else { return nil }
+        switch self {
+        case .book: return edition.passages.indices
+        case .chapter: return edition.spokenRange(containing: position)
+        case .preview:
+            guard let end = edition.spokenChapterEnd(at: position) else { return nil }
+            var index = position, size = 0
+            while index < end, index - position < 16 {
+                let length = edition.passages[index].spokenText.unicodeScalars.count
+                if index > position, size + length > 540 { break }
+                size += length
+                index += 1
+            }
+            return position..<index
+        }
+    }
+}
+
+enum AudiobookServiceError: Error, LocalizedError, Equatable {
+    case service(String), unavailable, invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .service("insufficient_credits"): return "You need more credits for this audiobook."
+        case .service("catalog_unavailable"): return "The voice catalog is unavailable right now."
+        case .service("stale"): return "This preview has changed. Review it again before continuing."
+        case .service("access_denied"): return "This audiobook isn’t available to your account."
+        case .service("invalid_input"): return "The service couldn’t process this request."
+        case .service("no_speech"): return "This selection contains only punctuation. Choose a passage with words to narrate."
+        case .service("not_ready"): return "This audiobook isn’t ready yet."
+        case .service("too_large"): return "This request is too large for the audiobook service."
+        case .service("unknown_outcome"): return "The service couldn’t confirm the result. Check the status before trying again."
+        case .service("busy"), .service("rate_limited"): return "The audiobook service is busy. Try again later."
+        case .service("disabled"): return "Audiobooks are disabled right now."
+        case .service("store_unavailable"): return "Audiobook purchases are unavailable right now."
+        case .service("wrong_account"): return "This purchase belongs to a different audiobook account."
+        case .service("invalid_transaction"): return "The service couldn’t verify this purchase."
+        case .invalidResponse: return "The audiobook service returned an unexpected response."
+        default: return "The audiobook service is unavailable right now."
+        }
+    }
+}

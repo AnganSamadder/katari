@@ -23,6 +23,7 @@
 		1B27F4CE0634B301DA86A140 /* PremiumChapterQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B6D134B9DB42FA62B0EC9D /* PremiumChapterQuote.swift */; };
 		1FB023F7FAFE3A0C23041E8E /* PremiumTestNarration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */; };
 		216079E1E107892F7A0F7681 /* PremiumConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E1D8089133E0BAEAD854D3 /* PremiumConnectionTests.swift */; };
+		22078714916ECAF5282AFDFA /* AudiobookSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E13363CC73F4C268A35064 /* AudiobookSelection.swift */; };
 		24DEA841C90FEF7748850251 /* PlaybackSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1650FAF6E3C7DE78DADC67 /* PlaybackSystem.swift */; };
 		272FF4EBB713F96D69CAB2E2 /* ElevenLabsNarrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4194ABD05810DE6C8D896C02 /* ElevenLabsNarrationTests.swift */; };
 		27B849BC638D3B65CDA61924 /* LightNovelApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92665DECC4EA957658E0C900 /* LightNovelApp.swift */; };
@@ -72,6 +73,7 @@
 		977BF638415BD191092D2F1D /* EPUBArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53C9ACDC974E6EA4B7FCA507 /* EPUBArchive.swift */; };
 		9C778C1C72B56D395482B220 /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; productRef = 819E39CC0813E94C51E53DE1 /* ReadiumShared */; };
 		9D9D49BE679CDCB90E9D657F /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D587A76D036D2F36B32DA7 /* ShelfView.swift */; };
+		9F4C1CB767328FE8539226F3 /* AudiobookImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A9A287311F02857BB8CAF0 /* AudiobookImport.swift */; };
 		A0C16671FCA62CBAA081C308 /* ShelfSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BFDA07BEEFE5544DF55EA84 /* ShelfSettings.swift */; };
 		A17B66227BE4BE08DE5EACCA /* AnchorRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FD8B8788FF2A78145D8F718 /* AnchorRecoveryTests.swift */; };
 		A4DA13909BB446179301E066 /* PaperFerry-ja-revised.epub in Resources */ = {isa = PBXBuildFile; fileRef = 01A479DDA70079BF98795EF2 /* PaperFerry-ja-revised.epub */; };
@@ -220,6 +222,7 @@
 		B672877F504A9B3263D2BE13 /* Acknowledgements.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Acknowledgements.txt; sourceTree = "<group>"; };
 		B722D642908B4EF4F945598D /* PremiumLocalBudget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumLocalBudget.swift; sourceTree = "<group>"; };
 		B920251A00BC7B8C578F4515 /* EPUBImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBImportTests.swift; sourceTree = "<group>"; };
+		B9A9A287311F02857BB8CAF0 /* AudiobookImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookImport.swift; sourceTree = "<group>"; };
 		BAB12065C38D94C0880A2211 /* PremiumLocalBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumLocalBudgetTests.swift; sourceTree = "<group>"; };
 		BBA5CCEA508D0863A8BCFEA2 /* PaperFerry-ja.epub */ = {isa = PBXFileReference; path = "PaperFerry-ja.epub"; sourceTree = "<group>"; };
 		BBA7E3D3CDCEE9FB52A86E2F /* ReachedArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReachedArtwork.swift; sourceTree = "<group>"; };
@@ -234,6 +237,7 @@
 		CA73AC354BDC3D35CDE16B45 /* ElevenLabsNarration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElevenLabsNarration.swift; sourceTree = "<group>"; };
 		D02DA7C0A3EF972958D3B549 /* AnchorRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorRecovery.swift; sourceTree = "<group>"; };
 		D03ADC3E8FBC6F502C6D6A06 /* ReaderAudioFollow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderAudioFollow.swift; sourceTree = "<group>"; };
+		D7E13363CC73F4C268A35064 /* AudiobookSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookSelection.swift; sourceTree = "<group>"; };
 		D9158806A18F0A2F030962D5 /* AudiobookScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookScreenTests.swift; sourceTree = "<group>"; };
 		D9CF525E9E153688A7C2BA36 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		DAF94F0D4E4E9DBD6B506338 /* PremiumSessionAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumSessionAudio.swift; sourceTree = "<group>"; };
@@ -418,9 +422,11 @@
 				43045366F905E0E20050178D /* AudiobookEnvironment.swift */,
 				C6429DF0B87B7040C47D55FF /* AudiobookFiles.swift */,
 				FDB882636313CF82BD263A7F /* AudiobookFixture.swift */,
+				B9A9A287311F02857BB8CAF0 /* AudiobookImport.swift */,
 				A3366D21F308324A3BB0CBBE /* AudiobookLibrary.swift */,
 				10A182BEB0CC43515C3B41F3 /* AudiobookRecording.swift */,
 				0020C5C1CDAEE44AE11DA404 /* AudiobookScreen.swift */,
+				D7E13363CC73F4C268A35064 /* AudiobookSelection.swift */,
 				F6BC9BB40003930ADDE986E1 /* AudiobookTransport.swift */,
 				571CD081BD041FD63D5EB9C3 /* ElevenLabsConnection.swift */,
 				CA73AC354BDC3D35CDE16B45 /* ElevenLabsNarration.swift */,
@@ -851,9 +857,11 @@
 				0A90B1026DA45B16A70A745B /* AudiobookEnvironment.swift in Sources */,
 				8DCD2A09D870E86FD547A3D8 /* AudiobookFiles.swift in Sources */,
 				DAAFA5BD0891B79E5C1800B6 /* AudiobookFixture.swift in Sources */,
+				9F4C1CB767328FE8539226F3 /* AudiobookImport.swift in Sources */,
 				672181884970C9705E22DA5F /* AudiobookLibrary.swift in Sources */,
 				7848BC3475593C4C3677674F /* AudiobookRecording.swift in Sources */,
 				17D6D197BF155D9C7C72F61F /* AudiobookScreen.swift in Sources */,
+				22078714916ECAF5282AFDFA /* AudiobookSelection.swift in Sources */,
 				3DF5E755506ECDDEB8C451C3 /* AudiobookTransport.swift in Sources */,
 				D2F2CA040BD7C957103C60F2 /* BookJacket.swift in Sources */,
 				F1860AE862866F9F326A3981 /* BrandConfig.swift in Sources */,

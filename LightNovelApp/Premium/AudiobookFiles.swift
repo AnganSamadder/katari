@@ -9,6 +9,10 @@ struct AudiobookPart: Codable, Sendable, Equatable {
     let starts: [Int]
     var licensed: Bool? = nil
 
+    // An identical managed download must never satisfy a private import, or vice versa.
+    var isImported: Bool { id.hasPrefix(AudiobookImport.prefix) }
+    var storageKey: String { isImported ? "mac-" + sha256 : sha256 }
+
     func validate() throws {
         guard !id.isEmpty, sha256.utf8.count == 64,
               sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
@@ -21,7 +25,7 @@ struct AudiobookPart: Codable, Sendable, Equatable {
     }
 
     /// The service emits a canonical 44-byte PCM header with no ancillary chunks.
-    fileprivate func matches(_ data: Data) -> Bool {
+    func matches(_ data: Data) -> Bool {
         guard data.count == 44 + frames * 2 else { return false }
         var header = Data("RIFF".utf8)
         func append<T: FixedWidthInteger>(_ value: T) {
@@ -73,7 +77,8 @@ actor AudiobookFiles {
     private let byteLimit: Int
     private var revision = UUID()
 
-    init(directory: URL, byteLimit: Int = 1_500_000_000) {
+    // A ten-hour book at 24 kHz mono needs 1.73 GB before any other saved selections.
+    init(directory: URL, byteLimit: Int = 3_000_000_000) {
         self.directory = directory.deletingLastPathComponent().resolvingSymlinksInPath()
             .appending(path: directory.lastPathComponent, directoryHint: .isDirectory)
         self.byteLimit = max(0, byteLimit)
@@ -89,6 +94,12 @@ actor AudiobookFiles {
             guard part.first == next else { throw PremiumAudioError.malformedResponse }
             next += part.starts.count
             guard next <= edition.passages.count - offset else { throw PremiumAudioError.malformedResponse }
+            if part.isImported {
+                let selection = try AudiobookSelection(edition: edition, range: (offset + part.first)..<(offset + next))
+                guard part.id == AudiobookImport.partID(first: part.first, hashes: selection.passages.map(\.hash)) else {
+                    throw AudiobookImportError.mismatch
+                }
+            }
         }
 
         let started = revision
@@ -98,6 +109,7 @@ actor AudiobookFiles {
             if useDownloads, part.licensed != true, let saved = try fileData(part) {
                 data = saved
             } else {
+                guard !part.isImported else { throw AudiobookImportError.invalid }
                 data = try await fetch(part.id)
                 try Task.checkCancellation()
                 guard started == revision else { throw CancellationError() }
@@ -133,7 +145,7 @@ actor AudiobookFiles {
         try Task.checkCancellation()
         try part.validate()
         guard part.licensed != true else { return nil }
-        let url = directory.appending(path: part.sha256)
+        let url = directory.appending(path: part.storageKey)
         let size = 44 + part.frames * 2
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true, values.fileSize == size,
@@ -149,17 +161,53 @@ actor AudiobookFiles {
         try part.validate()
         guard part.licensed != true else { throw AudiobookServiceError.service("access_denied") }
         guard part.matches(data) else { throw PremiumAudioError.malformedResponse }
+        try prepareDirectory()
+        guard try storedBytes(excluding: [part.storageKey]) <= byteLimit - data.count else {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        try Task.checkCancellation()
+        try data.write(to: directory.appending(path: part.storageKey), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private func prepareDirectory() throws {
         try checkDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var root = directory
         var attributes = URLResourceValues()
         attributes.isExcludedFromBackup = true
         try root.setResourceValues(attributes)
-        guard try storedBytes(excluding: [part.sha256]) <= byteLimit - data.count else {
-            throw CocoaError(.fileWriteOutOfSpace)
-        }
+    }
+
+    func importRecording(_ source: URL, edition: Edition) async throws -> (entry: AudiobookLibrary.Entry, added: [AudiobookPart]) {
+        let started = revision
+        let staging = try await PremiumAudioWorkspace.shared.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let entry = try await AudiobookImport.stage(source, edition: edition, directory: staging, byteLimit: byteLimit)
         try Task.checkCancellation()
-        try data.write(to: directory.appending(path: part.sha256), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard started == revision else { throw CancellationError() }
+        try checkCapacity(for: entry.status.parts)
+        try prepareDirectory()
+        var added = [AudiobookPart]()
+        var seen = Set<String>()
+        do {
+            for part in entry.status.parts where seen.insert(part.storageKey).inserted {
+                try Task.checkCancellation()
+                let target = directory.appending(path: part.storageKey)
+                if FileManager.default.fileExists(atPath: target.path) {
+                    if try fileData(part) != nil { continue }
+                    guard try target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try FileManager.default.removeItem(at: target)
+                }
+                try FileManager.default.moveItem(at: staging.appending(path: part.storageKey), to: target)
+                added.append(part)
+            }
+            return (entry, added)
+        } catch {
+            try? remove(added)
+            throw error
+        }
     }
 
     func remove(_ parts: [AudiobookPart]) throws {
@@ -168,7 +216,7 @@ actor AudiobookFiles {
         for part in parts { try part.validate() }
         revision = UUID()
         for part in parts {
-            do { try FileManager.default.removeItem(at: directory.appending(path: part.sha256)) }
+            do { try FileManager.default.removeItem(at: directory.appending(path: part.storageKey)) }
             catch CocoaError.fileNoSuchFile {}
         }
     }
@@ -194,7 +242,7 @@ actor AudiobookFiles {
             try Task.checkCancellation()
             try part.validate()
             guard part.licensed != true else { throw AudiobookServiceError.service("access_denied") }
-            if digests.insert(part.sha256).inserted { remaining -= 44 + part.frames * 2 }
+            if digests.insert(part.storageKey).inserted { remaining -= 44 + part.frames * 2 }
         }
         guard remaining >= 0, try storedBytes(excluding: digests) <= remaining else {
             throw CocoaError(.fileWriteOutOfSpace)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Shared by Listen and the EPUB reader. The approved range stays fixed as the player advances.
 struct AudiobookScreen: View {
@@ -21,6 +22,8 @@ struct AudiobookScreen: View {
     @State private var message: String?
     @State private var polling = 0
     @State private var workLabel: String?
+    @State private var picking = false
+    @State private var importing = false
     private let library = AudiobookLibrary.shared
 
     private struct Estimate {
@@ -33,6 +36,44 @@ struct AudiobookScreen: View {
 
     var body: some View {
         List {
+            if importing {
+                ProgressView("Checking and saving recording")
+                Button("Cancel import", role: .cancel) { job?.cancel() }
+            } else {
+                contents.disabled(job != nil)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url):
+                run("Importing recording") {
+                    importing = true
+                    defer { importing = false }
+                    try await library.importRecording(url, edition: edition)
+                    estimate = nil
+                }
+            case .failure(let error):
+                message = error.localizedDescription
+            }
+        }
+        .onDisappear { if importing { job?.cancel() } }
+        .onAppear { if anchor == nil { anchor = position } }
+        .onChange(of: scope) { invalidate() }
+        .onChange(of: model) { invalidate() }
+        .onChange(of: narrator) { invalidate() }
+        .sheet(isPresented: $showingCredits) {
+            if let api {
+                AudiobookCreditSheet(service: api.service) { balance = $0 }
+            }
+        }
+        .task(id: (active?.id ?? "") + String(polling)) {
+            guard let active, let api else { return }
+            await poll(active, api: api)
+        }
+    }
+
+    private var contents: some View {
+        Group {
             if let workLabel { ProgressView(workLabel) }
             if let message { Text(message).accessibilityIdentifier("audiobook.notice") }
             if let api, let pending = library.pending(for: edition), job == nil {
@@ -69,6 +110,14 @@ struct AudiobookScreen: View {
                     }
                 }
             }
+            Section {
+                Button("Import recording", systemImage: "folder") { picking = true }
+                    .accessibilityIdentifier("audiobook.import")
+            } header: {
+                Text("From Mac")
+            } footer: {
+                Text("Use the same EPUB with Katari on your Mac. Sign in with ChatGPT or use an OpenAI API key to direct the cast. ElevenLabs bills separately for the voices. Save the .katariaudio file to Files and import it here to listen offline.")
+            }
             if entries.count > 1 {
                 ForEach(entries.filter { $0.id != (active ?? entries.first)?.id }) { recording($0) }
             }
@@ -78,20 +127,6 @@ struct AudiobookScreen: View {
                     dismiss()
                 }
             }
-        }
-        .disabled(job != nil)
-        .onAppear { if anchor == nil { anchor = position } }
-        .onChange(of: scope) { invalidate() }
-        .onChange(of: model) { invalidate() }
-        .onChange(of: narrator) { invalidate() }
-        .sheet(isPresented: $showingCredits) {
-            if let api {
-                AudiobookCreditSheet(service: api.service) { balance = $0 }
-            }
-        }
-        .task(id: (active?.id ?? "") + String(polling)) {
-            guard let active, let api else { return }
-            await poll(active, api: api)
         }
     }
 
@@ -185,7 +220,7 @@ struct AudiobookScreen: View {
     private func style(_ id: String?) -> String? { voices.first { $0.voiceId == id }?.style }
 
     private func recording(_ entry: AudiobookLibrary.Entry) -> some View {
-        AudiobookRecording(entry: entry, edition: edition, api: api, player: player, play: { play(entry) },
+        AudiobookRecording(entry: entry, edition: edition, api: entry.isImported ? nil : api, player: player, play: { play(entry) },
                            refresh: { message = nil; polling += 1 })
             .id(entry.id)
     }

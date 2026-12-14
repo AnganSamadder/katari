@@ -41,7 +41,7 @@ struct LibraryStorage: View {
                                 }
                             }
                         } message: {
-                            Text("Your recordings and credits stay in your account. You can download private recordings again.")
+                            Text("You’ll need the original .katariaudio files to import Mac recordings again. Recordings and credits in your account stay there.")
                         }
                 }
             }

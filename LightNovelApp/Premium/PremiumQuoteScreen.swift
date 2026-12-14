@@ -6,14 +6,15 @@ struct PremiumQuoteScreen: View {
     let player: PlaybackCoordinator?
     var didStartPlayback: () -> Void = {}
     @State private var job: Task<Void, Never>?
-    @State private var personalKey = false
+    @State private var showingAudiobooks: Bool?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let managed = AudiobookEnvironment.api != nil || !AudiobookLibrary.shared.entries(for: edition).isEmpty
+        let hasAudiobooks = AudiobookEnvironment.api != nil || !AudiobookLibrary.shared.entries(for: edition).isEmpty
+        let audiobooks = showingAudiobooks ?? (hasAudiobooks || PremiumEnvironment.connection == nil)
         NavigationStack {
             Group {
-                if managed && !personalKey {
+                if audiobooks {
                     AudiobookScreen(edition: edition, position: position, player: player, didStartPlayback: didStartPlayback,
                                     api: AudiobookEnvironment.api, job: $job)
                 } else if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
@@ -23,12 +24,12 @@ struct PremiumQuoteScreen: View {
                     Text("Premium voice connection is unavailable in this build.").padding()
                 }
             }
-            .navigationTitle(managed && !personalKey ? "Audiobook" : "Premium voice")
+            .navigationTitle(audiobooks && hasAudiobooks ? "Audiobook" : "Premium voice")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if managed, PremiumEnvironment.connection != nil {
+                if PremiumEnvironment.connection != nil {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(personalKey ? "Audiobook" : "Personal key") { personalKey.toggle() }
+                        Button(audiobooks ? "Personal key" : hasAudiobooks ? "Audiobook" : "From Mac") { showingAudiobooks = !audiobooks }
                             .disabled(job != nil)
                     }
                 }
@@ -38,7 +39,7 @@ struct PremiumQuoteScreen: View {
                         player?.stopCachedPreview()
                         dismiss()
                     }
-                    .disabled(managed && !personalKey && job != nil)
+                    .disabled(audiobooks && job != nil)
                 }
             }
             .interactiveDismissDisabled(job != nil)

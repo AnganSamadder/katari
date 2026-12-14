@@ -10,6 +10,7 @@ final class AudiobookLibrary {
         let status: AudiobookStatus
         let offset: Int
         var id: String { status.id }
+        var isImported: Bool { id.hasPrefix(AudiobookImport.prefix) }
     }
 
     struct Pending: Codable, Sendable, Equatable {
@@ -76,6 +77,7 @@ final class AudiobookLibrary {
     @ObservationIgnored private var cached: [String: AudiobookStatus] = [:]
     @ObservationIgnored private var downloading: [String: Task<Void, Error>] = [:]
     @ObservationIgnored private var submitting = Set<String>()
+    @ObservationIgnored private var importing = false
     @ObservationIgnored private var removing = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var revision = UUID()
@@ -117,7 +119,9 @@ final class AudiobookLibrary {
         guard let data = try storage.read(filename(id)) else { throw CocoaError(.fileReadNoSuchFile) }
         let value = try JSONDecoder().decode(AudiobookStatus.self, from: data)
         try value.validate()
-        guard value.id == id else { throw AudiobookServiceError.invalidResponse }
+        let local = id.hasPrefix(AudiobookImport.prefix)
+        guard value.id == id, value.parts.allSatisfy({ $0.isImported == local }),
+              !local || (value.state == "ready" && !value.shared) else { throw AudiobookServiceError.invalidResponse }
         cached[id] = value
         return value
     }
@@ -177,11 +181,43 @@ final class AudiobookLibrary {
         try commit(next)
     }
 
+    func importRecording(_ source: URL, edition: Edition) async throws {
+        try Task.checkCancellation()
+        guard readable else { throw CocoaError(.fileReadCorruptFile) }
+        guard !removing, !importing else { throw CocoaError(.fileWriteUnknown) }
+        importing = true
+        defer { importing = false }
+        let started = revision
+        let result: (entry: Entry, added: [AudiobookPart])
+        do { result = try await files.importRecording(source, edition: edition) }
+        catch CocoaError.fileWriteOutOfSpace { throw AudiobookImportError.storage }
+        let entry = result.entry
+        let existed = index.ids.contains(entry.id)
+        do {
+            try Task.checkCancellation()
+            guard !removing, revision == started else { throw CancellationError() }
+            // Publish the timeline and download together. Importing again repairs missing files.
+            var next = index
+            next.jobs[edition.id]?.removeAll { $0.id == entry.id }
+            next.jobs[edition.id, default: []].insert(Reference(id: entry.id, offset: entry.offset), at: 0)
+            next.downloads.insert(entry.id)
+            try storage.write(JSONEncoder().encode(entry.status), to: filename(entry.id))
+            try commit(next)
+            cached[entry.id] = entry.status
+        } catch {
+            if !existed { try? storage.write(nil, to: filename(entry.id)) }
+            try? await files.remove(result.added)
+            throw error
+        }
+    }
+
     func record(_ status: AudiobookStatus, offset: Int, edition: Edition) throws {
         guard !removing else { throw AudiobookServiceError.service("busy") }
         guard readable else { throw CocoaError(.fileReadCorruptFile) }
         try status.validate()
-        guard offset >= 0, status.total <= edition.passages.count - offset else { throw AudiobookServiceError.invalidResponse }
+        guard offset >= 0, status.total <= edition.passages.count - offset,
+              !status.id.hasPrefix(AudiobookImport.prefix), !status.parts.contains(where: \.isImported)
+        else { throw AudiobookServiceError.invalidResponse }
         var jobs = index.jobs[edition.id] ?? []
         let ref = Reference(id: status.id, offset: offset)
         if index.ids.contains(status.id) {
@@ -226,6 +262,7 @@ final class AudiobookLibrary {
     }
 
     func loader(_ entry: Entry, edition: Edition, api: AudiobookAPI?) -> PlaybackCoordinator.AudiobookLoader {
+        let api = entry.isImported ? nil : api
         let load = loadPart(entry, edition: edition, api: api)
         let buffer = NextPart()
         return { [self] passage in
@@ -304,7 +341,7 @@ final class AudiobookLibrary {
 
     func download(_ entry: Entry, api: AudiobookAPI, progress: @escaping @MainActor (Int) -> Void) async throws {
         try Task.checkCancellation()
-        guard !entry.status.shared else { throw AudiobookServiceError.service("access_denied") }
+        guard !entry.status.shared, !entry.isImported else { throw AudiobookServiceError.service("access_denied") }
         guard entry.status.state == "ready", index.ids.contains(entry.id), try status(entry.id) == entry.status else {
             throw AudiobookServiceError.service("not_ready")
         }
@@ -336,7 +373,8 @@ final class AudiobookLibrary {
     }
 
     @discardableResult func removeDownload(_ entry: Entry) async -> Bool {
-        await removeUnused { $0.downloads.remove(entry.id) }
+        guard !entry.isImported else { return false }
+        return await removeUnused { $0.downloads.remove(entry.id) }
     }
 
     @discardableResult func remove(_ entry: Entry, edition: Edition) async -> Bool {
@@ -379,13 +417,19 @@ final class AudiobookLibrary {
             if clearFiles {
                 try await files.removeAll()
             } else if !removed.isEmpty {
-                let keep = Set(try next.downloads.flatMap { try status($0).parts.map(\.sha256) })
+                let keep = Set(try next.downloads.flatMap { try status($0).parts.map(\.storageKey) })
                 let parts = try removed.flatMap { try status($0).parts }
-                try await files.remove(parts.filter { !keep.contains($0.sha256) })
+                try await files.remove(parts.filter { !keep.contains($0.storageKey) })
             }
             // Preserve any receipt or selection edits that arrived during the filesystem hop.
             next = index
             change(&next)
+            // A Mac recording has no server copy to fall back to after a purge or shelf removal.
+            let imports = removed.filter { $0.hasPrefix(AudiobookImport.prefix) }
+            if !imports.isEmpty {
+                next.jobs = next.jobs.mapValues { refs in refs.filter { !imports.contains($0.id) } }
+                next.selected = next.selected.filter { !imports.contains($0.value) }
+            }
             let forgotten = index.ids.subtracting(next.ids)
             try commit(next)
             for id in forgotten {

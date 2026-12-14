@@ -64,7 +64,7 @@ struct AudiobookRecording: View {
                     .accessibilityIdentifier("audiobook.play")
             }
             if status.state == "ready" {
-                if !status.shared { downloadControls }
+                if !status.shared && !entry.isImported { downloadControls }
                 if let cast = status.cast, !cast.isEmpty, status.catalogUnavailable != true {
                     DisclosureGroup("Narrator and cast") {
                         ForEach(cast) { role in
@@ -78,7 +78,7 @@ struct AudiobookRecording: View {
                             try await api.vote(entry.id, recommend: !status.recommended)
                             let updated = try await api.status(entry.id)
                             try library.record(updated, offset: entry.offset, edition: edition)
-                            for other in library.entries(for: edition) where other.id != entry.id {
+                            for other in library.entries(for: edition) where other.id != entry.id && !other.isImported {
                                 var row = other.status
                                 row.recommended = updated.recommended && row.narrator == updated.narrator
                                 try library.record(row, offset: other.offset, edition: edition)
@@ -108,20 +108,28 @@ struct AudiobookRecording: View {
                             }
                         }
                     } message: {
-                        Text(api == nil ? "This removes the local copy. Any server copy stays in your account." : "This stops any remaining work and deletes this recording from your account and its downloads from this device. Your EPUB stays on the Shelf.")
+                        if entry.isImported {
+                            Text("This removes the imported recording from this device. Your EPUB and the original file in Files stay where they are.")
+                        } else {
+                            Text(api == nil ? "This removes the local copy. Any server copy stays in your account." : "This stops any remaining work and deletes this recording from your account and its downloads from this device. Your EPUB stays on the Shelf.")
+                        }
                     }
             }
         } header: {
-            Text(status.shared ? "Catalog recording" : status.contribution == "published" ? "Published recording" : "Your recording")
+            Text(entry.isImported ? "Recording from Mac" : status.shared ? "Catalog recording" : status.contribution == "published" ? "Published recording" : "Your recording")
         } footer: {
-            if status.state == "ready" {
+            if entry.isImported {
+                Text("If audio is missing, import the original .katariaudio file again.")
+            } else if status.state == "ready" {
                 Text("Used \(status.used) credits. A vote shares the narrator choice for this book, without sharing the audio or text.")
             } else {
                 Text("Used \(status.used) of \(status.credits) credits. You can close this screen and return later.")
             }
         }
         .disabled(operation != nil)
-        .task(id: entry.id) { downloaded = await library.downloaded(entry) }
+        .task(id: entry.id) {
+            if !entry.isImported { downloaded = await library.downloaded(entry) }
+        }
         .onDisappear { if progress != nil { operation?.cancel() } }
         if progress != nil {
             Button("Pause download") { operation?.cancel() }
@@ -182,6 +190,7 @@ struct AudiobookRecording: View {
     }
 
     private var label: String {
+        if entry.isImported { return "Imported" }
         if status.catalogUnavailable == true { return hasPersonalAudio ? "Partly available" : "Unavailable" }
         switch status.state {
         case "ready": return downloaded ? "Saved offline" : "Ready"
