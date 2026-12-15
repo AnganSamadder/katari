@@ -1,7 +1,8 @@
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { examples, speakerMap, type Example } from "../continuity";
+import { voiceFit } from "../convex/director";
+import { examples, speakerMap } from "../continuity";
 import { AudioQualityError, auditionScene, type Audio, type ScenePerformance } from "../listening";
 import { characterCount, dialogueRequest, voiceSegments, wav } from "../convex/synthesis";
 import { LocalError, sha } from "./book";
@@ -30,6 +31,20 @@ export const held = z.strictObject({
   key: clip.shape.sha256,
   signature: clip.shape.sha256,
   first: pendingAudio,
+  examples: z
+    .array(
+      z
+        .strictObject({
+          roleId: voiceFit.shape.roleId,
+          sha256: clip.shape.sha256,
+          frames: clip.shape.frames,
+          start: z.int().nonnegative(),
+          end: z.int().positive(),
+        })
+        .refine((r) => r.end <= r.frames && r.end - r.start >= 19_200 && r.end - r.start <= 120_000),
+    )
+    .max(2),
+  retakeDispatched: z.literal(true).optional(),
   second: pendingAudio.optional(),
 });
 
@@ -62,13 +77,22 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
     "Check the Astra API key and retake allowance before recording.",
   );
   let remaining = retakeCharacters;
-  const memory = new Map<string, Example>();
+  const memory = new Map<string, Hold["examples"][number]>();
 
   return async (scene: ScenePerformance & { performance?: string[] }, openRoles: string[], stage: Stage) => {
     const { key, prior } = stage;
     const directory = join(stage.directory, "listening");
     await privateDirectory(directory);
     const { spans, language, previous, next } = scene;
+    const roles = [...new Set(spans.map((s) => s.roleId))];
+    // A retry cannot silently drop the blind identification task. Keep just
+    // the original references' fingerprints and ranges, never a second copy.
+    const refs =
+      prior?.examples ??
+      roles
+        .flatMap((id) => memory.get(id) ?? [])
+        .sort((a, b) => Number(a.roleId === "narrator") - Number(b.roleId === "narrator"))
+        .slice(0, 2);
     const signature = sha(
       JSON.stringify([
         key,
@@ -76,6 +100,7 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         spans.map((s) => s.roleId),
         scene.cast.fits,
         scene.performance,
+        refs.map((r) => [r.roleId, r.sha256, r.frames, r.start, r.end]),
       ]),
     );
     const preserve = async ({ pcm, frames, segments, timings }: Audio) => {
@@ -93,11 +118,16 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
       !prior || (prior.key === key && prior.signature === signature),
       "Return to the exact held edition and cast or reconcile the held recording.",
     );
+    const samples = await Promise.all(
+      refs.map(async (ref) => {
+        const bytes = await readAudio(stage.directory, ref);
+        return { roleId: ref.roleId, pcm: new Uint8Array(bytes.subarray(44 + 2 * ref.start, 44 + 2 * ref.end)) };
+      }),
+    );
     const original = prior ? await recover(prior.first) : await stage.record(spans);
-    const entry: Hold = prior ?? { key, signature, first: await preserve(original) };
+    const entry: Hold = prior ?? { key, signature, first: await preserve(original), examples: refs };
     await stage.commit(entry);
-    const roles = [...new Set(spans.map((s) => s.roleId))];
-    const result = await auditionScene({ ...scene, examples: roles.flatMap((id) => memory.get(id) ?? []) }, original, {
+    const result = await auditionScene({ ...scene, examples: samples }, original, {
       apiKey,
       openRoles,
       comparison: entry.second && (await recover(entry.second)),
@@ -105,12 +135,16 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         const body = dialogueRequest(turns, language, previous, next, true);
         const need =
           characterCount(body) + [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
-        if (entry.second) throw new AudioQualityError();
+        if (entry.retakeDispatched || entry.second) throw new AudioQualityError();
         if (need > remaining)
           throw new LocalError(
             "Retake exceeds this run’s allowance. The first take is held privately. Check usage and reconcile before retrying.",
           );
         remaining -= need;
+        // CHECKED can re-examine a saved take, but a lost response is never
+        // permission to send a second retake for that same original.
+        entry.retakeDispatched = true;
+        await stage.commit(entry);
         const candidate = await stage.record(turns);
         entry.second = await preserve(candidate);
         await stage.commit(entry);
@@ -119,8 +153,10 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
     });
     const { pcm, timings, frames } = result.audio;
     const part = { speakers: speakerMap(spans, timings.length), cuts: timings.map((t) => t.cutBefore), frames };
-    for (const { roleId, start, end } of examples(part, roles)) {
-      memory.set(roleId, { roleId, pcm: pcm.slice(start * 2, end * 2) });
+    const ranges = examples(part, roles);
+    if (ranges.length) {
+      const sha256 = sha(wav(pcm));
+      for (const r of ranges) memory.set(r.roleId, { ...r, sha256, frames });
     }
     return result;
   };

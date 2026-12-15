@@ -4,6 +4,7 @@ import { apiResponse, DirectorError, type Cast, type VoiceFit } from "./convex/d
 import { delivery, dialogueRequest, wav, wavHeader, type Span, type renderScene } from "./convex/synthesis";
 import { answer, question } from "./personal/questions";
 import type { Example } from "./continuity";
+import type { Score } from "./personal/series";
 import { mixScene } from "./personal/mix";
 
 export class AudioQualityError extends Error {
@@ -126,8 +127,7 @@ export type ScenePerformance = {
   next?: string;
   cast: Cast;
   examples?: readonly Example[];
-  tuning?: Parameters<typeof mixScene>[4];
-  notes?: readonly { roleId: string; register: string; pace: string; phrasing: string; pressure: string }[];
+  score?: Pick<Score, "tuning" | "portrayals">;
 };
 type Approval = {
   apiKey: string;
@@ -159,7 +159,7 @@ function context(scene: ScenePerformance, openRoles: string[]) {
   const roles = speakers.map((id, i) => {
     const role = scene.cast.roles.find((r) => r.roleId === id);
     if (!role || scene.spans.some((s) => s.roleId === id && s.voiceId !== role.voiceId)) throw new AudioQualityError();
-    const notes = scene.notes?.find((n) => n.roleId === id);
+    const notes = scene.score?.portrayals.find((n) => n.roleId === id);
     return {
       speaker: i + 1,
       description: role.description,
@@ -271,6 +271,16 @@ function correctionPlan(votes: Feedback[], scene: ScenePerformance, open: string
       throw new AudioQualityError();
     return { turns: [...scene.spans], changes };
   }
+  // A reader-approved series fixes cues, pauses and readings in the
+  // performance fingerprint. Only a new rendition of that exact script fits.
+  if (scene.score) {
+    const agrees = ["flat", "overacted"].some(
+      (fault) => negative.filter((v) => v.ratings[0].performance === fault).length >= 2,
+    );
+    if (!agrees || negative.some((v) => v.ratings[0].identity === "fail" || v.ratings[0].performance === "miscast"))
+      throw new AudioQualityError();
+    return { turns: [...scene.spans], changes };
+  }
   const turns = scene.spans.map((s, i) => {
     const suggestions = negative.flatMap((v) => v.corrections.filter((c) => c.turn === i + 1).map((c) => c.change));
     const agreed = suggestions.find((c) => suggestions.filter((v) => v === c).length >= 2);
@@ -292,12 +302,7 @@ function correctionPlan(votes: Feedback[], scene: ScenePerformance, open: string
   return { turns, changes };
 }
 
-export function fitVoices(
-  audio: Audio,
-  turns: readonly Turn[],
-  fits: VoiceFit[],
-  approved?: ScenePerformance["tuning"],
-) {
+export function fitVoices(audio: Audio, turns: readonly Turn[], fits: VoiceFit[], approved?: Score["tuning"]) {
   const changes = fits.filter((c): c is Fit => c.preset !== "original" && turns.some((t) => t.roleId === c.roleId));
   const tuning = approved ?? changes.map((c) => ({ roleId: c.roleId, ...presets[c.preset], gain: 0 }));
   if (!tuning.length) return audio;
@@ -310,9 +315,9 @@ export function fitVoices(
 // change a voice ID, invent a pronunciation or bill for a third attempt.
 export async function auditionScene(scene: ScenePerformance, source: Audio, approval: Approval) {
   const locked = scene.cast.fits ?? [];
-  const applyCast = (take: Audio) => fitVoices(take, scene.spans, locked, scene.tuning);
+  const applyCast = (take: Audio) => fitVoices(take, scene.spans, locked, scene.score?.tuning);
   const original = applyCast(source);
-  const open = scene.tuning
+  const open = scene.score
     ? []
     : approval.openRoles.filter((id) => id !== "narrator" && !locked.some((f) => f.roleId === id));
   const details = context(scene, open);

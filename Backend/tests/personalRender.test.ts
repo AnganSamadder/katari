@@ -1392,7 +1392,10 @@ const clearAudio = {
   identity: "pass",
 };
 const listenOptions = { ...options, audioReview: { apiKey: "review-only", retakeCharacters: 400 } };
-function withListeners(first: "pass" | "flat" | "outage" = "pass", loseComparison = false) {
+function withListeners(
+  first: "pass" | "flat" | "miscast" | "outage" | "lostReference" = "pass",
+  loseComparison = false,
+) {
   const heard: any[] = [];
   const api = vi.fn<typeof fetch>(async (url, init) => {
     if (url !== "https://api.openai.com/v1/responses") return synth(url, init);
@@ -1403,14 +1406,19 @@ function withListeners(first: "pass" | "flat" | "outage" = "pass", loseCompariso
     const { count, exampleCount } = JSON.parse(content[0].text);
     expect(content.length).toBe(1 + count + exampleCount);
     heard.push(content);
-    if (first === "outage" || (count === 2 && loseComparison)) return new Response(null, { status: 503 });
-    const flat = { ...clearAudio, performance: "flat" };
+    if (first === "outage" || (first === "lostReference" && exampleCount) || (count === 2 && loseComparison))
+      return new Response(null, { status: 503 });
+    const flat = { ...clearAudio, performance: first === "miscast" ? "miscast" : "flat" };
     const swapped = heard.length % 3 === 2;
     const grade =
       count === 2
         ? { prefer: swapped ? "A" : "B", ratings: swapped ? [clearAudio, flat] : [flat, clearAudio], corrections: [] }
-        : first === "flat"
-          ? { prefer: "neither", ratings: [flat], corrections: [{ turn: 1, change: "warm" }] }
+        : first === "flat" || first === "miscast"
+          ? {
+              prefer: "neither",
+              ratings: [flat],
+              corrections: [{ turn: 1, change: first === "miscast" ? "lighter" : "warm" }],
+            }
           : { prefer: "A", ratings: [clearAudio], corrections: [] };
     return Response.json({
       status: "completed",
@@ -1603,4 +1611,99 @@ it("keeps a paid take privately if the turn is too short for its approved tuning
   await library.reconcile();
   await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
   expect(synth).toHaveBeenCalledTimes(1);
+});
+
+it("never pays for another retake if the previous retake response was lost", async () => {
+  const source = book(["“What did you see?”"]);
+  withListeners("flat");
+  synth
+    .mockImplementationOnce(async (_, init) => wave(JSON.parse(String(init?.body))))
+    .mockRejectedValueOnce(new Error("Connection closed after dispatch"));
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow();
+  expect(synth).toHaveBeenCalledTimes(2);
+  const held = await openLibrary(dir, source);
+  expect(held.pending).toBe("speech");
+  await held.reconcile();
+  const resumed = await openLibrary(dir, source);
+  await expect(render(resumed, output, listenOptions)).rejects.toThrow("quality");
+  expect(synth).toHaveBeenCalledTimes(2);
+  expect(resumed.needsSynthesis(400)).toBe(false);
+  expect(upload).not.toHaveBeenCalled();
+  expect((await openLibrary(dir, source)).production.reused).toBe(0);
+  await resumed.reconcile(true);
+  expect((await openLibrary(dir, source)).needsSynthesis(400)).toBe(true);
+});
+
+it("keeps the first voice adjustable after a silent opening divider", async () => {
+  const source = book(["***", "“A long first line.”"]);
+  const heard = withListeners("miscast");
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(6);
+  expect((await openLibrary(dir, source)).state.fits).toEqual([{ roleId: "visitor", preset: "lighter" }]);
+});
+
+it("retakes an approved series cue exactly and saves only the matching performance", async () => {
+  const b = { ...book(["“Can you hear Ona?”"]), offset: 0 };
+  const guide = await openSeries(dir, b);
+  await guide.save(
+    seedScore(b, {
+      version: 1,
+      language: "en",
+      editionID: b.editionID,
+      work: b.work,
+      offset: 0,
+      engine: "eleven_v4",
+      model: b.model,
+      voices,
+      cast,
+      tuning: [{ roleId: "visitor", pitch: 1.04, pace: 1.08, gain: 0 }],
+      rules: [{ form: "Ona", spoken: "OH-nah", scope: "series", basis: "reader", mode: "say" }],
+      dictionaries: [{ pronunciation_dictionary_id: "story", version_id: "v1" }],
+      passages: [
+        {
+          hash: b.passages[0].hash,
+          cues: [{ roleId: "visitor", delivery: "quiet", pause: "short", dependsOnContext: true }],
+        },
+      ],
+    }),
+  );
+  await guide.approve();
+  const heard = withListeners("flat");
+  synth
+    .mockImplementationOnce(async (_, init) => wave(JSON.parse(String(init?.body))))
+    .mockImplementationOnce(async (_, init) => {
+      const data = await wave(JSON.parse(String(init?.body))).json();
+      const audio = Buffer.from(data.audio_base64, "base64");
+      audio.fill(0, 3600, 4400);
+      return Response.json({ ...data, audio_base64: audio.toString("base64") });
+    });
+  await render(await openLibrary(dir, b, guide), output, listenOptions);
+  const [first, next] = synth.mock.calls.map(([, req]) => JSON.parse(String(req?.body)));
+  expect(first.inputs[0].text).toBe("[quiet] “Can you hear OH-nah?” [short pause]");
+  expect(next).toEqual(first);
+  expect(heard).toHaveLength(6);
+  expect((await openLibrary(dir, b, guide)).production.reused).toBe(1);
+});
+
+it("resumes the same blind speaker check when a listener goes offline between scenes", async () => {
+  const source = book(
+    ["“A small blue boat had passed the island, headed for the green light across the inlet.”", "“Give me a minute.”"],
+    [0, 1],
+  );
+  const before = withListeners("lostReference");
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow();
+  expect(before).toHaveLength(6);
+  expect(before[3]).toHaveLength(3);
+  const hold = await openLibrary(dir, source);
+  expect(hold.pending).toBe("listening");
+  expect(hold.heldScene).toBe(1);
+  await hold.reconcile();
+  const after = withListeners();
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(after).toHaveLength(3);
+  expect(after[0]).toHaveLength(3);
+  expect(after[0][2]).toEqual(before[3][2]);
+  expect(synth).toHaveBeenCalledTimes(2);
+  expect((await openLibrary(dir, source)).production.reused).toBe(2);
 });

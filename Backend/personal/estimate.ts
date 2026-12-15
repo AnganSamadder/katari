@@ -78,7 +78,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
         stage.roles.find(r => r.voiceId === s.voiceId)?.roleId ?? "narrator" }));
       reviewText += overhead + tokens(listeningText({
         language, cast: stage, texts: scene.texts!, spans: turns, previous: scene.previous, next: scene.next,
-        notes: production.performance?.score.portrayals,
+        score: production.performance?.score,
       }));
       const comparing = options.held === scene.first && options.comparing;
       audioMinutes += characterCount({ inputs: turns }) * minutesPerCharacter * (comparing ? 2 : 1);

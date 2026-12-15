@@ -162,6 +162,11 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
   if (performance) {
     state.cast = performance.score.cast;
     state.voices = performance.score.voices;
+  } else if (!state.fits) {
+    // Migrate only the cast that predates the new recording. Once the
+    // first divider is saved it must not count as anyone's first line.
+    state.fits = state.cast && state.takes.some(t => t.clips.length)
+      ? state.cast.roles.map(r => ({ roleId: r.roleId, preset: "original" as const })) : [];
   }
   const persist = () => saveState(directory, state);
   const { indexed, takes } = availableTakes(state, book);
@@ -184,7 +189,7 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
       if (scene && sceneKey(book, scene) === state.held.key) return scene.first;
     },
     needsSynthesis(retakeCharacters = 0) {
-      if (state.held && retakeCharacters && !state.held.second) return true;
+      if (state.held && retakeCharacters && !state.held.retakeDispatched && !state.held.second) return true;
       return production.scenes.some(s => !s.source && !s.rest && s.first !== this.heldScene);
     },
     async reconcile(discard = false) {
@@ -246,12 +251,13 @@ export async function reuse(library: Library, scene: Script): Promise<Clip> {
 async function createPart(library: Library, scene: Script, approved?: Approved, review?: ReturnType<typeof reviewSession>): Promise<Clip> {
   const { state, persist, production: { book: { model, language } } } = library;
   const { hashes, previousHash, nextHash, previous, next, audition, texts } = scene;
+  const adjusted = state.fits?.some(f => f.preset !== "original");
   async function store(pcm: Uint8Array, timings: { startFrame: number; cutBefore: number | null }[], contextual: boolean[]) {
     const bytes = wav(pcm);
     const part = clip.parse({
       performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
       hashes, previousHash, nextHash, sha256: sha(bytes), frames: pcm.length / 2,
-      starts: library.production.performance || review || state.fits?.length ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0),
+      starts: library.production.performance || review || adjusted ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0),
       cuts: timings.map(t => t.cutBefore), contextual,
     });
     await save(join(library.directory, part.sha256 + ".wav"), bytes);
@@ -291,7 +297,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     // share a voice and a listening decision would depend on the answer.
     const matching = cast.roles.filter(r => r.voiceId === s.voiceId);
     const roleId = s.roleId ?? (matching.length === 1 ? matching[0].roleId : undefined);
-    check((!review && !state.fits?.length) || matching.some(r => r.roleId === roleId),
+    check((!review && !adjusted) || matching.some(r => r.roleId === roleId),
       "The saved scene has ambiguous speakers. Review its cast before listening.");
     return { ...s, roleId: roleId ?? "" };
   });
@@ -305,11 +311,10 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     return { ...raw, pcm: mix.pcm, timings: mix.timings, frames: mix.frames };
   };
   const active = [...new Set(turns.map(t => t.roleId))];
-  const fits = score ? [] : state.fits ?? (state.takes.some(t => t.clips.length)
-    ? cast.roles.map(r => ({ roleId: r.roleId, preset: "original" as const })) : []);
+  const fits = score ? [] : state.fits ?? [];
   const fresh = active.filter(id => id && !fits.some(f => f.roleId === id));
   const checked = review && await review({
-    language, spans: turns, texts, previous, next, cast: { ...cast, fits }, notes: score?.portrayals, tuning: score?.tuning,
+    language, spans: turns, texts, previous, next, cast: { ...cast, fits }, score,
     performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
   }, score ? [] : fresh, {
     key: sceneKey(library.production.book, scene), directory: library.directory,
@@ -321,7 +326,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     },
   });
   const { pcm, timings } = checked?.audio ?? fitVoices(await record(turns), turns, fits);
-  if (!score && (review || state.fits)) state.fits = [...fits, ...fresh.map(roleId =>
+  if (!score) state.fits = [...fits, ...fresh.map(roleId =>
     checked?.changes.find(c => c.roleId === roleId) ?? { roleId, preset: "original" as const })];
   return store(pcm, timings, texts.map((_, i) => spans.some(s => s.passageIndex === i && s.dependsOnContext)));
 }

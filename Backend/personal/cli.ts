@@ -138,6 +138,8 @@ export async function run(args: string[], root: string, prompt = answer) {
   if (cmd.action === "reconcile") {
     if (library.state.held) {
       console.log("A paid recording is held here. Check both providers’ usage before resuming. No recording will start now.");
+      if (library.state.held.retakeDispatched && !library.state.held.second)
+        console.log("A retake may have counted. CHECKED can recheck the original but cannot request another retake.");
       const decision = await prompt("Type CHECKED to keep the audio for another review or DISCARD to allow a fresh paid recording later · ");
       if (decision === "CHECKED" || decision === "DISCARD") {
         await library.reconcile(decision === "DISCARD");
@@ -196,7 +198,7 @@ export async function run(args: string[], root: string, prompt = answer) {
   if (needsSpeech) requireVoiceBalance(remaining);
   console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
   if (send) console.log("Katari sends the title, excerpts and voice styles to OpenAI.");
-  if (audioReview) console.log("OpenAI API listeners receive the new audio, scene text, reading and acting notes, and short examples from this run. Only new scenes need review. Saved recordings are reused as is.");
+  if (audioReview) console.log("OpenAI API listeners receive the new audio, scene text, reading and acting notes, and short examples from this recording, including the same examples on a retry. Only new scenes need review. Saved recordings are reused as is.");
   if (needsSpeech) console.log("Katari sends spoken text with context to ElevenLabs.");
   console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");
   console.log(`Katari backs up this entire selection, including reused clips and partial work, in Convex at ${origin}.`);
