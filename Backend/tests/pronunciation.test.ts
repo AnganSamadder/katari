@@ -89,6 +89,11 @@ it("bounds the number of pronunciation choices in a single listener request", ()
   const plan = planReadings(script, { pronunciations });
   expect(plan.options).toHaveLength(24);
   expect(plan.script([24])[0].text.endsWith("EL-x Ly Lz")).toBe(true);
+  const readings = plan.accept([24]);
+  expect(readings).toHaveLength(26);
+  const later = planReadings([turn("Lz Lx Ly")], { pronunciations, readings });
+  expect(later.options).toEqual([]);
+  expect(later.script()[0].text).toBe("Lz EL-x Ly");
 });
 
 it("doesn't stitch incompatible renditions of the same role and word into one cast", () => {

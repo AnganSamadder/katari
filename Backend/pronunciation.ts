@@ -83,7 +83,13 @@ export function planReadings(turns: readonly Turn[], cast: Pick<Cast, "pronuncia
       if (overlaps(start, end) || heard.has(identity(roleId, name))) continue;
       let index = options.findIndex(o => o.name === name && o.roleId === roleId);
       if (index < 0) {
-        if (options.length === 24 || heard.size + options.length >= maxReadingDecisions) continue;
+        if (heard.size + options.length >= maxReadingDecisions) continue;
+        if (options.length === 24) {
+          // The panel still hears the printed term. If this take passes,
+          // don't offer a different reading next time the speaker uses it.
+          heard.set(identity(roleId, name), { roleId, name, spoken: name });
+          continue;
+        }
         index = options.push({ name, spoken: rule.spoken, roleId, turns: [] }) - 1;
       }
       if (!options[index].turns.includes(i + 1)) options[index].turns.push(i + 1);

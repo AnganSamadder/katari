@@ -62,7 +62,7 @@ scripts/katari-voices render "$book" --review-audio --retake-characters 600 \
 
 Estimate works offline. Check queries model access, voices and balance. Only the last command asks for recording approval. A check can confirm that the model is listed. It cannot establish that a paid audio request will succeed.
 
-For a fresh book, the director proposes readings for names and invented terms. Katari tries the printed words first. Two listeners must agree on the same word and speaker before a pronunciation retake. All three must accept the result and at least two must prefer it. The estimate includes previously accepted spellings and the new listener instructions. A pronunciation retake shares the same allowance as an acting correction.
+For a fresh book, the director proposes readings for names and invented terms. Katari tries the printed words first. Two listeners must agree on the same word and speaker before a pronunciation retake. All three must accept the result and at least two must prefer it. The estimate includes previously accepted spellings and the new listener instructions. If the speaker is still unknown, the maximum allows for the longest saved reading of each term. A pronunciation retake shares the same allowance as an acting correction.
 
 For a [prepared series draft](series-direction.md#try-a-draft-with-automatic-listening), the same flag offers a checked recording without approving the series. A confirmation ending in `DRAFT` authorizes just this recording and its backup. Include the same `--series` name on each command for a named production.
 

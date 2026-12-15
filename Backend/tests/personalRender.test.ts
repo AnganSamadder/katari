@@ -1906,6 +1906,49 @@ it("uses printed names when extending a recording originally made without listen
   expect(synth).toHaveBeenCalledTimes(2);
 });
 
+it("preserves a newly directed hint through an interruption while extending a legacy cast", async () => {
+  await render(await openLibrary(dir, book(["“Who are you?”"])), output, options);
+  const source = book(["“Take the velli.”"]);
+  const open = () => openLibrary(dir, source);
+  const direct = send.getMockImplementation()!;
+  send.mockImplementationOnce(async request => {
+    const result = await direct(request);
+    const text = result.output[0].content[0];
+    text.text = JSON.stringify({ ...JSON.parse(text.text), pronunciations: [{ name: "velli", reading: "VEH-lee" }] });
+    return result;
+  });
+  const second = join(dir, "new.katariaudio");
+  const before = withListeners("outage");
+  await expect(render(await open(), second, listenOptions)).rejects.toThrow();
+  const pending = await open();
+  expect(pending.state.decisions?.standalone).toEqual([]);
+  expect(JSON.parse(before[0][0].text).readingOptions[0].name).toBe("velli");
+  await pending.reconcile();
+  const after = withListeners();
+  await render(await open(), second, listenOptions);
+  expect(after[0][0].text).toEqual(before[0][0].text);
+  expect(synth).toHaveBeenCalledTimes(2);
+});
+
+it("bounds previously selected readings even when the next speaker is unknown", async () => {
+  suggestVelli();
+  withListeners("reading");
+  await render(await openLibrary(dir, book(["Here is the velli."])), output, listenOptions);
+  // The estimate assigns dialogue to the visitor. The narrator has a longer reading.
+  const line = (count: number) => book(["“" + "velli ".repeat(count) + "vellium.”"]);
+  const ready = await openLibrary(dir, line(20));
+  expect(ready.state.decisions?.standalone?.[0].roleId).toBe("narrator");
+  const q = await measure(ready.production, ready.voices);
+  expect(q.maxTagged).toBe(q.characters + 40 + "[disappointed]  [short pause]".length);
+  const tooLong = await openLibrary(dir, line(260));
+  send.mockClear();
+  synth.mockClear();
+  await expect(measure(tooLong.production, tooLong.voices)).rejects.toThrow(/saved pronunciation/);
+  await expect(render(tooLong, join(dir, "long.katariaudio"), listenOptions)).rejects.toThrow(/saved pronunciation/);
+  expect(send).not.toHaveBeenCalled();
+  expect(synth).not.toHaveBeenCalled();
+});
+
 it.each([false, true])("resumes a prior standalone hold with newly eligible hints, comparison %s", async comparing => {
   const source = book(["“Take the velli.”"]);
   withListeners(comparing ? "flat" : "outage", comparing);

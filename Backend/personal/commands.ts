@@ -148,7 +148,7 @@ export function describe(q: Estimate, route: Route) {
     `${q.model} · ${q.directorCalls} direction requests · ${price}`,
     q.directorCalls ? `Eleven v4 · ${q.spoken} spoken characters · ${usd(q.voice.typical)} with moderate cues` :
       `Eleven v4 · ${q.spoken} spoken characters · ${q.tagged} including saved cues · ${usd(q.voice.typical)}`,
-    q.directorCalls ? `Plain ${usd(q.voice.plain)} · maximum cues ${usd(q.voice.withMaxCues)} · if all context also counts ${usd(q.voice.includingContext)}` :
+    q.directorCalls ? `Plain ${usd(q.voice.plain)} · maximum cues and saved readings ${usd(q.voice.withMaxCues)} · if all context also counts ${usd(q.voice.includingContext)}` :
       `Plain ${usd(q.voice.plain)} · if all ${q.context} context characters also count ${usd(q.voice.includingContext)}`,
     ...(q.audioReview ? [
       `OpenAI API · new audio and text go to three Astra listeners per scene · ${q.audioReview.calls} calls, up to ${q.audioReview.maximumCalls} with comparisons.`,

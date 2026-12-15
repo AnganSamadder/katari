@@ -8,7 +8,7 @@ import {
 } from "../convex/director";
 import { plan, type Candidate } from "../convex/planning";
 import { dialogueRequest, renderScene, SynthesisError, wav } from "../convex/synthesis";
-import { laterReadingCost, LocalError, needsDirector, prepareBook, sceneKey, sceneReadings, sha, type Production, type Transcript } from "./book";
+import { laterReadingCost, LocalError, needsDirector, prepareBook, savedReadingLimits, sceneKey, sceneReadings, sha, type Production, type Transcript } from "./book";
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { project, type Performance } from "./performance";
 import { check, openSeries, type Series } from "./series";
@@ -187,19 +187,20 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
   if (performance) {
     state.cast = performance.score.cast;
     state.voices = performance.score.voices;
-  } else if (!state.fits) {
-    // Migrate only the cast that predates the new recording. Once the
-    // first divider is saved it must not count as anyone's first line.
-    state.fits = state.cast && hasRecordedSpeech(state)
-      ? state.cast.roles.map(r => ({ roleId: r.roleId, preset: "original" as const })) : [];
+  } else if (!state.fits || !state.decisions?.standalone) {
+    // A divider is not anyone's first line. Snapshot only the old cast,
+    // before new direction, so even an empty guide survives an interruption.
+    // Estimating alone never writes this migration.
+    const recorded = state.cast && hasRecordedSpeech(state) ? state.cast : undefined;
+    state.fits ??= recorded?.roles.map(r => ({ roleId: r.roleId, preset: "original" as const })) ?? [];
+    if (recorded) (state.decisions ??= {}).standalone ??= recordedReadings(recorded);
   }
   const persist = () => saveState(directory, state);
   const { indexed, takes } = availableTakes(state, book);
   const production: Production = prepareBook(book, takes, state.cast, state.directed, performance);
   const decisionKey = draft ?? "standalone";
   if (!performance || draft) production.readingProfile = {
-    saved: state.decisions?.[decisionKey] ?? (!performance && state.cast && hasRecordedSpeech(state)
-      ? recordedReadings(state.cast) : undefined),
+    saved: state.decisions?.[decisionKey],
     guide: performance && draftGuide(performance.score),
   };
   return {
@@ -214,6 +215,7 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
       }
       else if (performance) check(guide.approved && guide.hash === hash, "Approve this edition’s cast and pronunciations before recording.");
       else check(!guide.revision && !guide.score, "Prepare this volume to use the series cast before recording.");
+      savedReadingLimits(production);
     },
     get voices() { return state.cast ? state.voices : undefined; },
     get requiredVoices() {

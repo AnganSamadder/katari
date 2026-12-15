@@ -2,7 +2,7 @@ import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { directBook, directScene, type Cast, type DirectorTransport, type Voice } from "../convex/director";
 import { characterCount, dialogueRequest, maximumCues } from "../convex/synthesis";
 import { listeningScript, listeningText, responseLimit } from "../listening";
-import { sceneReadings, type Production } from "./book";
+import { savedReadingLimits, sceneReadings, type Production } from "./book";
 
 // Fictional voices and assignments used only to estimate the request and JSON sizes offline.
 function sampleVoices(language: string) {
@@ -32,6 +32,7 @@ function tokens(text: string) {
 export async function measure(production: Production, voices = sampleVoices(production.book.language),
   options?: { reviewAudio: boolean; retakeCharacters: number; held?: number; comparing?: boolean }) {
   const { book, scenes, reused } = production;
+  const limits = savedReadingLimits(production);
   const { language, model, offset, texts } = book;
   const cast = production.cast ?? sampleCast(voices);
   const speaker = cast.roles.find(r => r.roleId !== "narrator")?.roleId;
@@ -99,7 +100,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
     tagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
-    maxTagged += characterCount(dialogueRequest(maximumCues(turns), language));
+    maxTagged += Math.max(limits.get(scene.first) ?? 0, characterCount(dialogueRequest(maximumCues(turns), language)));
   }
 
   const [input, output] = model === "gpt-6.3-astra" ? [8, 40] : [2, 10];
