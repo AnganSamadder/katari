@@ -175,7 +175,9 @@ export function mixScene(
       skippedTuning = true;
     } else if (needsTuning) {
       const first = transpose(dry, p.pitch);
-      const y = pace(first, Math.round(dry.length / p.pace));
+      const target = Math.round(dry.length / p.pace);
+      const y = pace(first, target);
+      if (y.length !== target) skippedTuning = true;
       let peak = 1;
       for (const v of y) peak = Math.max(peak, Math.abs(v));
       const gain = Math.min(10 ** (p.gain / 20), 30000 / peak);

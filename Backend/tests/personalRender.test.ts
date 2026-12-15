@@ -1576,42 +1576,45 @@ it("counts context and tags against a single retake budget shared across the run
   expect(synth).toHaveBeenCalledTimes(3);
 });
 
-it("keeps a paid take privately if the turn is too short for its approved tuning", async () => {
-  const b = { ...book(["“Oh?”"]), offset: 0 };
-  const guide = await openSeries(dir, b);
-  await guide.save(
-    seedScore(b, {
-      version: 1,
-      language: "en",
-      editionID: b.editionID,
-      work: b.work,
-      offset: 0,
-      engine: "eleven_v4",
-      model: b.model,
-      voices,
-      cast,
-      tuning: [{ roleId: "visitor", pitch: 1.12, pace: 1.06, gain: 0 }],
-      passages: [
-        {
-          hash: b.passages[0].hash,
-          cues: [{ roleId: "visitor", delivery: "neutral", pause: "none", dependsOnContext: false }],
-        },
-      ],
-    }),
-  );
-  await guide.approve();
-  const heard = withListeners();
-  await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
-  const library = await openLibrary(dir, b, guide);
-  expect(library.pending).toBe("listening");
-  expect(library.state.held?.first.frames).toBe(1200);
-  expect(library.production.reused).toBe(0);
-  expect(heard).toHaveLength(0);
-  expect(upload).not.toHaveBeenCalled();
-  await library.reconcile();
-  await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
-  expect(synth).toHaveBeenCalledTimes(1);
-});
+it.each(["“Oh?”", "“Hello there”", "“Almost ready”"])(
+  "holds %s when its pitch or pace cannot be applied",
+  async (text) => {
+    const b = { ...book([text]), offset: 0 };
+    const guide = await openSeries(dir, b);
+    await guide.save(
+      seedScore(b, {
+        version: 1,
+        language: "en",
+        editionID: b.editionID,
+        work: b.work,
+        offset: 0,
+        engine: "eleven_v4",
+        model: b.model,
+        voices,
+        cast,
+        tuning: [{ roleId: "visitor", pitch: text === "“Hello there”" ? 1 : 1.12, pace: 1.2, gain: 0 }],
+        passages: [
+          {
+            hash: b.passages[0].hash,
+            cues: [{ roleId: "visitor", delivery: "neutral", pause: "none", dependsOnContext: false }],
+          },
+        ],
+      }),
+    );
+    await guide.approve();
+    const heard = withListeners();
+    await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
+    const library = await openLibrary(dir, b, guide);
+    expect(library.pending).toBe("listening");
+    expect(library.state.held?.first.frames).toBe(text.length * 240);
+    expect(library.production.reused).toBe(0);
+    expect(heard).toHaveLength(0);
+    expect(upload).not.toHaveBeenCalled();
+    await library.reconcile();
+    await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
+    expect(synth).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("never pays for another retake if the previous retake response was lost", async () => {
   const source = book(["“What did you see?”"]);
@@ -1706,4 +1709,31 @@ it("resumes the same blind speaker check when a listener goes offline between sc
   expect(after[0][2]).toEqual(before[3][2]);
   expect(synth).toHaveBeenCalledTimes(2);
   expect((await openLibrary(dir, source)).production.reused).toBe(2);
+});
+
+it("migrates a silent-only legacy index without locking the first spoken role", async () => {
+  const source = book(["***", "“A long first line.”"]);
+  synth.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await expect(render(await openLibrary(dir, source), output, options)).rejects.toThrow();
+  const old = await openLibrary(dir, source);
+  expect(old.state.cast?.roles).toHaveLength(2);
+  expect(old.state.takes[0].clips[0].frames).toBe(12000);
+  delete old.state.fits;
+  await old.persist();
+  const heard = withListeners("miscast");
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(heard).toHaveLength(6);
+  expect((await openLibrary(dir, source)).state.fits).toEqual([{ roleId: "visitor", preset: "lighter" }]);
+});
+
+it("keeps real legacy speech locked even at the exact length of a divider", async () => {
+  const line = "“" + "a".repeat(48) + "”";
+  const source = book([line]);
+  await render(await openLibrary(dir, source), output, options);
+  const old = await openLibrary(dir, source);
+  expect(old.state.takes[0].clips[0].frames).toBe(12000);
+  delete old.state.fits;
+  await old.persist();
+  const revised = await openLibrary(dir, book([line, "“How are you?”"], [0, 1]));
+  expect(revised.state.fits).toContainEqual({ roleId: "visitor", preset: "original" });
 });
