@@ -1266,3 +1266,37 @@ it("promotes the alternative after a natural reading without offering the same t
   expect(rule.alternative).toBeUndefined();
   expect(project(b, next).rows[1][0].text).toBe(b.texts[1]);
 });
+
+it("forks the original approved performance after a sequel without refreshing or revoking it", async () => {
+  const b = volume(),
+    other = volume(["Return to the ferry."], 2);
+  const dir = join(root, "account-personal");
+  const previous = await openSeries(dir, b);
+  const source = seedScore(b, seed(b));
+  const cast = ["JBFqnCBsd6RMkjVDRZzb", "EXAVITQu4vr4xnSDxMaL", "FrS6cKLB1wg4WYgPa9GW"];
+  source.cast.roles.forEach((r, i) => {
+    r.voiceId = source.voices[i].voiceId = cast[i];
+  });
+  await previous.save(source);
+  await previous.approve();
+  const sequel = await openSeries(dir, other);
+  await sequel.save(seedScore(other, seed(other)));
+  await sequel.approve();
+  expect((await openSeries(dir, b)).stale).toBe(true);
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  await run(["recast", "book.epub", "--series", "New production"], root, async () => "");
+  const keep = await openSeries(dir, b);
+  expect(keep.hash).toBe(previous.hash);
+  expect(keep.approved).toBe(true);
+  expect(keep.score).toEqual(source);
+  expect((await openSeries(dir, other)).approved).toBe(true);
+  const next = await openSeries(dir, b, "New production");
+  expect(next.approved).toBe(false);
+  expect(next.score!.cast.roles.map((r) => r.voiceId)).toEqual([
+    "6WwXjDDEMyNmFG95zycZ",
+    "OZ0L6eISlOejga3XjDFt",
+    cast[2],
+  ]);
+  expect(fetch).not.toHaveBeenCalled();
+});

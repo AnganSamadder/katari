@@ -32,7 +32,7 @@ production="Ferry English Infinity"
 "$voice" audition "$book" --series "$production" --role narrator --characters 500 --json
 ```
 
-If the original production was named, add `--from-series "Original name"` to `recast`. Use `--series "$production"` on **every** later command for the new cast, including `prepare` on sequels. The original guide, recordings and approvals stay in place. Recasting stops if the draft exists, a role lacks an exact published mapping or the change would collapse two distinct voices into one.
+If the original production was named, add `--from-series "Original name"` to `recast`. Use `--series "$production"` on **every** later command for the new cast, including `prepare` on sequels. The original guide, recordings and approvals stay in place. Even if a sequel changed the series, `recast` copies the saved performance of this approved volume without refreshing it. Recasting stops if the draft exists, a role lacks an exact published mapping or the change would collapse two distinct voices into one.
 
 The draft keeps speaker IDs, portrayals, cues and printed words. A changed voice loses its old tuning and selected take. Its pronunciation fixes become listening candidates. Unchanged speakers keep their settings. Review the new cast in context, especially adjoining replies and names said under pressure.
 

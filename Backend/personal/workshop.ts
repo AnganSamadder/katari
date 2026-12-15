@@ -173,7 +173,12 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
       source.id !== series.id && !series.score && !series.revision,
       "Choose a new production name for the Infinity draft.",
     );
-    check(source.score && !source.stale, "Open or refresh the source guide for this edition before recasting.");
+    // An approved volume stays playable after a later book updates the series.
+    // Fork its snapshot directly. Refreshing it would revoke the old approval.
+    check(
+      source.score && (source.approved || !source.stale),
+      "Open or refresh the source draft for this edition before recasting.",
+    );
     check(
       !(await session(source.directory, book.editionID).hold()),
       "Reconcile the original guide before recasting.",
