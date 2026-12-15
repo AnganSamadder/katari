@@ -160,7 +160,7 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
     }));
     const details = {
       language: book.language,
-      turns,
+      turns: turns.filter((t) => t.speaker !== undefined),
       previous: book.texts[start - 1]?.slice(-200),
       following: book.texts[end]?.slice(0, 200),
       reference: !!example,

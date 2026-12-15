@@ -70,6 +70,20 @@ function boundary(text: string, i: number) {
   return ends.test(text);
 }
 
+// Passage-wide references count across speakers. Voice-specific readings
+// count only that speaker's mentions, even when several roles share a voice.
+export function speakerMention(parts: { text: string; roleId: string }[], name: string, ordinal: number) {
+  const counts = new Map<string, number>();
+  for (const { text, roleId } of parts) {
+    for (const { index } of text.matchAll(starts)) {
+      if (!text.startsWith(name, index) || !boundary(text, index + name.length)) continue;
+      const occurrence = (counts.get(roleId) ?? 0) + 1;
+      if (--ordinal === 0) return { roleId, occurrence };
+      counts.set(roleId, occurrence);
+    }
+  }
+}
+
 // Iterate original Unicode word starts once. Never feed generated letters back
 // into the matcher. Offsets in the returned map are UTF-16, like EPUB anchors.
 export function compileReadings(rules: Reading[], inspect = false) {

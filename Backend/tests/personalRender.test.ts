@@ -1008,3 +1008,129 @@ it("auditions a replacement without a former voice’s workaround and saves only
   const changed = await openSeries(join(dir, "account-personal"), b);
   expect(changed.score!.cast.roles[1].voiceId).toBe("fresh");
 });
+
+async function mixedAudition() {
+  const b = { ...book(["“wind,” she said, pointing to the wind and wind."]), offset: 0 };
+  const profile = join(dir, "account-personal");
+  const guide = await openSeries(profile, b);
+  const shared = { ...cast, roles: cast.roles.map((r) => ({ ...r, voiceId: "n" })) };
+  await guide.save(
+    seedScore(b, {
+      version: 1,
+      language: "en",
+      editionID: b.editionID,
+      work: b.work,
+      offset: 0,
+      engine: "eleven_v4",
+      model: b.model,
+      voices,
+      cast: shared,
+      passages: [
+        {
+          hash: b.passages[0].hash,
+          cues: ["visitor", "narrator"].map((roleId) => ({
+            roleId,
+            delivery: "neutral",
+            pause: "none",
+            dependsOnContext: false,
+          })),
+        },
+      ],
+      rules: [
+        {
+          form: "wind",
+          spoken: "wynd",
+          alternative: "WINND",
+          mode: "say",
+          basis: "reader",
+          scope: "once",
+          at: 1,
+          occurrence: 2,
+        },
+      ],
+    }),
+  );
+  vi.spyOn(books, "importBook").mockResolvedValue(b);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 999, balance: "999", tier: "free" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  return {
+    b,
+    profile,
+    log,
+    agree: async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "",
+    manifest: async () => JSON.parse(await readFile(join(guide.directory, b.editionID, "audition.json"), "utf8")),
+  };
+}
+
+it.each([false, true])(
+  "translates a whole-line occurrence to the correct speaker for both takes (choose alternative %s)",
+  async (alternate) => {
+    const { b, profile, agree, manifest } = await mixedAudition();
+    await run(
+      [
+        "audition",
+        "test.epub",
+        "--passage",
+        "1",
+        "--term",
+        "wind",
+        "--role",
+        "narrator",
+        "--occurrence",
+        "2",
+        "--characters",
+        "200",
+      ],
+      dir,
+      agree,
+    );
+    const texts = synth.mock.calls.map((c) =>
+      JSON.parse(String(c[1]?.body))
+        .inputs.map((p: { text: string }) => p.text)
+        .join(""),
+    );
+    expect(texts).toEqual([
+      "“wind,” she said, pointing to the wynd and wind.",
+      "“wind,” she said, pointing to the WINND and wind.",
+    ]);
+    const side = alternate === (await manifest()).flipped ? "A" : "B";
+    await run(["pick", "test.epub", "--take", side], dir, agree);
+    const next = await openSeries(profile, b);
+    const { production } = await openLibrary(profile, b, next);
+    expect(production.scenes[0].cached!.map((p) => p.text).join("")).toBe(texts[Number(alternate)]);
+    expect(next.score!.rules.at(-1)).toMatchObject({ roleId: "narrator", occurrence: 1, voiceId: "n" });
+  },
+);
+
+it.each([false, true])(
+  "isolates the candidate when the former voice also plays another role (explicit passage %s)",
+  async (explicit) => {
+    const args = explicit ? ["--passage", "1"] : [];
+    const { b, profile, agree, manifest, log } = await mixedAudition();
+    const cmd = [
+      "audition",
+      "test.epub",
+      "--role",
+      "visitor",
+      "--voice",
+      "a",
+      "--replacement-only",
+      "--characters",
+      "200",
+      ...args,
+    ];
+    await run([...cmd, "--json"], dir, agree);
+    expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+      required: ["a"],
+      requests: 1,
+      scenes: [{ roles: ["visitor"] }],
+    });
+    await run(cmd, dir, agree);
+    expect(JSON.parse(String(synth.mock.calls[0][1]?.body)).inputs).toEqual([{ voice_id: "a", text: "“wind,”" }]);
+    expect((await manifest()).scenes[0].roles).toEqual(["visitor"]);
+    await run(["pick", "test.epub", "--take", "A"], dir, agree);
+    const cast = (await openSeries(profile, b)).score!.cast;
+    expect(cast.roles.map((r) => r.voiceId)).toEqual(["n", "a"]);
+  },
+);

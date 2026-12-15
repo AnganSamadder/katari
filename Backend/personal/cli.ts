@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
 import { archiveOrigin } from "./archive";
-import { importBook, LocalError, needsDirector } from "./book";
+import { importBook, LocalError, needsDirector, prepareBook } from "./book";
 import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
 import { approvalText, billingFor, describe, isSeriesAction, parseCommand, requireVoiceBalance, usage } from "./commands";
 import { measure } from "./estimate";
@@ -111,6 +111,14 @@ export async function run(args: string[], root: string, prompt = answer) {
     console.log("An interrupted", earlier, "request might have counted. Check provider usage before retrying.");
     if (await prompt("Type CHECKED to clear this hold without generating anything · ") === "CHECKED") await preparation.clear();
     return;
+  }
+  // Never reuse, upload or alter a standalone take for a new named production.
+  if (cmd.series && !series.score) {
+    if (cmd.action !== "estimate") throw new LocalError("Prepare this volume with the same --series name first.");
+    const quote = await measure(prepareBook(book));
+    if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: earlier, approved: false }));
+    console.log(describe(quote, cmd.billing));
+    return console.log("Preliminary estimate. Run prepare with the same --series name for a cast-specific estimate.");
   }
   const library = await openLibrary(directory, book, series);
   if (cmd.action === "archive-saved") {

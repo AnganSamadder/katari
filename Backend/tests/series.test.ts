@@ -708,3 +708,22 @@ it("accepts the same case-insensitive voice locales as the director", () => {
     3,
   );
 });
+
+it("keeps a new named production out of the standalone recording cache before preparation", async () => {
+  const b = volume();
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const prompt = vi.fn(async () => "");
+  const named = ["--series", "Weekend reading"];
+  await run(["guide", "book.epub", ...named], root, prompt);
+  await run(["estimate", "book.epub", ...named, "--json"], root, prompt);
+  expect(JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])).toMatchObject({ reused: 0 });
+  for (const args of [
+    ["archive-saved", "book.epub"],
+    ["render", "book.epub", "--output", "demo.katariaudio"],
+    ["check", "book.epub"],
+  ])
+    await expect(run([...args, ...named], root, prompt)).rejects.toThrow(/prepare/i);
+  expect(prompt).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});

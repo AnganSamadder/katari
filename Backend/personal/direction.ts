@@ -15,7 +15,16 @@ import {
 import { castingSamples, rest } from "../convex/planning";
 import { sha, type Transcript } from "./book";
 import { project } from "./performance";
-import { compileReadings, form, meaning, overlay, phonetic, type Reading, wordPattern } from "./readings";
+import {
+  compileReadings,
+  form,
+  meaning,
+  overlay,
+  phonetic,
+  type Reading,
+  speakerMention,
+  wordPattern,
+} from "./readings";
 import { loadData, session } from "./progress";
 import { answer, question } from "./questions";
 import { check, portrayal, regular, scoreSchema, seedScore, type Score, type Series } from "./series";
@@ -166,15 +175,12 @@ function applySection(score: Score, batch: Batch, result: z.infer<typeof decisio
     const scope = ambiguous || prior ? "once" : "book";
     let mention;
     if (term.occurrence) {
-      // The director counts the printed word across the passage. Auditions
-      // address a single speaker, so translate to that speaker's ordinal.
       const row = score.passages[term.reference - 1];
-      const owners = spans
+      const turns = spans
         .filter((s) => s.passage === term.reference)
-        .flatMap((s, i) => [...s.text.matchAll(wordPattern(term.form))].map(() => row.cues[i].roleId));
-      const roleId = owners[term.occurrence - 1];
-      if (!roleId) continue;
-      mention = { roleId, occurrence: owners.slice(0, term.occurrence).filter((id) => id === roleId).length };
+        .map((s, i) => ({ text: s.text, roleId: row.cues[i].roleId }));
+      mention = speakerMention(turns, term.form, term.occurrence);
+      if (!mention) continue;
     }
     score.rules = overlay(score.rules, [
       {
@@ -291,7 +297,15 @@ export async function directVolume(
 
 export function reviewPoints(book: Transcript, score: Score, passage?: number) {
   const { original } = project(book, score);
-  const found: { form: string; roleId: string; voiceId: string; at: number; count: number; rule: Reading }[] = [];
+  const found: {
+    form: string;
+    roleId: string;
+    voiceId: string;
+    at: number;
+    count: number;
+    rule: Reading;
+    localOccurrence?: number;
+  }[] = [];
   const inspect = compileReadings(score.rules, true);
   const groups = new Map<Reading, Map<string, (typeof found)[number]>>();
   for (const [i, spans] of original.entries()) {
@@ -308,6 +322,10 @@ export function reviewPoints(book: Transcript, score: Score, passage?: number) {
           at,
           count: 0,
           rule,
+          localOccurrence:
+            rule.occurrence && !rule.roleId
+              ? speakerMention(spans, rule.form, rule.occurrence)?.occurrence
+              : rule.occurrence,
         };
         row.count++;
         if (book.texts[i].length < book.texts[row.at - 1 - book.offset].length) row.at = at;

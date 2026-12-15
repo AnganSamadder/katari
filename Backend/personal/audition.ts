@@ -46,7 +46,8 @@ export const sampleIndex = z.strictObject({
   billed: z.number().nonnegative().nullable(),
 });
 
-function sample(parts: Part[], score: Score) {
+function sample(parts: Part[], score: Score, solo?: string) {
+  if (solo) parts = parts.filter((p) => p.roleId === solo);
   const tuning = score.tuning.filter((t) => parts.some((s) => s.roleId === t.roleId));
   const request = dialogueRequest(parts, score.language, "", "", true);
   const hash = sha(JSON.stringify(["audition-v1", request, parts.map((p) => p.roleId), tuning, score.dictionaries]));
@@ -67,7 +68,12 @@ function windows(book: Transcript, score: Score, cmd: Command) {
         !matches.some((r) => r !== word && r.at === word.at && r.roleId === word.roleId && r.rule.occurrence),
       "This line has multiple meanings. Choose --role, --passage and --occurrence from the guide.",
     );
-    choices.push({ first: (cmd.passage ?? word.at) - 1, count: 1, rule: word.rule, role: word.roleId });
+    choices.push({
+      first: (cmd.passage ?? word.at) - 1,
+      count: 1,
+      rule: { ...word.rule, occurrence: word.localOccurrence },
+      role: word.roleId,
+    });
   } else if (cmd.passage) {
     check(
       original[cmd.passage - 1]?.some((s) => !cmd.role || s.roleId === cmd.role),
@@ -146,7 +152,9 @@ function windows(book: Transcript, score: Score, cmd: Command) {
         parts.some((p) => p.roleId === cmd.role && p.voiceId !== cmd.voice),
         "Choose a different voice.",
       );
-      samples.push(sample(replacement.scene(first, count), replacement.score));
+      samples.push(
+        sample(replacement.scene(first, count), replacement.score, cmd.replacementOnly ? cmd.role : undefined),
+      );
     } else if (cmd.delivery) {
       samples.push(
         sample(
@@ -175,7 +183,7 @@ function windows(book: Transcript, score: Score, cmd: Command) {
       auditioned,
       passage: first + 1,
       count,
-      roles: [...new Set(parts.map((p) => p.roleId))],
+      roles: [...new Set(samples[0].parts.map((p) => p.roleId))],
       term: cmd.term,
       samples: distinct,
     };
@@ -380,14 +388,14 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
       !rule.occurrence || scope === "once",
       "Keep a single occurrence local. A wider rule needs a separate review.",
     );
-    const existing = reviewPoints(
+    const applicable = reviewPoints(
       book,
       { ...score, rules: score.rules.filter((r) => r.mode === "say" || r.mode === "keep") },
       at,
-    ).find(
-      (p) =>
-        p.form === rule.form && p.roleId === actor && (!p.rule.occurrence || p.rule.occurrence === rule.occurrence),
-    )?.rule;
+    ).filter((p) => p.form === rule.form && p.roleId === actor);
+    const existing =
+      applicable.find((p) => p.localOccurrence === rule.occurrence)?.rule ??
+      applicable.find((p) => !p.localOccurrence)?.rule;
     const chosen = selected
       ? rule
       : existing?.mode === "say"
@@ -429,7 +437,11 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
   const { next, affected } = revise(book, score, edits);
   const after = project(book, next);
   for (const scene of scenes) {
-    const expected = sample(after.scene(scene.passage - 1, scene.count), next);
+    const expected = sample(
+      after.scene(scene.passage - 1, scene.count),
+      next,
+      manifest.replacementOnly ? actor : undefined,
+    );
     check(
       expected.hash === scene.samples[selected],
       "A narrower rule or another cue would change this take. Revise the affected line or choose a narrower scope.",
