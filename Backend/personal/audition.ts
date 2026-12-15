@@ -54,6 +54,22 @@ function sample(parts: Part[], score: Score, solo?: string) {
   return { hash, parts, tuning, characters: characterCount(request) };
 }
 
+export function auditionVoice(book: Transcript, score: Score, { voice, role }: { voice?: string; role?: string }) {
+  if (!voice) return;
+  check(role);
+  const candidate = structuredClone(score);
+  replaceVoice(
+    candidate,
+    role,
+    score.voices.find((v) => v.voiceId === voice) ?? {
+      voiceId: voice,
+      language: book.language,
+      style: "Auditioned voice",
+    },
+  );
+  return project(book, candidate);
+}
+
 type Window = { first: number; count: number; rule?: Reading; role?: string };
 function windows(book: Transcript, score: Score, cmd: Command) {
   const points = reviewPoints(book, score, cmd.passage);
@@ -127,19 +143,7 @@ function windows(book: Transcript, score: Score, cmd: Command) {
     check(candidates[0], "No complete line fits this cap.");
     choices.push(candidates[0]);
   }
-  const candidate = cmd.voice ? structuredClone(score) : undefined;
-  if (candidate && cmd.voice) {
-    replaceVoice(
-      candidate,
-      cmd.role!,
-      score.voices.find((v) => v.voiceId === cmd.voice) ?? {
-        voiceId: cmd.voice,
-        language: book.language,
-        style: "Auditioned voice",
-      },
-    );
-  }
-  const replacement = candidate && project(book, candidate);
+  const replacement = auditionVoice(book, score, cmd);
   return choices.map(({ first, count, rule, role }) => {
     const parts = rows
       .slice(first, first + count)

@@ -739,7 +739,7 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(["delivery", "pronunciation"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
+it.each(["delivery", "pronunciation", "pair", "solo"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
   const b = { ...book(["“Ona, sit down.”"]), offset: 0 };
   const guide = await openSeries(join(dir, "account-personal"), b);
   await guide.save(
@@ -787,14 +787,14 @@ it.each(["delivery", "pronunciation"])("sends blinded %s audio only through expl
   vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 999, balance: "999", tier: "free" });
   vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
   const agree = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
-  await run(
-    ["audition", "test.epub", "--role", "visitor", ...(focus === "delivery" ? ["--delivery", "playful"] : ["--term", "Ona"]), "--characters", "90"],
-    dir,
-    agree,
-  );
+  const trial = focus === "delivery" ? ["--delivery", "playful"] :
+    focus === "pronunciation" ? ["--term", "Ona"] :
+    ["--voice", "new-voice", ...(focus === "solo" ? ["--replacement-only"] : [])];
+  await run(["audition", "test.epub", "--role", "visitor", ...trial, "--characters", "90"], dir, agree);
   const review = ["review", "test.epub", "--limit", "1"];
   await expect(run(review, dir, agree)).rejects.toThrow();
-  expect(synth).toHaveBeenCalledTimes(2);
+  const quantity = focus === "solo" ? 1 : 2;
+  expect(synth).toHaveBeenCalledTimes(quantity);
   vi.stubEnv("OPENAI_API_KEY", "private-model-key");
   const audioOrders: string[][] = [];
   const api = vi.fn<typeof fetch>(async (url, opts) => {
@@ -805,13 +805,13 @@ it.each(["delivery", "pronunciation"])("sends blinded %s audio only through expl
     expect(content[0].text).not.toMatch(/playful|visitor|OFF-target/);
     const note = JSON.parse(content[0].text);
     expect(note.roles[0]).toMatchObject({ speaker: 1, register: "warm" });
-    expect(note.turns[0]).toMatchObject({
-      speaker: 1,
-      text: b.texts[0],
-      readings: [focus === "delivery" ? { form: "Ona", spoken: "OH-nah" } : { form: "Ona", candidates: ["OH-nah", "Ona"] }],
-    });
+    expect(note.turns[0]).toMatchObject({speaker: 1, text: b.texts[0]});
+    expect(note.turns[0].readings).toEqual(focus === "delivery" ? [{ form: "Ona", spoken: "OH-nah" }] : []);
+    expect(note.turns[0].pronunciationOptions).toEqual(
+      focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down.”", b.texts[0]] : undefined,
+    );
     const audios = content.slice(1).map((c: any) => c.audio_url);
-    expect(audios).toHaveLength(2);
+    expect(audios).toHaveLength(quantity);
     expect(audios.every((u: string) => u.startsWith("data:audio/wav;base64,UklG"))).toBe(true);
     audioOrders.push(audios);
     return Response.json({
@@ -1009,7 +1009,7 @@ it("auditions a replacement without a former voice’s workaround and saves only
   expect(changed.score!.cast.roles[1].voiceId).toBe("fresh");
 });
 
-async function mixedAudition(withThird = false) {
+async function mixedAudition(withThird = false, withPhrase = false) {
   const b = { ...book(["“wind,” she said, pointing to the wind and wind."]), offset: 0 };
   const profile = join(dir, "account-personal");
   const guide = await openSeries(profile, b);
@@ -1047,6 +1047,7 @@ async function mixedAudition(withThird = false) {
           at: 1,
           occurrence: 2,
         },
+        ...(withPhrase ? [{ form: "the wind", spoken: "thuh wynd", mode: "suggest", scope: "series", basis: "inferred" }] : []),
         ...(withThird
           ? [
               {
@@ -1179,66 +1180,72 @@ it("keeps passage-wide numbers in guide and audition after saving a speaker-spec
   expect(JSON.parse(String(synth.mock.calls.at(-1)![1]?.body)).inputs[1].text).toContain("the WINND and WINND");
 });
 
-it("gives every blind listener both readings of the selected occurrence without labeling the takes", async () => {
-  const { b, agree } = await mixedAudition(true);
-  await run(
-    [
-      "audition",
-      "test.epub",
-      "--role",
-      "narrator",
-      "--term",
-      "wind",
-      "--passage",
-      "1",
-      "--occurrence",
-      "2",
-      "--characters",
-      "200",
-    ],
-    dir,
-    agree,
-  );
-  vi.stubEnv("OPENAI_API_KEY", "private-model-key");
-  const requests: { text: string }[][] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>(async (url, opts) => {
-      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: b.model }] });
-      const content = JSON.parse(String(opts?.body)).input[0].content;
-      requests.push(content);
-      const rating = {
-        wording: "pass",
-        pronunciation: "pass",
-        clarity: "pass",
-        identity: "pass",
-        timing: "pass",
-        performance: "pass",
-      };
-      return Response.json({
-        status: "completed",
-        output: [
-          {
-            type: "message",
-            role: "assistant",
-            status: "completed",
-            content: [{ type: "output_text", text: JSON.stringify({ prefer: "tie", ratings: [rating, rating] }) }],
-          },
-        ],
-      });
-    }),
-  );
-  await run(["review", "test.epub", "--limit", "1", "--billing", "api"], dir, agree);
-  expect(requests).toHaveLength(3);
-  for (const [text] of requests) {
-    expect(JSON.parse(text.text).turns.map((s: { readings: unknown[] }) => s.readings)).toEqual([
-      [],
+it.each([2, 3, 0])(
+  "keeps the entire spoken turn blind for repeated and nested readings (occurrence %i)",
+  async (ordinal) => {
+    const { b, agree } = await mixedAudition(true, !ordinal);
+    await run(
       [
-        { form: "wind", candidates: ["WINND", "wynd"], occurrence: 1 },
-        { form: "wind", spoken: "WINND", occurrence: 3 },
+        "audition",
+        "test.epub",
+        "--role",
+        "narrator",
+        "--term",
+        ordinal ? "wind" : "the wind",
+        "--passage",
+        "1",
+        ...(ordinal ? ["--occurrence", String(ordinal)] : []),
+        "--characters",
+        "200",
       ],
-    ]);
-    expect(text.text).not.toMatch(/voiceId|roleId|flipped|alternative|current|visitor|narrator/);
-  }
-  expect(requests[0].slice(1)).toEqual(requests[1].slice(1).reverse());
-});
+      dir,
+      agree,
+    );
+    vi.stubEnv("OPENAI_API_KEY", "private-model-key");
+    const requests: { text: string }[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (url, opts) => {
+        if (String(url).endsWith("/models")) return Response.json({ data: [{ id: b.model }] });
+        const content = JSON.parse(String(opts?.body)).input[0].content;
+        requests.push(content);
+        const rating = {
+          wording: "pass",
+          pronunciation: "pass",
+          clarity: "pass",
+          identity: "pass",
+          timing: "pass",
+          performance: "pass",
+        };
+        return Response.json({
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              status: "completed",
+              content: [{ type: "output_text", text: JSON.stringify({ prefer: "tie", ratings: [rating, rating] }) }],
+            },
+          ],
+        });
+      }),
+    );
+    await run(["review", "test.epub", "--limit", "1", "--billing", "api"], dir, agree);
+    expect(requests).toHaveLength(3);
+    for (const [text] of requests) {
+      const [first, second] = JSON.parse(text.text).turns;
+      expect(first.pronunciationOptions).toBeUndefined();
+      const original = " she said, pointing to the wynd and WINND.";
+      const variant =
+        ordinal === 2
+          ? original.replace("wynd", "WINND")
+          : ordinal === 3
+            ? original.replace("WINND", "WIND")
+            : original.replace("the wynd", "thuh wynd");
+      expect(second.pronunciationOptions).toEqual([original, variant].sort());
+      expect(second.readings).toEqual([]);
+      expect(text.text).not.toMatch(/voiceId|roleId|flipped|alternative|current|visitor|narrator/);
+    }
+    expect(requests[0].slice(1)).toEqual(requests[1].slice(1).reverse());
+  },
+);

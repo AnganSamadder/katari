@@ -122,7 +122,6 @@ export function compileReadings(rules: Reading[], inspect = false) {
       last = at;
       const changes: Change[] = [];
       const matches: Reading[] = [];
-      const matchStarts: number[] = [];
       const { text } = span;
       let out = "",
         cursor = 0;
@@ -148,10 +147,7 @@ export function compileReadings(rules: Reading[], inspect = false) {
           winner ??= r;
         }
         if (start < cursor || !winner) continue;
-        if (inspect) {
-          matches.push(winner);
-          matchStarts.push(start);
-        }
+        if (inspect) matches.push(winner);
         out += text.slice(cursor, start);
         const spokenStart = out.length,
           end = start + winner.form.length;
@@ -159,7 +155,7 @@ export function compileReadings(rules: Reading[], inspect = false) {
         if (winner.mode === "say") changes.push({ start, end, spokenStart, spokenEnd: out.length });
         cursor = end;
       }
-      return { ...span, text: out + text.slice(cursor), changes, matches, matchStarts };
+      return { ...span, text: out + text.slice(cursor), changes, matches };
     });
   };
 }

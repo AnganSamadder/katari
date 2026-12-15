@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { apiResponse, DirectorError } from "../convex/director";
 import { wav, wavHeader } from "../convex/synthesis";
-import { auditionIndex, savedSample } from "./audition";
+import { auditionIndex, auditionVoice, savedSample } from "./audition";
 import { sha, type Transcript } from "./book";
 import { listModels } from "./inference";
 import { project } from "./performance";
@@ -45,7 +45,7 @@ Allow accent, approved pronunciations and normal reductions. Never use text alon
 Distinguish pronunciation and stress from performance. A correct word can still sound flat, miscast or overacted.
 Check conversational intent, listener, contrast, continuity under pressure, repetitive emphasis and interruptions.
 Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Unconfirmed hints are provisional.
-Pronunciation candidates are unordered possibilities for the same word. Either can fit. Judge what you hear in context.
+pronunciationOptions are unordered pronunciations of the same printed turn. Either can fit. Use them only for pronunciation. Judge wording against the printed turn.
 Use any reference only for intended sound and pronunciation. Never transfer a different script's attribution.
 If a detail cannot be heard, mark it uncertain. A clean take must pass on all criteria. Reject both when needed.
 Prefer a clear improvement only. Return exactly one rating per candidate in order. Never invent a second take.`;
@@ -112,6 +112,9 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
         instructions,
         index.hash,
         index.rule,
+        index.voice,
+        index.role,
+        index.replacementOnly,
         scene,
         audios.map((a) => sha(a)),
         reference && sha(reference),
@@ -141,38 +144,50 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
     key = billing.apiKey;
   }
   const score = series.score!;
-  const { original, rows } = project(book, score);
-  const targets = score.rules.filter((r) => r.mode === "say" || r.mode === "keep" || r.basis === "source");
-  if (index.rule) targets.push(index.rule);
-  const inspect = compileReadings(targets, true);
+  const replacement = auditionVoice(book, score, index);
+  const active = index.replacementOnly && replacement ? replacement : project(book, score);
+  const compare = index.rule && compileReadings([...score.rules, index.rule]);
+  const inspect = compileReadings(
+    active.score.rules.filter((r) => r.mode === "say" || r.mode === "keep" || r.basis === "source"),
+    true,
+  );
   for (const { scene, paths, votes, audios } of jobs) {
     const start = scene.passage - 1,
       end = start + scene.count;
     // Use the same scoped matcher as synthesis, on source turns only. A listener
     // sees who says each phrase without learning voice IDs, A/B order or cues.
     const speakers = new Map(scene.roles.map((r, i) => [r, i + 1]));
-    const source = original.slice(start, end).flat();
-    const baseline = rows.slice(start, end).flat();
-    const turns = inspect(source, book.offset).map((s, i) => ({
-      speaker: speakers.get(s.roleId),
-      passage: s.passageIndex - start + 1,
-      text: source[i].text,
-      readings: s.matches
-        .map((r, j) => {
-          const term = { form: r.form, occurrence: r.occurrence, meaning: r.meaning };
-          if (r === index.rule) {
-            // Speaker-local occurrence counts can differ from the original rule's
-            // passage-wide count. Match the exact printed range in the baseline.
-            const span = baseline[i],
-              at = s.matchStarts[j];
-            const edit = span.changes.find((c) => c.start === at && c.end === at + r.form.length);
-            const current = edit ? span.text.slice(edit.spokenStart, edit.spokenEnd) : r.form;
-            return { ...term, candidates: [current, r.mode === "keep" ? r.form : r.spoken].sort() };
-          }
-          if (r.mode !== "keep") return { ...term, spoken: r.spoken, unconfirmed: r.mode !== "say" || undefined };
-        })
-        .filter(Boolean),
-    }));
+    const source = active.original.slice(start, end).flat();
+    const baseline = active.rows.slice(start, end).flat();
+    const alternative = compare?.(source, book.offset) ?? replacement?.rows.slice(start, end).flat();
+    const turns = inspect(source, book.offset).map((s, i) => {
+      // Compare whole spoken turns. A phrase can contain other pronunciations,
+      // and speaker-specific counts may differ from whole-passage ordinals.
+      const other = alternative?.[i].text;
+      const options =
+        other !== undefined && other !== baseline[i].text ? [baseline[i].text, other].sort() : undefined;
+      return {
+        speaker: speakers.get(s.roleId),
+        passage: s.passageIndex - start + 1,
+        text: source[i].text,
+        pronunciationOptions: options,
+        readings: options
+          ? []
+          : s.matches
+              .filter(
+                (r) =>
+                  r.mode !== "keep" &&
+                  !(index.voice && index.role === r.roleId && r.voiceId && !index.replacementOnly),
+              )
+              .map((r) => ({
+                form: r.form,
+                spoken: r.spoken,
+                occurrence: r.occurrence,
+                meaning: r.meaning,
+                unconfirmed: r.mode !== "say" || undefined,
+              })),
+      };
+    });
     const details = {
       language: book.language,
       turns: turns.filter((t) => t.speaker !== undefined),
