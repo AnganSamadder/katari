@@ -177,8 +177,9 @@ function finishSilence(data: z.infer<typeof responseSchema>, request: ReturnType
       JSON.stringify(a) !== JSON.stringify(data.normalized_alignment)) throw new SynthesisError(false);
   const first = a.characters.length - suffix.length;
   const suffixStart = frame(a.character_start_times_seconds[first]);
-  // Some pause tags start in the recording. In that case only the final
-  // bracket may cross the boundary and its recorded portion must be quiet.
+  // A pause may start exactly at the boundary. For a partially recorded
+  // tag, the entire missing tick must belong to the final bracket. It can
+  // start right at the boundary or earlier if its recorded part is quiet.
   const cut = suffixStart === n ? first : a.characters.length - 1;
   const cutStart = frame(a.character_start_times_seconds[cut]);
   const quietFrom = suffix.length === 1 ? n - 1200 : Math.min(cutStart, n - 1200);

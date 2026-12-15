@@ -303,6 +303,10 @@ it("pads an incomplete final pause only after the last word and a verified quiet
   expect(result.pcm.subarray(9600 * 2).every(byte => byte === 0)).toBe(true);
   await expect(take(0.107, 3300)).resolves.toMatchObject({ frames: 11520 });
   await expect(take(0.4, 2400, 0.48, 0.45)).resolves.toMatchObject({ frames: 11520 });
+  // Exactly aligned is safe only with a contiguous, already quiet ending.
+  await expect(take(0.194, 2400, 0.48, 0.4)).resolves.toMatchObject({ frames: 11520 });
+  await expect(take(0.194, 8401, 0.48, 0.4)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 2400, 0.48, 9601 / 24000)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.401, 2400, 0.48, 0.45)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.194, 8500)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.194, 7300, 0.48, 0.30)).rejects.toMatchObject({ rejected: false });
