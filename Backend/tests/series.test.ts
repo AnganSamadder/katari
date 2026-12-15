@@ -885,3 +885,76 @@ it("can refresh and localize an unrelated namesake ID without copying the recurr
   expect(future.prior.roles[1].voiceId).toBe("a");
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each(["refresh", "import", "local"])(
+  "reconciles readings before linking a previously separate role after %s",
+  async (origin) => {
+    const profile = join(root, "account-personal");
+    const one = volume(["The sailor returned."], 1);
+    const two = volume(["Aya returned."], 2);
+    const old = seedScore(one, seed(one));
+    old.cast.roles[1].aliases = ["Mae"];
+    old.regulars = origin === "local" ? [] : [{ roleId: "aya", names: ["Mae"] }];
+    old.rules = [
+      { ...old.rules[0], roleId: "aya", spoken: "OLD" },
+      { ...old.rules[0], form: "tassel", spoken: "DRAFT" },
+    ];
+    if (origin === "refresh") await (await openSeries(profile, one)).save(old);
+    const series = await openSeries(profile, two);
+    const newer = seedScore(two, seed(two));
+    newer.rules = [{ ...newer.rules[0], roleId: "aya", spoken: "NEW" }];
+    await series.save(newer);
+    await series.approve();
+    const file = join(root, "private.json");
+    vi.spyOn(imported, "importBook").mockResolvedValue(one);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const agree = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
+    await save(file, JSON.stringify(old));
+    await run(
+      origin === "refresh" ? ["refresh", "demo.epub"] : ["prepare", "demo.epub", "--seed", file],
+      root,
+      agree,
+    );
+    const draft = await openSeries(profile, one);
+    if (origin !== "local") await expect(draft.approve()).rejects.toThrow(/conflicting character/i);
+    const link = { regulars: [{ roleId: "aya", names: ["Aya", "Mae"] }] };
+    await save(file, JSON.stringify(link));
+    const args = ["revise", "demo.epub", "--edits", file];
+    log.mockClear();
+    await run(args, root, async () => "");
+    expect(log.mock.calls.flat().join(" ")).toMatch(/nindle.*OLD.*NEW/);
+    expect((await openSeries(profile, one)).hash).toBe(draft.hash);
+    await run(args, root, agree);
+    const current = await openSeries(profile, one);
+    expect(current.score?.rules).toEqual(expect.arrayContaining([newer.rules[0], old.rules[1]]));
+    await current.approve();
+    const future = await openSeries(profile, volume(["Mae held a nindle."], 3));
+    expect(future.prior.rules).toEqual(newer.rules);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+it("lets an explicit recast and pronunciation win when linking a character, leaving unrelated draft changes alone", async () => {
+  const one = volume(["The sailor returned."]);
+  const two = volume(["Aya returned."], 2);
+  const older = seedScore(one, seed(one));
+  older.cast.roles[1].aliases = ["Mae"];
+  older.regulars = [];
+  older.cast.roles[0].voiceId = "x";
+  const b = await openSeries(root, two);
+  const prior = seedScore(two, seed(two));
+  prior.rules = [{ ...prior.rules[0], roleId: "aya", spoken: "NEW" }];
+  await b.save(prior);
+  await b.approve();
+  const series = await openSeries(root, one);
+  const explicit = { ...prior.rules[0], spoken: "EDIT" };
+  const link = {
+    regulars: [{ roleId: "aya", names: ["Aya", "Mae"] }],
+    rules: [explicit],
+    recast: [{ roleId: "aya", voice: voices[0] }],
+  };
+  const { next } = revise(one, older, link, series);
+  expect(next.rules).toEqual(expect.arrayContaining([explicit]));
+  expect(next.cast.roles[1].voiceId).toBe("n");
+  expect(next.cast.roles[0].voiceId).toBe("x");
+});

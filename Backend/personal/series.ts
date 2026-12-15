@@ -170,7 +170,7 @@ function identityConflicts(catalog: Catalog, draft: Score) {
     .map((r) => r.roleId);
 }
 
-function relevant(catalog: Catalog, book: Transcript, draft?: Score) {
+function relevant(catalog: Catalog, book: Transcript, draft?: Score, only?: ReadonlySet<string>) {
   const text = book.texts.join("\n");
   // Import and refresh must also check a draft’s existing series decisions.
   // They may refer to names or terms that are absent from this volume.
@@ -178,6 +178,7 @@ function relevant(catalog: Catalog, book: Transcript, draft?: Score) {
   const saved = new Set(draft?.rules.filter((r) => r.scope === "series").map(readingKey));
   const conflicts = new Set(draft && identityConflicts(catalog, draft));
   const roles = catalog.roles.filter((r) => {
+    if (only && !only.has(r.roleId)) return false;
     if (r.roleId === "narrator") return true;
     // A shared ID does not establish identity. Keep the local character
     // editable on refresh. Promotion checks the permanent names again.
@@ -192,7 +193,7 @@ function relevant(catalog: Catalog, book: Transcript, draft?: Score) {
     roles,
     voices: catalog.voices.filter((v) => roles.some((r) => r.voiceId === v.voiceId)),
     rules: catalog.rules
-      .filter((r) => (!r.roleId || active.has(r.roleId)) && (text.includes(r.form) || saved.has(readingKey(r))))
+      .filter((r) => (r.roleId ? active.has(r.roleId) : !only) && (text.includes(r.form) || saved.has(readingKey(r))))
       .map(({ reference: _reference, ...r }) => r),
     samples: catalog.samples.filter((t) => active.has(t.roleId)),
     portrayals: catalog.portrayals.filter((t) => active.has(t.roleId)),
@@ -313,7 +314,7 @@ export async function openSeries(profile: string, book: Transcript, production?:
       return entry()?.hash;
     },
     prior: relevant(current, book),
-    forDraft: (input: Score) => relevant(current, book, input),
+    forDraft: (input: Score, only?: ReadonlySet<string>) => relevant(current, book, input, only),
     identityConflicts: (input: Score) => identityConflicts(current, input),
     async save(input: Score, refresh = false) {
       const next = scoreSchema.parse(input);

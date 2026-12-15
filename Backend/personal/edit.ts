@@ -62,9 +62,9 @@ export function replaceVoice(score: Score, id: string, next: Score["voices"][num
 }
 
 // Inherited choices carry no passage reference into the next edition.
-export function inherit(series: Series, input: Score) {
+export function inherit(series: Series, input: Score, only?: ReadonlySet<string>) {
   const score = structuredClone(input),
-    prior = series.forDraft(input);
+    prior = series.forDraft(input, only);
   for (const role of prior.roles) {
     const existing = score.cast.roles.find((r) => r.roleId === role.roleId);
     if (!existing) {
@@ -97,7 +97,7 @@ export function inherit(series: Series, input: Score) {
           return { roleId, names: [...new Set([...aliases, ...names])] };
         }),
     );
-    score.dictionaries = prior.dictionaries;
+    if (!only) score.dictionaries = prior.dictionaries;
     // A stale draft may have new decisions that have never been promoted.
     // Recasts already discarded readings tied to a previous voice.
     score.rules = overlay(score.rules, prior.rules);
@@ -105,11 +105,35 @@ export function inherit(series: Series, input: Score) {
   return score;
 }
 
-export function revise(book: Transcript, score: Score, edits: unknown) {
+export function revise(book: Transcript, score: Score, edits: unknown, series?: Series) {
   const result = patch.safeParse(edits);
   check(result.success, "Use valid reading, cast and performance edits.");
   const changes = result.data;
-  const next = structuredClone(score);
+  let next = structuredClone(score);
+  let linking = false;
+  if (changes.regulars) {
+    next.regulars = changes.regulars;
+    for (const { roleId, names } of changes.regulars) {
+      const role = next.cast.roles.find((r) => r.roleId === roleId);
+      check(role);
+      role.aliases = [...new Set([...role.aliases, ...names])];
+    }
+
+    if (series?.revision) {
+      // A newly linked character has not inherited the series choices yet.
+      // Replay those first, then apply this edit's explicit overrides.
+      const conflicts = new Set(series.identityConflicts(score));
+      const linked = new Set(
+        changes.regulars
+          .map((r) => r.roleId)
+          .filter((id) => conflicts.has(id) || !score.regulars.some((r) => r.roleId === id)),
+      );
+      if (linked.size) {
+        next = inherit(series, next, linked);
+        linking = true;
+      }
+    }
+  }
   for (const item of changes.recast ?? []) replaceVoice(next, item.roleId, item.voice);
   for (const item of changes.cues ?? []) {
     const row = next.passages[item.at - 1];
@@ -118,14 +142,6 @@ export function revise(book: Transcript, score: Score, edits: unknown) {
   }
   next.tuning = replaceByRole(next.tuning, changes.tuning);
   next.portrayals = replaceByRole(next.portrayals, changes.portrayals);
-  if (changes.regulars) {
-    next.regulars = changes.regulars;
-    for (const { roleId, names } of changes.regulars) {
-      const role = next.cast.roles.find((r) => r.roleId === roleId);
-      check(role);
-      role.aliases = [...new Set([...role.aliases, ...names])];
-    }
-  }
   if (changes.dictionaries) next.dictionaries = changes.dictionaries;
   next.rules = overlay(next.rules, changes.rules ?? []);
   const valid = seedScore(book, next);
@@ -140,5 +156,5 @@ export function revise(book: Transcript, score: Score, edits: unknown) {
       );
     }
   const affected = after.performance.filter((h, i) => h !== before.performance[i]).length;
-  return { next: valid, affected };
+  return { next: valid, affected, linking };
 }

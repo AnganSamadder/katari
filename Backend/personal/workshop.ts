@@ -207,7 +207,8 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
   if (action === "review") return review(cmd, book, series, access);
   if (action === "audition") return audition(cmd, book, series, access);
   if (action === "revise") {
-    const { next, affected } = revise(book, score, await parsePrivate(resolve(edits!)));
+    const { next, affected, linking } = revise(book, score, await parsePrivate(resolve(edits!)), series);
+    if (linking && warnAboutReplacements(score, next) && !(await confirm("LINK " + series.revision))) return;
     await series.save(next);
     return console.log(
       affected,
