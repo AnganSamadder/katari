@@ -16,12 +16,12 @@ const price = [...original.join("")].length;
 const initial = 500;
 const voices = [{ voiceId: "n", style: "warm", language: "*" }, { voiceId: "m", style: "dry", language: "*" }];
 
-function direct(body: { input: string }) {
+function direct(body: { input: string }, pronunciations: { name: string; reading: string }[] = []) {
   const { spans } = JSON.parse(body.input);
   const reply = {
     roles: [{ roleId: "narrator", voiceId: "n", description: "Warm", aliases: [] },
       { roleId: "mira", voiceId: "m", description: "Quick", aliases: ["Mira"] }],
-    pronunciations: [],
+    pronunciations,
     spans: spans?.map(({ id, text }: { id: string; text: string }) => ({
       id, roleId: /^[“「]/.test(text) ? "mira" : "narrator", kind: /^[“「]/.test(text) ? "dialogue" : "narration",
       delivery: "neutral", pause: "none", uncertain: false, dependsOnContext: text === "“Wait!”",
@@ -777,14 +777,15 @@ function enableListening(fault?: Partial<Record<keyof typeof clear, string>>, ch
     if (url === "https://api.elevenlabs.io/v1/text-to-dialogue/with-timestamps?output_format=pcm_24000")
       return render(input.inputs);
     if (url !== "https://api.openai.com/v1/responses") throw new Error("Unexpected provider");
-    if (typeof input.input === "string") return direct(input);
+    if (typeof input.input === "string")
+      return direct(input, change === "reading" ? [{ name: "mirea", reading: "MEE-ray-ah" }] : []);
     const content = input.input[0].content;
     heard.push(content.slice(1).map((x: { audio_url: string }) => x.audio_url));
     const bad = { ...clear, ...fault };
     const { count, exampleCount } = JSON.parse(content[0].text);
     const first = count === 1;
     const reversed = heard.length % 3 === 2;
-    const correction = change ? [{ turn: 1, change }] : [];
+    const correction = change === "reading" ? [{ turn: 1, change, choice: 1 }] : change ? [{ turn: 1, change }] : [];
     const needsFix = fault && heard.length <= 3;
     const response = first
       ? {
@@ -845,6 +846,50 @@ test("a failed hearing can get one independently reviewed retake, charged to the
   expect(second[0]).toEqual({ voice_id: "n", text: "[warm] " + original[0] });
   expect(await balance()).toBe(initial - price);
   await audio(job.parts[0]);
+});
+
+test("one approval covers hearing an invented word, correcting only that speaker and keeping it in the next order", async () => {
+  await grant();
+  const heard = enableListening({ pronunciation: "fail" }, "reading");
+  const texts = ["“Is that mirea?”", "Mira held the mirea."];
+  const { quote, order } = await prepare(texts);
+  expect(provider).not.toHaveBeenCalled();
+  const job = await finish(await call("start", { ...order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "ready", used: quote.credits });
+  expect(heard).toHaveLength(6);
+  expect(render.mock.calls.map(([inputs]) => inputs.map(i => i.text))).toEqual([
+    texts, ["“Is that MEE-ray-ah?”", texts[1]],
+  ]);
+  const saved = await t.run(async ctx => ctx.db.get(job.id));
+  expect(saved?.cast?.readings).toEqual([
+    { roleId: "mira", name: "mirea", spoken: "MEE-ray-ah" },
+    { roleId: "narrator", name: "mirea", spoken: "mirea" },
+  ]);
+  expect(JSON.stringify(job)).not.toContain("MEE-ray-ah");
+  const clip = await t.run(async ctx => ctx.db.get(job.parts[0].id));
+  expect(clip?.hashes).toEqual(texts.map(hash));
+  expect(clip?.starts).toHaveLength(2);
+  expect(clip?.providerCost).toBe(quote.credits * 2 + "MEE-ray-ah".length - "mirea".length);
+  const next = ["“Take my mirea.”", "The mirea glowed."];
+  const another = await prepare(next);
+  expect(await finish(await call("start", { ...another.order, audioReview: "astra-v1" })))
+    .toMatchObject({ state: "ready", used: another.quote.credits });
+  expect(render.mock.calls[2][0].map(i => i.text)).toEqual(["“Take my MEE-ray-ah.”", next[1]]);
+  expect(await balance()).toBe(initial - quote.credits - another.quote.credits);
+  expect((await prepare(texts)).quote.credits).toBe(0);
+  expect(render).toHaveBeenCalledTimes(3);
+  expect(heard).toHaveLength(9);
+});
+
+test("a rejected pronunciation comparison cannot save a reading, clip, or charge", async () => {
+  await grant();
+  enableListening({ pronunciation: "fail" }, "reading", true);
+  const { order } = await prepare(["The mirea glowed."]);
+  const job = await finish(await call("start", { ...order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "failed", used: 0, error: "quality_hold", parts: [] });
+  expect(render.mock.calls[1][0][0].text).toEqual("The MEE-ray-ah glowed.");
+  expect((await t.run(async ctx => ctx.db.get(job.id)))?.cast?.readings).toBeUndefined();
+  expect(await balance()).toBe(initial);
 });
 
 test("a second failure delivers no bad audio and releases all undelivered credits", async () => {

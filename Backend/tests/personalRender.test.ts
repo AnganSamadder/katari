@@ -1393,7 +1393,7 @@ const clearAudio = {
 };
 const listenOptions = { ...options, audioReview: { apiKey: "review-only", retakeCharacters: 400 } };
 function withListeners(
-  first: "pass" | "flat" | "miscast" | "outage" | "lostReference" = "pass",
+  first: "pass" | "flat" | "miscast" | "outage" | "lostReference" | "reading" = "pass",
   loseComparison = false,
 ) {
   const heard: any[] = [];
@@ -1408,11 +1408,14 @@ function withListeners(
     heard.push(content);
     if (first === "outage" || (first === "lostReference" && exampleCount) || (count === 2 && loseComparison))
       return new Response(null, { status: 503 });
-    const flat = { ...clearAudio, performance: first === "miscast" ? "miscast" : "flat" };
+    const flat = first === "reading" ? { ...clearAudio, pronunciation: "fail" } :
+      { ...clearAudio, performance: first === "miscast" ? "miscast" : "flat" };
     const swapped = heard.length % 3 === 2;
     const grade =
       count === 2
         ? { prefer: swapped ? "A" : "B", ratings: swapped ? [clearAudio, flat] : [flat, clearAudio], corrections: [] }
+        : first === "reading" && heard.length <= 3
+          ? { prefer: "neither", ratings: [flat], corrections: [{ turn: 1, change: "reading", choice: 1 }] }
         : first === "flat" || first === "miscast"
           ? {
               prefer: "neither",
@@ -1428,7 +1431,7 @@ function withListeners(
           role: "assistant",
           status: "completed",
           content: [
-            { type: "output_text", text: JSON.stringify({ ...grade, ...(exampleCount && { matches: [[1]] }) }) },
+            { type: "output_text", text: JSON.stringify({ ...grade, ...(exampleCount && { matches: Array(count).fill([1]) }) }) },
           ],
         },
       ],
@@ -1736,4 +1739,122 @@ it("keeps real legacy speech locked even at the exact length of a divider", asyn
   await old.persist();
   const revised = await openLibrary(dir, book([line, "“How are you?”"], [0, 1]));
   expect(revised.state.fits).toContainEqual({ roleId: "visitor", preset: "original" });
+});
+
+async function draftRecording(profile: string, uncertain = false) {
+  const source = { ...book(["“Do you see the velli?”", "“I have another velli.”"], [0, 1]), offset: 0 };
+  const series = await openSeries(profile, source, "Star ferry");
+  await series.save(seedScore(source, {
+    version: 1, language: "en", editionID: source.editionID, work: source.work, offset: 0,
+    engine: "eleven_v4", model: source.model, voices, cast,
+    rules: [{ form: "velli", spoken: "VEH-lee", scope: "book", basis: "inferred", mode: "suggest" }],
+    passages: source.passages.map(({ hash }) => ({
+      hash, cues: [{ roleId: "visitor", delivery: "quiet", pause: "none", dependsOnContext: false, uncertain }],
+    })),
+  }));
+  return { source, series };
+}
+
+it("uses one explicit checked draft confirmation, preserves the source and leaves series approvals alone", async () => {
+  const profile = join(dir, "account-personal");
+  const { source, series } = await draftRecording(profile);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(books, "importBook").mockResolvedValue(source);
+  vi.spyOn(inference, "listModels").mockResolvedValue([{ slug: "gpt-6.3-astra", display_name: "Astra" }]);
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 500, balance: "500", tier: "free" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  vi.stubEnv("OPENAI_API_KEY", "review-only");
+  const flags = ["private.epub", "--series", "Star ferry", "--review-audio", "--retake-characters", "400"];
+  const heard = withListeners("reading");
+  await run(["estimate", ...flags, "--json"], dir);
+  expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+    approved: false, directorCalls: 0, audioReview: { draft: true, calls: 6, maximumCalls: 12 },
+  });
+  const record = ["render", ...flags, "--output", output];
+  await run(record, dir, async () => "RECORD AND BACK UP CHATGPT gpt-6.3-astra 1-2 REVIEW API 400");
+  expect(synth).not.toHaveBeenCalled();
+  const accept = vi.fn(async (message: string) => {
+    expect(message).toContain("REVIEW API 400 DRAFT");
+    expect(log.mock.calls.flat().join(" ")).toContain("Your series approvals stay unchanged.");
+    return message.split("Type ")[1].split(" to proceed")[0];
+  });
+  await run(record, dir, accept);
+  expect(accept).toHaveBeenCalledOnce();
+  expect(heard).toHaveLength(9);
+  expect(send).not.toHaveBeenCalled();
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(synth.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).inputs)).toEqual([
+    [{ voice_id: "a", text: "[quiet] “Do you see the velli?”" }],
+    [{ voice_id: "a", text: "[quiet] “Do you see the VEH-lee?”" }],
+    [{ voice_id: "a", text: "[quiet] “I have another VEH-lee.”" }],
+  ]);
+  const saved = await openSeries(profile, source, "Star ferry");
+  expect(saved.approved).toBe(false);
+  expect(saved.hash).toBe(series.hash);
+  expect((await openLibrary(profile, source, saved, true)).production.reused).toBe(2);
+  expect((await openLibrary(profile, source, saved)).production.reused).toBe(0);
+  await run([...record.slice(0, -1), join(dir, "again.katariaudio")], dir, accept);
+  expect(accept).toHaveBeenCalledOnce();
+  expect(synth).toHaveBeenCalledTimes(3);
+  await saved.approve();
+  expect((await openLibrary(profile, source, saved, true)).production.reused).toBe(0);
+});
+
+it("recovers the exact compared pronunciation after the listeners disconnect, without buying either take twice", async () => {
+  const { series, source } = await draftRecording(dir);
+  const open = () => openLibrary(dir, source, series, true);
+  withListeners("reading", true);
+  await expect(render(await open(), output, listenOptions)).rejects.toThrow();
+  expect(synth).toHaveBeenCalledTimes(2);
+  expect(upload).not.toHaveBeenCalled();
+  const held = await open();
+  expect(held.state.held?.correction?.choices).toEqual([1]);
+  expect(held.state.decisions).toBeUndefined();
+  await held.reconcile();
+  const tampered = await open();
+  tampered.state.held!.correction!.choices = [2];
+  const heard = withListeners();
+  await expect(render(tampered, output, listenOptions)).rejects.toThrow(/pronunciation comparison/);
+  const truncated = await open();
+  delete truncated.state.held!.correction;
+  await expect(render(truncated, output, listenOptions)).rejects.toThrow(/pronunciation comparison/);
+  expect(heard).toHaveLength(0);
+  await render(await open(), output, listenOptions);
+  expect(heard).toHaveLength(6);
+  expect(synth).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(synth.mock.calls[2][1]?.body)).inputs[0].text).toContain("VEH-lee");
+  expect((await open()).state.decisions?.[series.hash!]).toEqual([
+    { roleId: "visitor", name: "velli", spoken: "VEH-lee" },
+  ]);
+});
+
+it("cannot silently promote an uncertain, changed or unchecked draft", async () => {
+  const { series, source } = await draftRecording(dir, true);
+  const uncertain = await openLibrary(dir, source, series, true);
+  await expect(render(uncertain, output, listenOptions)).rejects.toThrow(/uncertain speakers/);
+  await series.save({ ...series.score!, passages: series.score!.passages.map(p => ({
+    ...p, cues: p.cues.map(c => ({ ...c, uncertain: false })),
+  })) });
+  await expect(render(uncertain, output, listenOptions)).rejects.toThrow(/Refresh/);
+  await expect(render(await openLibrary(dir, source, series, true), output, options)).rejects.toThrow(/requires audio review/);
+  expect(synth).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("checks the proposed spelling and the next same-speaker scene for a freshly imported standalone book", async () => {
+  const source = book(["“Do you see the velli?”", "“I have another velli.”"], [0, 1]);
+  send.mockResolvedValueOnce({ status: "completed", output: [{
+    status: "completed", type: "message", role: "assistant", content: [{ type: "output_text",
+      text: JSON.stringify({ ...cast, pronunciations: [{ name: "velli", reading: "VEH-lee" }] }) }],
+  }] });
+  const heard = withListeners("reading");
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(heard).toHaveLength(9);
+  expect(synth.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).inputs[0].text)).toEqual([
+    source.texts[0], "“Do you see the VEH-lee?”", "“I have another VEH-lee.”",
+  ]);
+  const saved = await openLibrary(dir, book(["“This velli!”"]));
+  const quote = await measure(saved.production, saved.voices);
+  expect(quote.spoken).toBe("“This VEH-lee!”".length);
+  expect(saved.state.decisions?.standalone?.[0]).toMatchObject({ roleId: "visitor", name: "velli", spoken: "VEH-lee" });
 });

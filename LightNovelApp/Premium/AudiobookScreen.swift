@@ -194,7 +194,7 @@ struct AudiobookScreen: View {
                 LabeledContent("Maximum cost", value: "\(quote.credits.formatted()) credits")
                     .accessibilityIdentifier("audiobook.price")
                 if quote.audioReview != nil {
-                    Text("Three AI listeners check new audio for wording, pronunciation and performance. You pay at most the amount shown, even if a scene needs a retake.")
+                    Text("Three AI listeners check each new scene for missing words, pronunciation, voice consistency, expression and timing. Katari can retry a scene once at no extra cost.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if (balance ?? quote.balance) < quote.credits {
@@ -206,7 +206,7 @@ struct AudiobookScreen: View {
                             Button("Cancel", role: .cancel) {}
                             Button("Approve \(quote.credits.formatted()) credits") { submit(estimate, api: api) }
                         } message: {
-                            let review = quote.audioReview == nil ? "" : " OpenAI also checks new audio against the text. One retake per scene is included if needed."
+                            let review = quote.audioReview == nil ? "" : " OpenAI also receives new audio to check it against the book. One retake per scene is included."
                             Text("I have permission to narrate and save this selection. Katari sends the title and text to OpenAI for casting, and speech with nearby context to ElevenLabs.\(review) You and Katari’s operator can access the title, cast, timing and audio in private storage. Other readers can’t. Only completed new passages cost credits.")
                         }
                 }

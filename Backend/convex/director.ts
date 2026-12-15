@@ -60,9 +60,10 @@ export const voice = z.object({
 const role = z.strictObject({
   roleId, description: note(240), aliases: z.array(note(64)).max(8), voiceId,
 });
+const maxPronunciations = 100;
 export const castSchema = z.strictObject({
   roles: z.array(role).max(40),
-  pronunciations: z.array(z.strictObject({ name: note(64), reading: note(96) })).max(100),
+  pronunciations: z.array(z.strictObject({ name: note(64), reading: note(96) })).max(maxPronunciations),
 });
 const options = z.object({
   model: z.string().optional(), language, title: z.string().max(512).optional(),
@@ -73,7 +74,14 @@ export type Voice = z.infer<typeof voice>;
 export type Role = z.infer<typeof role>;
 export const voiceFit = z.strictObject({ roleId, preset: z.enum(["original", "clearer", "lighter", "springier", "grounded"]) });
 export type VoiceFit = z.infer<typeof voiceFit>;
-export type Cast = z.infer<typeof castSchema> & { fits?: VoiceFit[] };
+// A director can propose a spelling. Only the listening panel can lock it
+// for one performer. These decisions never form part of model output.
+export const readingChoice = z.strictObject({ roleId, name: note(64), spoken: note(96) });
+export type ReadingChoice = z.infer<typeof readingChoice>;
+// Leave space for roles and aliases on the private book document, even
+// when every saved form uses multibyte characters.
+export const maxReadingDecisions = 1024;
+export type Cast = z.infer<typeof castSchema> & { fits?: VoiceFit[]; readings?: ReadingChoice[] };
 export type DirectorRequest = {
   model: ReturnType<typeof directorModel>;
   instructions: string;
@@ -124,7 +132,11 @@ function mergeCast(base: Cast, addition: Cast, code: Failure): Cast {
   }
   if (code === "invalid_output" && !roles.has("narrator")) throw new DirectorError(code);
   return parse(castSchema, {
-    roles: [...roles.values()], pronunciations: Array.from(readings, ([name, reading]) => ({ name, reading })),
+    roles: [...roles.values()],
+    // At capacity, leave surplus director suggestions out of the guide.
+    // Keep every existing reading. Conflicts and invalid inputs still fail.
+    pronunciations: Array.from(readings, ([name, reading]) => ({ name, reading }))
+      .slice(0, code === "invalid_output" ? maxPronunciations : undefined),
   }, code);
 }
 
@@ -132,6 +144,24 @@ function mergeCast(base: Cast, addition: Cast, code: Failure): Cast {
 export function compatibleCast(base: Cast, addition: Cast): Cast | undefined {
   try {
     const result = mergeCast(base, addition, "invalid_input");
+    if (base.readings || addition.readings) {
+      const heard = new Map<string, ReadingChoice>();
+      for (const [cast, other] of [[base, addition], [addition, base]]) {
+        for (const choice of cast.readings ?? []) {
+          const key = JSON.stringify([choice.roleId, choice.name]);
+          const prior = heard.get(key);
+          if (prior && prior.spoken !== choice.spoken) return undefined;
+          // Older productions always read the printed form. Don't silently
+          // splice a known alternate into that same role's performance.
+          if (!other.readings && choice.spoken !== choice.name &&
+              other.roles.some(r => r.roleId === choice.roleId) && other.pronunciations.some(p => p.name === choice.name))
+            return undefined;
+          heard.set(key, choice);
+        }
+      }
+      if (heard.size > maxReadingDecisions) return undefined;
+      result.readings = [...heard.values()];
+    }
     if (!base.fits && !addition.fits) return result;
     const fits = new Map<string, VoiceFit>();
     for (const cast of [base, addition]) {
@@ -194,6 +224,13 @@ Study viewpoint, register, recurring speakers, relationships, aliases and name r
 Return new roles and pronunciation notes only, plus existing roles gaining aliases. Use plain, compact notes.
 Keep a narrator with roleId narrator. Choose listed voices by language and style, distinct for leads where possible.
 Keep first-person narration and the viewpoint character's speech related. Never imitate an identifiable actor.
+Look for difficult names, lowercase invented words, magic, places, units and related forms. Use explicit
+glossaries, dialogue and consistent sound patterns in the text. For each reliable pronunciation, give the
+exact printed form as name and a short speakable respelling as reading. Mark syllables with hyphens.
+Keep one word per original word. No definitions, translation, instructions or expanded abbreviations.
+Prioritize recurring and difficult terms. Keep at most ${maxPronunciations} distinct readings across the entire cast.
+Skip typos, homographs with different readings, uncertain guesses and ordinary words. Do not use an
+entire sentence as a name. Preserve the readings already provided in the text.
 Use short lowercase ASCII roleIds. Reuse roleId and voiceId even if a speaker's name is revealed later.
 Never change a saved reading or invent an uncertain reading. Never supply replacement prose.\n` + performanceNotes;
 

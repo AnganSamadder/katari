@@ -38,7 +38,8 @@ export const usage = `Katari personal narration · Mac
   --model gpt-6.3-astra|gpt-6.2-sol    Defaults to Astra
   --scope preview|chapter|book         Defaults to a short preview
   --from N                 One-based passage for a preview or chapter
-  --review-audio           Check new recordings with three separately billed Astra API listeners
+  --review-audio           Check new audio with three separately billed Astra API listeners
+                           Includes prepared drafts without approving them for the series
   --retake-characters N    Extra ElevenLabs input allowance across this run, including context (default 0)
   --skip-quota             Use only Voices read for voices, check or audition --check-only
   --json                   Offline estimate, private guide or dry run of an audition
@@ -151,6 +152,7 @@ export function describe(q: Estimate, route: Route) {
       `Plain ${usd(q.voice.plain)} · if all ${q.context} context characters also count ${usd(q.voice.includingContext)}`,
     ...(q.audioReview ? [
       `OpenAI API · new audio and text go to three Astra listeners per scene · ${q.audioReview.calls} calls, up to ${q.audioReview.maximumCalls} with comparisons.`,
+      ...(q.audioReview.draft ? ["Automatic draft · Check the saved cast and proposed pronunciations by ear. Your series approvals stay unchanged."] : []),
       `Add about ${usd(q.audioReview.usdOnePass)} for a first pass, even with ChatGPT direction. Excludes earlier examples, extra comparisons and cache writes.`,
       `Retake limit for this run · ${q.audioReview.retakeCharacters} extra ElevenLabs input characters, including cues and context.`,
       ...(q.audioReview.resuming ? ["Includes a held recording. Its initial speech request will not repeat."] : []),
@@ -160,7 +162,7 @@ export function describe(q: Estimate, route: Route) {
 }
 
 export function approvalText(quote: Estimate, route: Route) {
-  const check = quote.audioReview ? ` REVIEW API ${quote.audioReview.retakeCharacters}` : "";
+  const check = quote.audioReview ? ` REVIEW API ${quote.audioReview.retakeCharacters}${quote.audioReview.draft ? " DRAFT" : ""}` : "";
   return `RECORD AND BACK UP ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}${check}`;
 }
 

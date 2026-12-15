@@ -3,16 +3,17 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  castSchema, directBook, directScene, DirectorError, voice, voiceFit,
+  castSchema, directBook, directScene, DirectorError, maxReadingDecisions, readingChoice, voice, voiceFit,
   type DirectorTransport, type Voice,
 } from "../convex/director";
 import { plan, type Candidate } from "../convex/planning";
-import { renderScene, SynthesisError, wav } from "../convex/synthesis";
-import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production, type Transcript } from "./book";
+import { dialogueRequest, renderScene, SynthesisError, wav } from "../convex/synthesis";
+import { LocalError, needsDirector, prepareBook, sceneKey, sceneReadings, sha, type Production, type Transcript } from "./book";
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { project, type Performance } from "./performance";
 import { check, openSeries, type Series } from "./series";
 import { fitVoices, type ScenePerformance } from "../listening";
+import { draftGuide } from "../pronunciation";
 import { clearHeld, held, reviewSession, type ListeningApproval } from "./listening";
 import { mixScene, playbackStarts } from "./mix";
 import { PlanError } from "./inference";
@@ -30,6 +31,8 @@ const stateSchema = z.strictObject({
   pending: z.enum(["casting", "direction", "speech", "listening"]).optional(),
   held: held.optional(),
   fits: z.array(voiceFit).max(40).optional(),
+  // Automatic draft decisions are private to the exact score revision.
+  decisions: z.record(z.union([z.literal("standalone"), clip.shape.sha256]), z.array(readingChoice).max(maxReadingDecisions)).optional(),
   directed: z.object({
     key: z.string(),
     cues: z.array(z.object({
@@ -170,11 +173,17 @@ function hasRecordedSpeech(state: State) {
   }));
 }
 
-export async function openLibrary(profile: string, book: Transcript, guide?: Series) {
+export async function openLibrary(profile: string, book: Transcript, guide?: Series, reviewAudio = false) {
   guide ??= await openSeries(profile, book);
   const performance = guide.score && project(book, guide.score);
-  const { directory, state } = await findLibrary(profile, book, performance ? guide.id : undefined, performance);
   const hash = guide.hash;
+  const draft = reviewAudio && performance && !guide.approved ? hash : undefined;
+  if (draft && performance) {
+    // Keep the existing interruption hold and archive queue. Never present
+    // automatically interpreted takes as a reader-approved performance.
+    performance.performance = performance.performance.map(p => sha("checked-draft-v1:" + draft + ":" + p));
+  }
+  const { directory, state } = await findLibrary(profile, book, performance ? guide.id : undefined, performance);
   if (performance) {
     state.cast = performance.score.cast;
     state.voices = performance.score.voices;
@@ -186,11 +195,23 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
   }
   const persist = () => saveState(directory, state);
   const { indexed, takes } = availableTakes(state, book);
-  const production = prepareBook(book, takes, state.cast, state.directed, performance);
+  const production: Production = prepareBook(book, takes, state.cast, state.directed, performance);
+  const decisionKey = draft ?? "standalone";
+  if (!performance || draft) production.readingProfile = {
+    saved: state.decisions?.[decisionKey],
+    guide: performance && draftGuide(performance.score),
+  };
   return {
-    profile, directory, production, state, persist, indexed,
+    profile, directory, production, state, persist, indexed, decisionKey, draft,
     assertReady() {
-      if (performance) check(guide.approved && guide.hash === hash, "Approve this edition’s cast and pronunciations before recording.");
+      if (draft && performance) {
+        check(!guide.approved && guide.hash === draft && !guide.stale && !guide.identityConflicts(performance.score).length,
+          "Refresh this draft against the latest series cast before recording.");
+        check(!production.scenes.some(s => !s.source && performance.score.passages
+          .slice(book.offset + s.first, book.offset + s.first + s.count).some(p => p.cues.some(c => c.uncertain))),
+          "Verify uncertain speakers before recording this selection.");
+      }
+      else if (performance) check(guide.approved && guide.hash === hash, "Approve this edition’s cast and pronunciations before recording.");
       else check(!guide.revision && !guide.score, "Prepare this volume to use the series cast before recording.");
     },
     get voices() { return state.cast ? state.voices : undefined; },
@@ -268,12 +289,12 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
   const { state, persist, production: { book: { model, language } } } = library;
   const { hashes, previousHash, nextHash, previous, next, audition, texts } = scene;
   const adjusted = state.fits?.some(f => f.preset !== "original");
-  async function store(pcm: Uint8Array, timings: { startFrame: number; cutBefore: number | null }[], contextual: boolean[]) {
+  async function store(pcm: Uint8Array, timings: { startFrame: number; cutBefore: number | null }[], contextual: boolean[], starts?: number[]) {
     const bytes = wav(pcm);
     const part = clip.parse({
       performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
       hashes, previousHash, nextHash, sha256: sha(bytes), frames: pcm.length / 2,
-      starts: library.production.performance || review || adjusted ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0),
+      starts: starts ?? (library.production.performance || review || adjusted ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0)),
       cuts: timings.map(t => t.cutBefore), contextual,
     });
     await save(join(library.directory, part.sha256 + ".wav"), bytes);
@@ -308,15 +329,19 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     throw new LocalError("The saved directions no longer match this scene.");
   const score = library.production.performance?.score;
   const cast = state.cast;
-  const turns = spans.map(s => {
+  const profile = library.production.readingProfile;
+  const scripted = spans.map(s => {
     // Previous local indexes lacked role IDs. Never guess when two roles
     // share a voice and a listening decision would depend on the answer.
     const matching = cast.roles.filter(r => r.voiceId === s.voiceId);
     const roleId = s.roleId ?? (matching.length === 1 ? matching[0].roleId : undefined);
-    check((!review && !adjusted) || matching.some(r => r.roleId === roleId),
+    check((!review && !adjusted && !profile?.saved?.length) || matching.some(r => r.roleId === roleId),
       "The saved scene has ambiguous speakers. Review its cast before listening.");
     return { ...s, roleId: roleId ?? "" };
   });
+  const readings = sceneReadings(library.production, scene, scripted, cast, !!review);
+  const turns = readings?.script() ?? scripted;
+  if (readings) dialogueRequest(turns, language, previous, next, true);
   const record = async (input: ScenePerformance["spans"]) => {
     state.pending = "speech";
     await persist();
@@ -330,7 +355,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
   const fits = score ? [] : state.fits ?? [];
   const fresh = active.filter(id => id && !fits.some(f => f.roleId === id));
   const checked = review && await review({
-    language, spans: turns, texts, previous, next, cast: { ...cast, fits }, score,
+    language, spans: turns, texts, previous, next, cast: { ...cast, fits }, score, readings, draft: !!library.draft,
     performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
   }, score ? [] : fresh, {
     key: sceneKey(library.production.book, scene), directory: library.directory,
@@ -342,9 +367,13 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     },
   });
   const { pcm, timings } = checked?.audio ?? fitVoices(await record(turns), turns, fits);
+  if (profile && checked?.readings?.length) {
+    profile.saved = checked.readings;
+    (state.decisions ??= {})[library.decisionKey] = checked.readings;
+  }
   if (!score) state.fits = [...fits, ...fresh.map(roleId =>
     checked?.changes.find(c => c.roleId === roleId) ?? { roleId, preset: "original" as const })];
-  return store(pcm, timings, texts.map((_, i) => spans.some(s => s.passageIndex === i && s.dependsOnContext)));
+  return store(pcm, timings, texts.map((_, i) => spans.some(s => s.passageIndex === i && s.dependsOnContext)), checked?.starts);
 }
 
 export async function render(library: Library, output: string, approved?: Approved, progress?: (n: number) => void) {
@@ -354,6 +383,7 @@ export async function render(library: Library, output: string, approved?: Approv
   await checkDestination(output);
   const needsSpeech = scenes.some(s => !s.rest && !s.source);
   const review = approved?.audioReview && reviewSession(approved.audioReview);
+  if (needsSpeech && library.draft && !review) throw new LocalError("Automatic draft recording requires audio review.");
   if (needsSpeech && state.held && (!review || library.heldScene === undefined))
     throw new LocalError("Resume the same selection with --review-audio or reconcile the held recording first.");
   if (needsSpeech && (!approved?.voices.length ||

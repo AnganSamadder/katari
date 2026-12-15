@@ -8,6 +8,7 @@ import { plan, scripts, selection, validateSelection, type Candidate, type Scrip
 import { splitPassages, type Cast } from "../convex/director";
 import type { Span } from "../convex/synthesis";
 import type { Performance } from "./performance";
+import { planReadings, type draftGuide, type Turn } from "../pronunciation";
 
 export class LocalError extends Error {}
 export function sha(content: string | Uint8Array) {
@@ -75,7 +76,20 @@ export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: C
   });
   return { book, scenes, cast, reused: selection.reused, performance };
 }
-export type Production = ReturnType<typeof prepareBook>;
+export type Production = ReturnType<typeof prepareBook> & {
+  readingProfile?: { saved?: Cast["readings"]; guide?: ReturnType<typeof draftGuide> };
+};
+// Estimation and synthesis must resolve the same pronunciation and speaker.
+export function sceneReadings(production: Production, scene: Script, turns: Turn[], cast: Cast, review: boolean) {
+  const profile = production.readingProfile;
+  if (!profile || (!review && !profile.saved?.length)) return;
+  const draft = profile.guide && production.performance && {
+    guide: profile.guide,
+    printed: production.performance.original.slice(scene.first, scene.first + scene.count).flat(),
+    offset: production.book.offset,
+  };
+  return planReadings(turns, { pronunciations: cast.pronunciations, readings: profile.saved }, draft);
+}
 export function needsDirector(production: Production) {
   return production.scenes.some(scene => !scene.source && !scene.rest && !scene.cached);
 }

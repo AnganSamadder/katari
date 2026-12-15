@@ -6,10 +6,10 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
 import { audioReview, digest, enabled, providerTimeoutMs, version, voicesFor } from "./config";
 import { directBook, directScene, DirectorError, type Cast, type VoiceFit } from "./director";
-import { renderScene, SynthesisError, wav } from "./synthesis";
+import { dialogueRequest, renderScene, SynthesisError, wav } from "./synthesis";
 import { AudioQualityError, auditionScene, fitVoices } from "../listening";
 import { speakerMap, type Example } from "../continuity";
-import { playbackStarts } from "../personal/mix";
+import { planReadings } from "../pronunciation";
 
 function pinnedNarrator(voiceId: string): Cast {
   return {
@@ -100,7 +100,16 @@ export const perform = internalAction({
           ...config, passages: texts, cast: { roles: cast.roles, pronunciations: cast.pronunciations },
           previousText: previous, nextText: next,
         });
+        const priorReadings = cast.readings;
         cast = directed.cast;
+        if (priorReadings) cast.readings = priorReadings;
+        const readings = book.audioReview || priorReadings?.length ? planReadings(directed.spans, cast) : undefined;
+        const turns = readings?.script() ?? directed.spans;
+        if (readings) {
+          // Check every carried pronunciation with its cues before dispatch.
+          try { dialogueRequest(turns, book.language, previous, next, true); }
+          catch { throw new AudioQualityError(); }
+        }
         const active = [...new Set(directed.spans.map(s => s.roleId))];
         let examples: Example[] = [];
         if (book.audioReview && book.completed) {
@@ -120,15 +129,16 @@ export const perform = internalAction({
         }
         dispatched = true;
         const raw = await renderScene(
-          process.env.ELEVENLABS_API_KEY!, directed.spans, book.language, previous, next,
+          process.env.ELEVENLABS_API_KEY!, turns, book.language, previous, next,
         );
         const fits = book.cast?.fits ?? book.cast?.roles.map(({ roleId }) => ({ roleId, preset: "original" as const })) ?? [];
         const fresh = active.filter(id => !fits.some(f => f.roleId === id));
         let rendered = raw;
+        let starts: number[] | undefined;
         let changes: VoiceFit[] = [];
         if (book.audioReview) {
           const checked = await auditionScene({
-            language: book.language, spans: directed.spans, texts, previous, next, examples, cast: { ...cast, fits },
+            language: book.language, spans: turns, texts, previous, next, examples, cast: { ...cast, fits }, readings,
           }, raw, {
             apiKey: config.apiKey,
             openRoles: fresh.filter(id => id !== "narrator"),
@@ -145,6 +155,8 @@ export const perform = internalAction({
           });
           await check();
           rendered = checked.audio;
+          starts = checked.starts;
+          if (checked.readings) cast.readings = checked.readings;
           heard = await digest(wav(rendered.pcm));
           changes = checked.changes;
         } else if (book.cast?.fits) {
@@ -160,8 +172,7 @@ export const perform = internalAction({
         if (timings.length !== scene.count || pcm.length + 44 > 10_000_000) throw new SynthesisError(false);
         bytes = wav(pcm);
         clip = {
-          sha256: "", frames, hashes, starts: book.audioReview ? playbackStarts(pcm, timings) :
-            timings.map((t, i) => i ? t.startFrame : 0),
+          sha256: "", frames, hashes, starts: starts ?? timings.map((t, i) => i ? t.startFrame : 0),
           origin: { kind: "generated" },
           previousHash: scene.previousHash, nextHash: scene.nextHash,
           speakers: speakerMap(directed.spans, scene.count),

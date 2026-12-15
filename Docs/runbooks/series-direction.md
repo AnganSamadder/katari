@@ -47,7 +47,7 @@ The draft keeps speaker IDs, portrayals, cues and printed words. A changed voice
 ```
 
 - **Guide** lists exact forms, speakers, counts, short test passages, uncertain speakers and possible misspellings. `--json` includes the full private notes, sources and suggested replacement IDs. Keep its output private. Reading annotations in the EPUB remain the starting point.
-- **Research** is optional. It sends the title, language and selected terms to OpenAI web search after confirmation. Choose 1–20 terms per run. Search and model usage may apply. A saved URL must have appeared in the search results. Check the evidence yourself. A suggestion never changes the spoken words.
+- **Research** is optional. It sends the title, language and selected terms to OpenAI web search after confirmation. Choose 1–20 terms per run. Search and model usage may apply. A saved URL must have appeared in the search results. Check the evidence yourself. Research saves suggestions only.
 - **Audition** with `--json` is an offline quote. With `--check-only` it checks voice metadata and quota without sending book text. Add `--skip-quota` to check only voice metadata. Neither check proves that synthesis will succeed. Without these flags, Katari asks for a typed confirmation before contacting the speech endpoint. The cap covers 1–5,000 new input characters across the comparison, including cues. Voice rates and currency charges can vary. Check your provider spending controls.
 - For an exchange, omit the speaker and term. Use `--role ID --voice NEW_ID` to try a replacement on quiet and expressive lines when available. Use `--role ID --delivery skeptical` to compare delivery alone. Add `--passage N` to select an exact passage. For multiple meanings in one line, use the guide's `--role`, `--passage` and `--occurrence` with `--term`. The guide and `--occurrence` count from one across the original passage, including all speakers.
 
@@ -106,6 +106,22 @@ chmod 600 "$edits"
 ```
 
 Add `roleId` to narrow a rule to one speaker, and `voiceId` for a workaround specific to that voice. A correction changes the speech input only. The original text and reader positions stay intact. Estimates include neighboring passages when a clean cut is impossible. Changes to phrasing notes alone leave the saved performance intact. Change a delivery cue or audition a different take to hear a change. For advanced edits, see the [edit fields](../../Backend/personal/edit.ts) and [guide schema](../../Backend/personal/series.ts). A dictionary entry pins both the ElevenLabs dictionary ID and its version. Use one only when it applies to every speaker in that production.
+
+## Try a draft with automatic listening
+
+After preparation, you can have Katari check a recording without approving a permanent series cast. Use the same `--series` name if you chose one during preparation.
+
+```bash
+"$voice" estimate "$book" --review-audio --retake-characters 600
+"$voice" render "$book" --review-audio --retake-characters 600 \
+  --output "$HOME/Downloads/Checked ferry.katariaudio"
+```
+
+The estimate runs offline. The recording confirmation ends in `DRAFT` and covers [separately billed listening and private backup](personal-narration.md). The example allows 600 extra speech input characters across the preview, including cues and context. The default is zero. Katari stops before recording if the selected draft has uncertain speakers, conflicting identities or an outdated cast.
+
+Katari keeps explicit readings and uses the printed form for ambiguous terms, including recast checks. It flags those occurrences for the listeners. Only an eligible book-wide suggestion can become a numbered retry option. A dictionary disables automatic respelling. A successful pronunciation or delivery correction stays with this draft. Rendering never marks a cast as heard by you or promotes a reading to later volumes.
+
+Repeat the same checked selection to export saved audio without another provider call. Revising or approving the draft changes which recordings match. Check a new estimate before you record again.
 
 ## Approve and test a short selection
 

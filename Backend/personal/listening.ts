@@ -46,6 +46,10 @@ export const held = z.strictObject({
     .max(2),
   retakeDispatched: z.literal(true).optional(),
   second: pendingAudio.optional(),
+  correction: z.strictObject({
+    choices: z.array(z.int().min(1).max(24)).max(24),
+    signature: clip.shape.sha256,
+  }).optional(),
 });
 
 type Hold = z.infer<typeof held>;
@@ -101,6 +105,8 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         scene.cast.fits,
         scene.performance,
         refs.map((r) => [r.roleId, r.sha256, r.frames, r.start, r.end]),
+        ...(scene.readings?.options.length ? [scene.readings.options] : []),
+        ...(scene.readings?.watchlist.length ? [scene.readings.watchlist] : []),
       ]),
     );
     const preserve = async ({ pcm, frames, segments, timings }: Audio) => {
@@ -126,12 +132,24 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
     );
     const original = prior ? await recover(prior.first) : await stage.record(spans);
     const entry: Hold = prior ?? { key, signature, first: await preserve(original), examples: refs };
+    // Bind the exact choice set, including an unchanged delivery retake,
+    // to its second recording. A truncated receipt cannot lock the wrong form.
+    if (entry.second && scene.readings?.options.length)
+      check(entry.correction, "Missing pronunciation comparison receipt.");
+    if (entry.correction) {
+      const { choices } = entry.correction;
+      check(entry.second && entry.retakeDispatched && scene.readings?.options.length &&
+        choices.every(i => !!scene.readings?.options[i - 1]) &&
+        entry.correction.signature === sha(JSON.stringify([signature, entry.second.sha256, choices])),
+        "Return to the matching pronunciation comparison before resuming.");
+    }
     await stage.commit(entry);
     const result = await auditionScene({ ...scene, examples: samples }, original, {
       apiKey,
       openRoles,
       comparison: entry.second && (await recover(entry.second)),
-      retake: async (turns) => {
+      comparisonChoices: entry.correction?.choices.length ? entry.correction.choices : undefined,
+      retake: async (turns, choices = []) => {
         const body = dialogueRequest(turns, language, previous, next, true);
         const need =
           characterCount(body) + [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
@@ -147,6 +165,9 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         await stage.commit(entry);
         const candidate = await stage.record(turns);
         entry.second = await preserve(candidate);
+        if (scene.readings?.options.length) entry.correction = {
+          choices, signature: sha(JSON.stringify([signature, entry.second.sha256, choices])),
+        };
         await stage.commit(entry);
         return candidate;
       },

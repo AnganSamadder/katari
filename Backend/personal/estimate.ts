@@ -2,7 +2,7 @@ import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { directBook, directScene, type Cast, type DirectorTransport, type Voice } from "../convex/director";
 import { characterCount, delivery, dialogueRequest } from "../convex/synthesis";
 import { listeningScript, listeningText, responseLimit } from "../listening";
-import type { Production } from "./book";
+import { sceneReadings, type Production } from "./book";
 
 // Fictional voices and assignments used only to estimate the request and JSON sizes offline.
 function sampleVoices(language: string) {
@@ -72,22 +72,24 @@ export async function measure(production: Production, voices = sampleVoices(prod
     const directed = scene.cached ? { spans: scene.cached } : await directScene({
       ...config, cast, passages: scene.texts!, previousText: scene.previous, nextText: scene.next,
     });
+    const stage = "cast" in directed ? directed.cast : cast;
+    const scripted = directed.spans.map(s => ({ ...s, roleId: s.roleId ??
+      stage.roles.find(r => r.voiceId === s.voiceId)?.roleId ?? "narrator" }));
+    const readings = sceneReadings(production, scene, scripted, stage, !!options?.reviewAudio);
+    const turns = readings?.script() ?? scripted;
     if (options?.reviewAudio) {
-      const stage = "cast" in directed ? directed.cast : cast;
-      const turns = directed.spans.map(s => ({ ...s, roleId: s.roleId ??
-        stage.roles.find(r => r.voiceId === s.voiceId)?.roleId ?? "narrator" }));
       reviewText += overhead + tokens(listeningText({
         language, cast: stage, texts: scene.texts!, spans: turns, previous: scene.previous, next: scene.next,
-        score: production.performance?.score,
+        score: production.performance?.score, readings,
       }));
       const comparing = options.held === scene.first && options.comparing;
       audioMinutes += characterCount({ inputs: turns }) * minutesPerCharacter * (comparing ? 2 : 1);
       if (options.held === scene.first) continue;
     }
     speech++;
-    spans += directed.spans.length;
-    const body = dialogueRequest(directed.spans, language, scene.previous, scene.next);
-    spoken += characterCount({ inputs: directed.spans });
+    spans += turns.length;
+    const body = dialogueRequest(turns, language, scene.previous, scene.next, !!readings);
+    spoken += characterCount({ inputs: turns });
     context += [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
     if (scene.cached) {
       tagged += characterCount(body);
@@ -96,10 +98,10 @@ export async function measure(production: Production, voices = sampleVoices(prod
     }
     // Moderate scenario uses one warm cue every six spans and a short pause every ten.
     // The director permits at most 12 cues and 12 pauses per scene.
-    tagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
+    tagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
-    maxTagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
+    maxTagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
     })), language));
   }
@@ -111,6 +113,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
   const resuming = options?.held !== undefined;
   const reviewed = speech + Number(resuming);
   const audioReview = options?.reviewAudio && reviewed ? {
+    draft: !!production.performance && !!production.readingProfile,
     model: "gpt-6.3-astra", calls: 3 * reviewed, resuming,
     maximumCalls: 3 * (reviewed + (options.retakeCharacters || !production.performance
       ? reviewed - Number(!!options.comparing) : 0)),

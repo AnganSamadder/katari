@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { auditionScene, type ScenePerformance } from "../listening";
 import { compatibleCast } from "../convex/director";
+import { planReadings } from "../pronunciation";
 import { examples } from "../continuity";
 import { wav } from "../convex/synthesis";
 
@@ -23,6 +24,12 @@ const scene: ScenePerformance = {
     pronunciations: [],
   },
 };
+const readingScene = (() => {
+  const spans = turns.map((t, i) => ({ ...t, text: i ? "“Wait for daybreak.”" : "“Velli or Nara?”" }));
+  const pronunciations = [{ name: "Velli", reading: "VEH-lee" }, { name: "Nara", reading: "NAH-rah" }];
+  const readings = planReadings(spans, { pronunciations });
+  return { ...scene, spans, texts: spans.map(s => s.text), readings };
+})();
 function take(amplitude = 2500) {
   const pcm = new Int16Array(48000);
   pcm.fill(amplitude, 900, 22000);
@@ -284,3 +291,111 @@ it("doesn't let a gain change alone qualify as a new performance", async () => {
   await expect(auditionScene(scene, take(), approval)).rejects.toThrow("quality");
   expect(requests).toHaveLength(3);
 });
+
+const miss = { ...good, pronunciation: "fail" };
+const chooseReading = { turn: 1, change: "reading", choice: 1 };
+
+it("reuses a natural first pronunciation without paying for another take", async () => {
+  const calls = panel(() => listen());
+  const approval = options();
+  const result = await auditionScene(readingScene, take(), approval);
+  expect(approval.retake).not.toHaveBeenCalled();
+  expect(result.readings?.map(r => r.spoken)).toEqual(["Velli", "Nara"]);
+  expect(result.starts).toEqual([0, 24000]);
+  expect(calls).toHaveLength(3);
+});
+
+it("requires two matching votes and the full second hearing before saving a respelling", async () => {
+  const calls = panel(
+    i => i === 1 ? listen() : listen("neither", [miss], [chooseReading]),
+    i => i === 1 ? listen("A", [good, miss]) : listen("B", [miss, good]),
+  );
+  const approval = options();
+  const result = await auditionScene(readingScene, take(), approval);
+  expect(approval.retake).toHaveBeenCalledExactlyOnceWith(
+    [{ ...readingScene.spans[0], text: "“VEH-lee or Nara?”" }, readingScene.spans[1]], [1],
+  );
+  expect(result.readings?.map(r => r.spoken)).toEqual(["VEH-lee", "Nara"]);
+  expect(calls).toHaveLength(6);
+  for (const call of calls) {
+    const data = JSON.parse(call.input[0].content[0].text);
+    expect(data.turns[0].spoken).toEqual("“Velli or Nara?”");
+    expect(data.readingOptions[0]).toEqual({ name: "Velli", spoken: "VEH-lee", turns: [1], choice: 1 });
+    expect(JSON.stringify(data)).not.toMatch(/actor-a|actor-b|"aya"|"fox"/);
+  }
+});
+
+it.each(["wrong turn", "invented index", "one vote", "different word", "wording", "wrong diagnosis"])(
+  "won't change the reading for a %s",
+  async fault => {
+    const calls = panel(i => {
+      const rated = fault === "wording" ? { ...miss, wording: "fail" }
+        : fault === "wrong diagnosis" ? { ...good, performance: "flat" } : miss;
+      const c = { ...chooseReading };
+      if (fault === "invented index") c.choice = 3;
+      if (fault === "wrong turn") c.turn = 2;
+      if (fault === "different word" && i === 1) c.choice = 2;
+      const abstain = (fault === "one vote" && i > 0) || (fault === "different word" && i === 2);
+      return listen("neither", [rated], abstain ? [] : [c]);
+    });
+    const approval = options();
+    await expect(auditionScene(readingScene, take(), approval)).rejects.toThrow();
+    expect(approval.retake).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(3);
+  },
+);
+
+it("holds a correction when one listener still hears a dropped word on the winner", async () => {
+  panel(
+    () => listen("neither", [miss], [chooseReading]),
+    i => i === 1 ? listen("A", [{ ...good, wording: "fail" }, miss]) : listen("B", [miss, good]),
+  );
+  const approval = options();
+  await expect(auditionScene(readingScene, take(), approval)).rejects.toThrow("quality");
+  expect(approval.retake).toHaveBeenCalledOnce();
+});
+
+it("can fix two terms in one line in one retake, with separate votes for each", async () => {
+  const other = { ...chooseReading, choice: 2 };
+  panel(
+    i => listen("neither", [miss], i === 0 ? [chooseReading] : i === 1 ? [other] : [chooseReading, other]),
+    i => i === 1 ? listen("A", [good, miss]) : listen("B", [miss, good]),
+  );
+  const approval = options();
+  const result = await auditionScene(readingScene, take(), approval);
+  expect(approval.retake).toHaveBeenCalledExactlyOnceWith(
+    [{ ...readingScene.spans[0], text: "“VEH-lee or NAH-rah?”" }, readingScene.spans[1]], [1, 2],
+  );
+  expect(result.readings?.map(r => r.spoken)).toEqual(["VEH-lee", "NAH-rah"]);
+});
+
+it.each([chooseReading, { turn: 1, change: "warm" }])("rejects duplicate or mixed corrections on one turn", async c => {
+  panel(() => listen("neither", [miss], [chooseReading, c]));
+  const approval = options();
+  await expect(auditionScene(readingScene, take(), approval)).rejects.toThrow();
+  expect(approval.retake).not.toHaveBeenCalled();
+});
+
+it.each(["missing", "duplicate", "absent audio"])("rejects a %s saved comparison choice before listening", async fault => {
+  const calls = panel(() => listen());
+  await expect(auditionScene(readingScene, take(), { ...options(),
+    comparison: fault === "absent audio" ? undefined : take(3100),
+    comparisonChoices: fault === "missing" ? [3] : fault === "duplicate" ? [1, 1] : [1],
+  })).rejects.toThrow("quality");
+  expect(calls).toHaveLength(0);
+});
+
+it.each(["silent", "reversed", "missing", "invalid cut", "empty"])(
+  "stops a %s passage seek before sending otherwise audible audio for review",
+  async fault => {
+    const requests = panel(() => listen());
+    const sample = take();
+    if (fault === "silent") sample.pcm.fill(0, 48000);
+    if (fault === "reversed") sample.timings[1].startFrame = 0;
+    if (fault === "missing") sample.timings.pop();
+    if (fault === "invalid cut") sample.timings[1].cutBefore = 48000;
+    if (fault === "empty") sample.timings[1].endFrame = sample.timings[1].startFrame;
+    await expect(auditionScene(scene, sample, options())).rejects.toThrow("quality");
+    expect(requests).toHaveLength(0);
+  },
+);

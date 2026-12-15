@@ -9,6 +9,7 @@ export const cast = v.object({
     roleId: v.string(), description: v.string(), aliases: v.array(v.string()), voiceId: v.string(),
   })),
   pronunciations: v.array(v.object({ name: v.string(), reading: v.string() })),
+  readings: v.optional(v.array(v.object({ roleId: v.string(), name: v.string(), spoken: v.string() }))),
   // The model never writes these. A performance is locked on first acceptance.
   fits: v.optional(v.array(v.object({
     roleId: v.string(),

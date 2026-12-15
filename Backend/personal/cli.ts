@@ -123,7 +123,7 @@ export async function run(args: string[], root: string, prompt = answer) {
     console.log(describe(quote, cmd.billing));
     return console.log("Preliminary estimate. Run prepare with the same --series name for a cast-specific estimate.");
   }
-  const library = await openLibrary(directory, book, series);
+  const library = await openLibrary(directory, book, series, cmd.reviewAudio);
   if (cmd.action === "archive-saved") {
     const saved = savedSelection(library);
     if (!saved.count) return console.log("No unqueued recordings for this edition. Use archive-retry for pending backups.");
@@ -158,11 +158,12 @@ export async function run(args: string[], root: string, prompt = answer) {
     const quote = await measure(library.production, library.voices, review);
     if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: earlier ?? library.pending, approved: series.score && series.approved }));
     console.log(describe(quote, cmd.billing));
-    if (series.score && !series.approved) console.log("Draft estimate. Review the cast before recording.");
+    if (series.score && !series.approved && !library.draft)
+      console.log("Draft estimate. Use --review-audio for automatic checks or approve this cast before recording.");
     if (library.pending) console.log("Check usage before resuming the interrupted " + library.pending + " request.");
     return;
   }
-  if (cmd.action === "render") {
+  if (cmd.action === "render" || (library.draft && cmd.action === "check")) {
     if (earlier) throw new LocalError("Check provider usage, then run reconcile for this book.");
     library.assertReady();
   }

@@ -47,5 +47,5 @@ export async function digest(value: string | Uint8Array<ArrayBuffer>): Promise<s
 }
 
 export function version(voices: Voice[]) {
-  return digest(JSON.stringify([audioReview() ?? "katari-1", "eleven_v4", "pcm_24000", voices]));
+  return digest(JSON.stringify([audioReview() ? "astra-v1-readings" : "katari-1", "eleven_v4", "pcm_24000", voices]));
 }
