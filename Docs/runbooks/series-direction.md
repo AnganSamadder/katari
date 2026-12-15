@@ -117,7 +117,7 @@ After preparation, you can have Katari check a recording without approving a per
   --output "$HOME/Downloads/Checked ferry.katariaudio"
 ```
 
-The estimate runs offline. The recording confirmation ends in `DRAFT` and covers [separately billed listening and private backup](personal-narration.md). The example allows 600 extra speech input characters across the preview, including cues and context. The default is zero. Katari stops before recording if the selected draft has uncertain speakers, conflicting identities or an outdated cast.
+The estimate runs offline. The recording confirmation ends in `DRAFT` and covers [separately billed listening and private backup](personal-narration.md). The example allows 600 extra speech input characters across the preview for retakes, cues, context and longer spellings in later scenes. The default is zero. Katari stops before recording if the selected draft has uncertain speakers, conflicting identities or an outdated cast.
 
 Katari keeps explicit readings and uses the printed form for ambiguous terms, including recast checks. It flags those occurrences for the listeners. Only an eligible book-wide suggestion can become a numbered retry option. A dictionary disables automatic respelling. A successful pronunciation or delivery correction stays with this draft. Rendering never marks a cast as heard by you or promotes a reading to later volumes.
 

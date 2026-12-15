@@ -1741,8 +1741,8 @@ it("keeps real legacy speech locked even at the exact length of a divider", asyn
   expect(revised.state.fits).toContainEqual({ roleId: "visitor", preset: "original" });
 });
 
-async function draftRecording(profile: string, uncertain = false) {
-  const source = { ...book(["“Do you see the velli?”", "“I have another velli.”"], [0, 1]), offset: 0 };
+async function draftRecording(profile: string, uncertain = false, second = "“I have another velli.”") {
+  const source = { ...book(["“Do you see the velli?”", second], [0, 1]), offset: 0 };
   const series = await openSeries(profile, source, "Star ferry");
   await series.save(seedScore(source, {
     version: 1, language: "en", editionID: source.editionID, work: source.work, offset: 0,
@@ -1754,6 +1754,39 @@ async function draftRecording(profile: string, uncertain = false) {
   }));
   return { source, series };
 }
+
+it("reserves the longer pronunciation on later lines before spending on the first retry", async () => {
+  const { series, source } = await draftRecording(dir, false, "“One velli, two velli.”");
+  const open = () => openLibrary(dir, source, series, true);
+  const costs = (retakeCharacters: number) => ({ ...options, audioReview: { apiKey: "review-only", retakeCharacters } });
+  const retry = "[quiet] “Do you see the VEH-lee?”".length;
+  const extra = 2 * ("VEH-lee".length - "velli".length);
+  withListeners("reading");
+  await expect(render(await open(), output, costs(retry + extra - 1))).rejects.toThrow(/allowance/);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(upload).not.toHaveBeenCalled();
+  const held = await open();
+  expect(held.state.held?.retakeDispatched).toBeUndefined();
+  await held.reconcile();
+  withListeners("reading");
+  await render(await open(), output, costs(retry + extra));
+  expect(synth).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(synth.mock.calls[2][1]?.body)).inputs[0].text).toBe("[quiet] “One VEH-lee, two VEH-lee.”");
+});
+
+it("checks the later request size before it can lock an unusable draft reading", async () => {
+  const { series, source } = await draftRecording(dir, false, "“" + "velli ".repeat(260) + "velli.”");
+  const open = () => openLibrary(dir, source, series, true);
+  withListeners("reading");
+  await expect(render(await open(), output, {
+    ...options, audioReview: { apiKey: "review-only", retakeCharacters: 5000 },
+  })).rejects.toThrow(/later scene/);
+  expect(synth).toHaveBeenCalledTimes(1);
+  const held = await open();
+  expect(held.state.decisions).toBeUndefined();
+  expect(held.state.held?.retakeDispatched).toBeUndefined();
+  await expect(measure(held.production, voices, { reviewAudio: true, retakeCharacters: 0 })).resolves.toMatchObject({ scenes: 2 });
+});
 
 it("uses one explicit checked draft confirmation, preserves the source and leaves series approvals alone", async () => {
   const profile = join(dir, "account-personal");
@@ -1818,6 +1851,10 @@ it("recovers the exact compared pronunciation after the listeners disconnect, wi
   const truncated = await open();
   delete truncated.state.held!.correction;
   await expect(render(truncated, output, listenOptions)).rejects.toThrow(/pronunciation comparison/);
+  await expect(render(await open(), output, {
+    ...options, audioReview: { apiKey: "review-only", retakeCharacters: 1 },
+  })).rejects.toThrow(/allowance/);
+  await (await open()).reconcile();
   expect(heard).toHaveLength(0);
   await render(await open(), output, listenOptions);
   expect(heard).toHaveLength(6);
@@ -1841,12 +1878,59 @@ it("cannot silently promote an uncertain, changed or unchecked draft", async () 
   expect(upload).not.toHaveBeenCalled();
 });
 
-it("checks the proposed spelling and the next same-speaker scene for a freshly imported standalone book", async () => {
-  const source = book(["“Do you see the velli?”", "“I have another velli.”"], [0, 1]);
+function suggestVelli() {
   send.mockResolvedValueOnce({ status: "completed", output: [{
     status: "completed", type: "message", role: "assistant", content: [{ type: "output_text",
       text: JSON.stringify({ ...cast, pronunciations: [{ name: "velli", reading: "VEH-lee" }] }) }],
   }] });
+}
+
+it("reserves later undirected occurrences and never buys a retry that could strand a long passage", async () => {
+  const source = book(["“Take this velli.”", "“" + "velli ".repeat(260) + "velli.”"], [0, 1]);
+  suggestVelli();
+  withListeners("reading");
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow(/later scene/);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("uses printed names when extending a recording originally made without listeners", async () => {
+  const first = book(["“I found the velli.”"]);
+  suggestVelli();
+  await render(await openLibrary(dir, first), output, options);
+  const second = book([...first.texts, "“Take this velli.”"], [0, 1]);
+  const heard = withListeners();
+  await render(await openLibrary(dir, second), join(dir, "second.katariaudio"), listenOptions);
+  expect(heard).toHaveLength(3);
+  expect(JSON.parse(heard[0][0].text).readingOptions).toBeUndefined();
+  expect(synth).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])("resumes a prior standalone hold with newly eligible hints, comparison %s", async comparing => {
+  const source = book(["“Take the velli.”"]);
+  withListeners(comparing ? "flat" : "outage", comparing);
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow();
+  const old = await openLibrary(dir, source);
+  // Prior signatures covered the exact script but omitted the director's hints.
+  old.state.cast!.pronunciations.push({ name: "velli", reading: "VEH-lee" });
+  await old.reconcile();
+  const heard = withListeners();
+  // Current holds must reject a changed option list, even when they had no options originally.
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow(/exact held edition/);
+  expect(heard).toHaveLength(0);
+  delete old.state.held!.version;
+  await old.persist();
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(heard).toHaveLength(3);
+  expect(synth).toHaveBeenCalledTimes(comparing ? 2 : 1);
+  expect((await openLibrary(dir, source)).state.decisions?.standalone).toEqual([
+    { name: "velli", roleId: "visitor", spoken: "velli" },
+  ]);
+});
+
+it("checks the proposed spelling and the next same-speaker scene for a freshly imported standalone book", async () => {
+  const source = book(["“Do you see the velli?”", "“I have another velli.”"], [0, 1]);
+  suggestVelli();
   const heard = withListeners("reading");
   await render(await openLibrary(dir, source), output, listenOptions);
   expect(heard).toHaveLength(9);

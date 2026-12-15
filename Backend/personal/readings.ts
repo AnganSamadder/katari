@@ -1,14 +1,9 @@
 import { z } from "zod";
-import { castSchema, voice } from "../convex/director";
+import { castSchema, printedForm, voice } from "../convex/director";
 import type { Span } from "../convex/synthesis";
 
 export const roleId = castSchema.shape.roles.element.shape.roleId;
-export const form = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'·.‑-]*$/u)
-  .refine((v) => v.trim() === v && v.split(" ").length <= 6);
+export const form = printedForm;
 export const phonetic = z
   .string()
   .min(1)

@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  castSchema, directBook, directScene, DirectorError, maxReadingDecisions, readingChoice, voice, voiceFit,
+  castSchema, directBook, directScene, DirectorError, maxReadingDecisions, readingChoice, recordedReadings, voice, voiceFit,
   type DirectorTransport, type Voice,
 } from "../convex/director";
 import { plan, type Candidate } from "../convex/planning";
 import { dialogueRequest, renderScene, SynthesisError, wav } from "../convex/synthesis";
-import { LocalError, needsDirector, prepareBook, sceneKey, sceneReadings, sha, type Production, type Transcript } from "./book";
+import { laterReadingCost, LocalError, needsDirector, prepareBook, sceneKey, sceneReadings, sha, type Production, type Transcript } from "./book";
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { project, type Performance } from "./performance";
 import { check, openSeries, type Series } from "./series";
@@ -198,7 +198,8 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
   const production: Production = prepareBook(book, takes, state.cast, state.directed, performance);
   const decisionKey = draft ?? "standalone";
   if (!performance || draft) production.readingProfile = {
-    saved: state.decisions?.[decisionKey],
+    saved: state.decisions?.[decisionKey] ?? (!performance && state.cast && hasRecordedSpeech(state)
+      ? recordedReadings(state.cast) : undefined),
     guide: performance && draftGuide(performance.score),
   };
   return {
@@ -335,7 +336,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     // share a voice and a listening decision would depend on the answer.
     const matching = cast.roles.filter(r => r.voiceId === s.voiceId);
     const roleId = s.roleId ?? (matching.length === 1 ? matching[0].roleId : undefined);
-    check((!review && !adjusted && !profile?.saved?.length) || matching.some(r => r.roleId === roleId),
+    check((!review && !adjusted && !profile?.saved) || matching.some(r => r.roleId === roleId),
       "The saved scene has ambiguous speakers. Review its cast before listening.");
     return { ...s, roleId: roleId ?? "" };
   });
@@ -360,6 +361,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
   }, score ? [] : fresh, {
     key: sceneKey(library.production.book, scene), directory: library.directory,
     prior: state.held, record,
+    laterCost: choices => readings ? laterReadingCost(library.production, scene, readings, choices) : 0,
     commit: async entry => {
       state.pending = "listening";
       state.held = entry;
@@ -367,9 +369,10 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     },
   });
   const { pcm, timings } = checked?.audio ?? fitVoices(await record(turns), turns, fits);
-  if (profile && checked?.readings?.length) {
-    profile.saved = checked.readings;
-    (state.decisions ??= {})[library.decisionKey] = checked.readings;
+  const accepted = checked?.readings ?? readings?.accept([]);
+  if (profile && accepted) {
+    profile.saved = accepted;
+    (state.decisions ??= {})[library.decisionKey] = accepted;
   }
   if (!score) state.fits = [...fits, ...fresh.map(roleId =>
     checked?.changes.find(c => c.roleId === roleId) ?? { roleId, preset: "original" as const })];

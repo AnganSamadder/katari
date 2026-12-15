@@ -21,7 +21,7 @@ export type Timing = {
 const sampleRate = 24_000;
 const endpoint = "https://api.elevenlabs.io/v1/text-to-dialogue/with-timestamps?output_format=pcm_24000";
 const maxResponseBytes = 12 * 1024 * 1024;
-const maxCharacters = 2_000;
+export const maxCharacters = 2_000;
 
 export class SynthesisError extends Error {
   constructor(
@@ -44,6 +44,15 @@ export const delivery = z.enum(["neutral", "calm", "warm", "urgent", "quiet", "l
   "confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]);
 const deliveries: string[] = delivery.options;
 const pauses = ["none", "short", "long"];
+
+// The director can add up to twelve delivery cues and twelve pauses.
+// Keep the estimate and pronunciation preflight on the same upper bound.
+const longestCue = delivery.options.reduce((a, b) => b.length > a.length ? b : a);
+export function maximumCues(turns: readonly Span[]) {
+  return turns.map((s, i) => ({
+    ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
+  }));
+}
 
 export function characterCount(request: { inputs: { text: string }[] }) {
   return request.inputs.reduce((n, input) => n + [...input.text].length, 0);

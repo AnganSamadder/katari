@@ -1,6 +1,6 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { directBook, directScene, type Cast, type DirectorTransport, type Voice } from "../convex/director";
-import { characterCount, delivery, dialogueRequest } from "../convex/synthesis";
+import { characterCount, dialogueRequest, maximumCues } from "../convex/synthesis";
 import { listeningScript, listeningText, responseLimit } from "../listening";
 import { sceneReadings, type Production } from "./book";
 
@@ -27,8 +27,6 @@ function sampleCast(voices: Voice[]): Cast {
 function tokens(text: string) {
   return encode(text, { disallowedSpecial: new Set() }).length;
 }
-
-const longestCue = delivery.options.reduce((a, b) => b.length > a.length ? b : a);
 
 // List prices are estimates in USD. Provider usage, tax, voice rates and retries can change the bill.
 export async function measure(production: Production, voices = sampleVoices(production.book.language),
@@ -101,9 +99,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
     tagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
-    maxTagged += characterCount(dialogueRequest(turns.map((s, i) => ({
-      ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
-    })), language));
+    maxTagged += characterCount(dialogueRequest(maximumCues(turns), language));
   }
 
   const [input, output] = model === "gpt-6.3-astra" ? [8, 40] : [2, 10];

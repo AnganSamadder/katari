@@ -76,12 +76,25 @@ export const voiceFit = z.strictObject({ roleId, preset: z.enum(["original", "cl
 export type VoiceFit = z.infer<typeof voiceFit>;
 // A director can propose a spelling. Only the listening panel can lock it
 // for one performer. These decisions never form part of model output.
-export const readingChoice = z.strictObject({ roleId, name: note(64), spoken: note(96) });
+export const printedForm = z.string().min(1).max(64)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'·.‑-]*$/u)
+  .refine(v => v.trim() === v && v.split(" ").length <= 6);
+export const readingChoice = z.strictObject({ roleId, name: printedForm, spoken: note(96) });
 export type ReadingChoice = z.infer<typeof readingChoice>;
 // Leave space for roles and aliases on the private book document, even
 // when every saved form uses multibyte characters.
 export const maxReadingDecisions = 1024;
 export type Cast = z.infer<typeof castSchema> & { fits?: VoiceFit[]; readings?: ReadingChoice[] };
+
+// Only call on a cast with earlier audio. Before per-speaker decisions
+// existed the engine always spoke the printed form. Keep those words fixed
+// both when joining orders and when extending a single older recording.
+export function recordedReadings(cast: Cast) {
+  if (cast.readings) return cast.readings;
+  const names = cast.pronunciations.map(p => p.name).filter(name => printedForm.safeParse(name).success);
+  return cast.roles.flatMap(({ roleId }) => names.map(name => ({ roleId, name, spoken: name })))
+    .slice(0, maxReadingDecisions);
+}
 export type DirectorRequest = {
   model: ReturnType<typeof directorModel>;
   instructions: string;
@@ -146,16 +159,11 @@ export function compatibleCast(base: Cast, addition: Cast): Cast | undefined {
     const result = mergeCast(base, addition, "invalid_input");
     if (base.readings || addition.readings) {
       const heard = new Map<string, ReadingChoice>();
-      for (const [cast, other] of [[base, addition], [addition, base]]) {
-        for (const choice of cast.readings ?? []) {
+      for (const cast of [base, addition]) {
+        for (const choice of recordedReadings(cast)) {
           const key = JSON.stringify([choice.roleId, choice.name]);
           const prior = heard.get(key);
           if (prior && prior.spoken !== choice.spoken) return undefined;
-          // Older productions always read the printed form. Don't silently
-          // splice a known alternate into that same role's performance.
-          if (!other.readings && choice.spoken !== choice.name &&
-              other.roles.some(r => r.roleId === choice.roleId) && other.pronunciations.some(p => p.name === choice.name))
-            return undefined;
           heard.set(key, choice);
         }
       }

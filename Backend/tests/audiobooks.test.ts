@@ -881,6 +881,31 @@ test("one approval covers hearing an invented word, correcting only that speaker
   expect(heard).toHaveLength(9);
 });
 
+test("extending a partly reused legacy recording keeps its printed names for the existing cast", async () => {
+  await grant();
+  enableListening(undefined, "reading");
+  vi.stubEnv("KATARI_AUDIO_REVIEW", "false");
+  const old = ["“I found a mirea.”"];
+  const { order } = await prepare(old);
+  const prior = await finish(await call("start", order));
+  expect((await t.run(ctx => ctx.db.get(prior.id)))?.cast?.readings).toBeUndefined();
+  vi.stubEnv("KATARI_AUDIO_REVIEW", "true");
+  const heard = enableListening(undefined, "reading");
+  const addition = "“Is the mirea yours?”";
+  const extended = await prepare([...old, addition], key, [0, 1]);
+  expect(extended.quote.credits).toBe(addition.length);
+  const job = await finish(await call("start", { ...extended.order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "ready", used: addition.length });
+  expect(heard).toHaveLength(3);
+  for (const [, options] of provider.mock.calls) {
+    const { input } = JSON.parse(String(options!.body));
+    if (Array.isArray(input)) expect(JSON.parse(input[0].content[0].text).readingOptions).toBeUndefined();
+  }
+  expect((await t.run(ctx => ctx.db.get(job.id)))?.cast?.readings).toContainEqual({
+    roleId: "mira", name: "mirea", spoken: "mirea",
+  });
+});
+
 test("a rejected pronunciation comparison cannot save a reading, clip, or charge", async () => {
   await grant();
   enableListening({ pronunciation: "fail" }, "reading", true);

@@ -40,7 +40,7 @@ export const usage = `Katari personal narration · Mac
   --from N                 One-based passage for a preview or chapter
   --review-audio           Check new audio with three separately billed Astra API listeners
                            Includes prepared drafts without approving them for the series
-  --retake-characters N    Extra ElevenLabs input allowance across this run, including context (default 0)
+  --retake-characters N    Extra input for retakes and longer readings later in this run (default 0)
   --skip-quota             Use only Voices read for voices, check or audition --check-only
   --json                   Offline estimate, private guide or dry run of an audition
 
@@ -154,7 +154,7 @@ export function describe(q: Estimate, route: Route) {
       `OpenAI API · new audio and text go to three Astra listeners per scene · ${q.audioReview.calls} calls, up to ${q.audioReview.maximumCalls} with comparisons.`,
       ...(q.audioReview.draft ? ["Automatic draft · Check the saved cast and proposed pronunciations by ear. Your series approvals stay unchanged."] : []),
       `Add about ${usd(q.audioReview.usdOnePass)} for a first pass, even with ChatGPT direction. Excludes earlier examples, extra comparisons and cache writes.`,
-      `Retake limit for this run · ${q.audioReview.retakeCharacters} extra ElevenLabs input characters, including cues and context.`,
+      `Retake limit for this run · ${q.audioReview.retakeCharacters} extra ElevenLabs input characters, including cues, context and longer readings in later scenes.`,
       ...(q.audioReview.resuming ? ["Includes a held recording. Its initial speech request will not repeat."] : []),
     ] : []),
     "Estimates for one pass. Actual usage, cache writes, voice rates, plan credits and taxes may differ.",

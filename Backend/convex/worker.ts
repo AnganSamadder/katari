@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
 import { audioReview, digest, enabled, providerTimeoutMs, version, voicesFor } from "./config";
-import { directBook, directScene, DirectorError, type Cast, type VoiceFit } from "./director";
+import { directBook, directScene, DirectorError, recordedReadings, type Cast, type VoiceFit } from "./director";
 import { dialogueRequest, renderScene, SynthesisError, wav } from "./synthesis";
 import { AudioQualityError, auditionScene, fitVoices } from "../listening";
 import { speakerMap, type Example } from "../continuity";
@@ -100,10 +100,11 @@ export const perform = internalAction({
           ...config, passages: texts, cast: { roles: cast.roles, pronunciations: cast.pronunciations },
           previousText: previous, nextText: next,
         });
-        const priorReadings = cast.readings;
+        const priorReadings = book.cast && (book.audioReview || book.cast.readings)
+          ? recordedReadings(book.cast) : undefined;
         cast = directed.cast;
         if (priorReadings) cast.readings = priorReadings;
-        const readings = book.audioReview || priorReadings?.length ? planReadings(directed.spans, cast) : undefined;
+        const readings = book.audioReview || priorReadings ? planReadings(directed.spans, cast) : undefined;
         const turns = readings?.script() ?? directed.spans;
         if (readings) {
           // Check every carried pronunciation with its cues before dispatch.
@@ -160,10 +161,11 @@ export const perform = internalAction({
           heard = await digest(wav(rendered.pcm));
           changes = checked.changes;
         } else if (book.cast?.fits) {
-          rendered = fitVoices(raw, directed.spans, fits);
+          rendered = fitVoices(raw, turns, fits);
         }
         // Lock each role the first time the reader hears it, including new
         // characters introduced while listening is temporarily disabled.
+        if (!book.audioReview && readings) cast.readings = readings.accept([]);
         if (book.audioReview || book.cast?.fits) {
           cast.fits = [...fits, ...fresh.map(roleId =>
             changes.find(c => c.roleId === roleId) ?? { roleId, preset: "original" as const })];

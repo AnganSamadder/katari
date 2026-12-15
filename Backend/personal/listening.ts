@@ -29,6 +29,7 @@ const pendingAudio = z.strictObject({
 });
 export const held = z.strictObject({
   key: clip.shape.sha256,
+  version: z.literal(2).optional(),
   signature: clip.shape.sha256,
   first: pendingAudio,
   examples: z
@@ -70,6 +71,7 @@ type Stage = {
   directory: string;
   key: string;
   prior?: Hold;
+  laterCost: (choices: number[]) => number;
   commit: (entry: Hold) => Promise<void>;
   record: (turns: ScenePerformance["spans"]) => Promise<Audio>;
 };
@@ -81,6 +83,13 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
     "Check the Astra API key and retake allowance before recording.",
   );
   let remaining = retakeCharacters;
+  function reserve(need: number) {
+    if (need > remaining)
+      throw new LocalError(
+        "Retake exceeds this run’s allowance, including later pronunciations. The first take is held privately. Check usage and reconcile before retrying.",
+      );
+    remaining -= need;
+  }
   const memory = new Map<string, Hold["examples"][number]>();
 
   return async (scene: ScenePerformance & { performance?: string[] }, openRoles: string[], stage: Stage) => {
@@ -97,18 +106,23 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         .flatMap((id) => memory.get(id) ?? [])
         .sort((a, b) => Number(a.roleId === "narrator") - Number(b.roleId === "narrator"))
         .slice(0, 2);
-    const signature = sha(
-      JSON.stringify([
-        key,
-        dialogueRequest(spans, language, previous, next),
-        spans.map((s) => s.roleId),
-        scene.cast.fits,
-        scene.performance,
-        refs.map((r) => [r.roleId, r.sha256, r.frames, r.start, r.end]),
-        ...(scene.readings?.options.length ? [scene.readings.options] : []),
-        ...(scene.readings?.watchlist.length ? [scene.readings.watchlist] : []),
-      ]),
-    );
+    const originalInputs = [
+      key,
+      dialogueRequest(spans, language, previous, next),
+      spans.map((s) => s.roleId),
+      scene.cast.fits,
+      scene.performance,
+      refs.map((r) => [r.roleId, r.sha256, r.frames, r.start, r.end]),
+    ];
+    const signature = sha(JSON.stringify([
+      ...originalInputs,
+      ...(scene.readings?.options.length ? [scene.readings.options] : []),
+      ...(scene.readings?.watchlist.length ? [scene.readings.watchlist] : []),
+    ]));
+    // Earlier standalone holds could only retry the printed words. Prove
+    // the original script, roles, mix and references before upgrading.
+    const legacy = prior && !prior.version && !scene.score && !prior.correction && prior.signature !== signature &&
+      prior.signature === sha(JSON.stringify(originalInputs));
     const preserve = async ({ pcm, frames, segments, timings }: Audio) => {
       const bytes = wav(pcm),
         sha256 = sha(bytes);
@@ -121,7 +135,7 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
       return { ...entry, pcm: new Uint8Array(bytes.subarray(44)), requestId: null, characterCost: null };
     };
     check(
-      !prior || (prior.key === key && prior.signature === signature),
+      !prior || (prior.key === key && (prior.signature === signature || legacy)),
       "Return to the exact held edition and cast or reconcile the held recording.",
     );
     const samples = await Promise.all(
@@ -131,7 +145,10 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
       }),
     );
     const original = prior ? await recover(prior.first) : await stage.record(spans);
-    const entry: Hold = prior ?? { key, signature, first: await preserve(original), examples: refs };
+    const entry: Hold = prior ? { ...prior, version: 2, signature } :
+      { key, version: 2, signature, first: await preserve(original), examples: refs };
+    if (legacy && entry.second && scene.readings?.options.length)
+      entry.correction = { choices: [], signature: sha(JSON.stringify([signature, entry.second.sha256, []])) };
     // Bind the exact choice set, including an unchanged delivery retake,
     // to its second recording. A truncated receipt cannot lock the wrong form.
     if (entry.second && scene.readings?.options.length)
@@ -144,6 +161,7 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         "Return to the matching pronunciation comparison before resuming.");
     }
     await stage.commit(entry);
+    if (entry.correction?.choices.length) reserve(stage.laterCost(entry.correction.choices));
     const result = await auditionScene({ ...scene, examples: samples }, original, {
       apiKey,
       openRoles,
@@ -154,11 +172,7 @@ export function reviewSession({ apiKey, retakeCharacters }: ListeningApproval) {
         const need =
           characterCount(body) + [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
         if (entry.retakeDispatched || entry.second) throw new AudioQualityError();
-        if (need > remaining)
-          throw new LocalError(
-            "Retake exceeds this run’s allowance. The first take is held privately. Check usage and reconcile before retrying.",
-          );
-        remaining -= need;
+        reserve(need + stage.laterCost(choices));
         // CHECKED can re-examine a saved take, but a lost response is never
         // permission to send a second retake for that same original.
         entry.retakeDispatched = true;
