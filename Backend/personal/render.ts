@@ -14,6 +14,7 @@ import { project, type Performance } from "./performance";
 import { check, openSeries, type Series } from "./series";
 import { fitVoices, type ScenePerformance } from "../listening";
 import { draftGuide } from "../pronunciation";
+import { wordPattern } from "./readings";
 import { clearHeld, held, reviewSession, type ListeningApproval } from "./listening";
 import { mixScene, playbackStarts } from "./mix";
 import { PlanError } from "./inference";
@@ -338,8 +339,12 @@ async function createPart(library: Library, scene: Script, approved?: Approved, 
     // share a voice and a listening decision would depend on the answer.
     const matching = cast.roles.filter(r => r.voiceId === s.voiceId);
     const roleId = s.roleId ?? (matching.length === 1 ? matching[0].roleId : undefined);
-    check((!review && !adjusted && !profile?.saved) || matching.some(r => r.roleId === roleId),
-      "The saved scene has ambiguous speakers. Review its cast before listening.");
+    if (!matching.some(r => r.roleId === roleId)) {
+      const dependsOnSpeaker = profile?.saved?.some(r => r.spoken !== r.name &&
+        matching.some(role => role.roleId === r.roleId) && wordPattern(r.name).test(s.text));
+      check(!roleId && !review && !adjusted && !dependsOnSpeaker,
+        "The saved scene has ambiguous speakers. Review its cast before listening.");
+    }
     return { ...s, roleId: roleId ?? "" };
   });
   const readings = sceneReadings(library.production, scene, scripted, cast, !!review);

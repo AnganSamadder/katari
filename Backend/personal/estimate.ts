@@ -100,7 +100,9 @@ export async function measure(production: Production, voices = sampleVoices(prod
     tagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
-    maxTagged += Math.max(limits.get(scene.first) ?? 0, characterCount(dialogueRequest(maximumCues(turns), language)));
+    // A different speaker can still say the printed words even if our
+    // sample speaker uses a shorter form. Use print as the minimum ceiling.
+    maxTagged += limits.get(scene.first) ?? characterCount(dialogueRequest(maximumCues(scripted), language));
   }
 
   const [input, output] = model === "gpt-6.3-astra" ? [8, 40] : [2, 10];

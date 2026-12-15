@@ -54,6 +54,9 @@ export function planReadings(turns: readonly Turn[], cast: Pick<Cast, "pronuncia
   const options: Option[] = [];
   const watchlist: { turn: number; name: string; occurrence?: number }[] = [];
   const occurrences = turns.map(({ roleId, text, voiceId }, i) => {
+    // An older unreviewed recording can lack attribution for a shared
+    // voice. Keep its original words and never save an empty speaker ID.
+    if (!roleId && !draft) return [];
     if (fixed && (fixed[i]?.text !== text || fixed[i].roleId !== roleId || fixed[i].voiceId !== voiceId))
       throw new Error("The prepared reading does not match this turn");
     const ranges: Range[] = [];

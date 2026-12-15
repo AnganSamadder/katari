@@ -1906,6 +1906,33 @@ it("uses printed names when extending a recording originally made without listen
   expect(synth).toHaveBeenCalledTimes(2);
 });
 
+it("resumes old shared-voice cues only when no speaker-dependent decision is needed", async () => {
+  await render(await openLibrary(dir, book(["“Welcome.”"])), output, options);
+  const source = book(["“Take the velli.”"]);
+  const open = () => openLibrary(dir, source);
+  const legacy = await open();
+  legacy.state.cast!.roles.push({ roleId: "keeper", voiceId: "a", aliases: [], description: "Quiet" });
+  legacy.state.directed = {
+    key: books.sceneKey(source, legacy.production.scenes[0]),
+    cues: [{ voiceId: "a", delivery: "neutral", pause: "none", dependsOnContext: false }],
+  };
+  delete legacy.state.decisions;
+  await legacy.persist();
+  synth.mockClear();
+  send.mockClear();
+  const second = join(dir, "legacy.katariaudio");
+  const withReading = await open();
+  expect(withReading.state.decisions?.standalone).toEqual([]);
+  await expect(render(withReading, second, listenOptions)).rejects.toThrow(/ambiguous/);
+  withReading.production.readingProfile!.saved = [{ name: "velli", spoken: "VEH-lee", roleId: "keeper" }];
+  await expect(render(withReading, second, options)).rejects.toThrow(/ambiguous/);
+  expect(synth).not.toHaveBeenCalled();
+  await render(await open(), second, options);
+  expect(send).not.toHaveBeenCalled();
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect((await open()).state.decisions?.standalone).toEqual([]);
+});
+
 it("preserves a newly directed hint through an interruption while extending a legacy cast", async () => {
   await render(await openLibrary(dir, book(["“Who are you?”"])), output, options);
   const source = book(["“Take the velli.”"]);
