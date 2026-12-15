@@ -104,7 +104,6 @@ export function compileReadings(rules: Reading[], inspect = false) {
       let out = "",
         cursor = 0;
       for (const { index: start } of text.matchAll(starts)) {
-        if (start < cursor) continue;
         let winner: Reading | undefined;
         // Count all applicable occurrence rules, including the ones which
         // lost at this position. Their offsets refer to the original line.
@@ -125,7 +124,7 @@ export function compileReadings(rules: Reading[], inspect = false) {
           }
           winner ??= r;
         }
-        if (!winner) continue;
+        if (start < cursor || !winner) continue;
         if (inspect) matches.push(winner);
         out += text.slice(cursor, start);
         const spokenStart = out.length,

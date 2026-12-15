@@ -15,7 +15,7 @@ export const usage = `Katari personal narration · Mac
   scripts/katari-voices research BOOK.epub --limit N [--term WORD]   Check candidate sources
   scripts/katari-voices revise BOOK.epub --edits PRIVATE.json       Apply a local correction
   scripts/katari-voices refresh BOOK.epub             Bring an older draft up to date with the series
-  scripts/katari-voices audition BOOK.epub --characters N [--role ID] [--term WORD] [--voice ID]
+  scripts/katari-voices audition BOOK.epub --characters N [--role ID] [--term WORD] [--voice ID [--replacement-only]]
                          [--passage N] [--occurrence N] [--delivery TAG] [--json | --check-only]
   scripts/katari-voices listen BOOK.epub --passage N   Select a saved scene offline for review
   scripts/katari-voices review BOOK.epub --billing api --limit N [--reference PRIVATE.wav]
@@ -37,7 +37,7 @@ export const usage = `Katari personal narration · Mac
   --model gpt-6.3-astra|gpt-6.2-sol    Defaults to Astra
   --scope preview|chapter|book         Defaults to a short preview
   --from N                 One-based passage for a preview or chapter
-  --skip-quota             Use only Voices read for voices or check
+  --skip-quota             Use only Voices read for voices, check or audition --check-only
   --json                   Offline estimate, private guide or dry run of an audition
 
 New recordings require KATARI_AUDIOBOOK_URL and approval for private backup in Convex.
@@ -60,7 +60,7 @@ const command = z.strictObject({
   from: z.string().regex(/^[1-9]\d{0,7}$/).transform(Number).optional().transform(n => n ?? 0),
   json: z.boolean().default(false),
   skipQuota: z.boolean().default(false),
-  checkOnly: z.boolean().optional(),
+  checkOnly: z.boolean().optional(), replacementOnly: z.boolean().optional(),
   series: z.string().trim().min(1).max(160).optional(),
   seed: file, edits: file, reference: file,
   term: z.string().trim().min(1).max(64).optional(), role: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).optional(),
@@ -77,7 +77,8 @@ export function parseCommand(args: string[]) {
     const { values, positionals, tokens } = parseArgs({ args, strict: true, allowPositionals: true, tokens: true, options: {
       profile: { type: "string" }, billing: { type: "string" }, model: { type: "string" },
       scope: { type: "string" }, from: { type: "string" }, output: { type: "string" }, json: { type: "boolean" },
-      "skip-quota": { type: "boolean" }, "check-only": { type: "boolean" }, series: { type: "string" }, seed: { type: "string" }, edits: { type: "string" },
+      "skip-quota": { type: "boolean" }, "check-only": { type: "boolean" }, "replacement-only": { type: "boolean" },
+      series: { type: "string" }, seed: { type: "string" }, edits: { type: "string" },
       limit: { type: "string" }, characters: { type: "string" }, term: { type: "string" }, role: { type: "string" },
       take: { type: "string" }, apply: { type: "string" },
       occurrence: { type: "string" }, voice: { type: "string" }, delivery: { type: "string" }, passage: { type: "string" }, reference: { type: "string" },
@@ -85,8 +86,8 @@ export function parseCommand(args: string[]) {
     const names = tokens.filter(t => t.kind === "option").map(t => t.name);
     if (new Set(names).size !== names.length) throw new Error();
     const [action, path] = positionals;
-    const { "skip-quota": skipQuota, "check-only": checkOnly, ...options } = values;
-    const result = command.parse({ action, path, skipQuota, checkOnly, ...options });
+    const { "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, ...options } = values;
+    const result = command.parse({ action, path, skipQuota, checkOnly, replacementOnly, ...options });
     const series = isSeriesAction(action);
     if (series) result.scope = "book";
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
@@ -101,6 +102,7 @@ export function parseCommand(args: string[]) {
         (!!values.characters !== (action === "audition")) ||
         (values.term && !["guide","research","audition"].includes(action)) ||
         (values.role && !["guide","audition"].includes(action)) || (values.voice && (action !== "audition" || !values.role || values.delivery || values.term)) ||
+        (replacementOnly && !values.voice) ||
         (values.delivery && (!values.role || values.term || action !== "audition")) ||
         (action !== "audition" && !!values.passage !== (action === "listen")) ||
         (values.occurrence && (!values.term || !values.passage || !values.role)) ||

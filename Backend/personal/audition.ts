@@ -19,6 +19,7 @@ const digest = clip.shape.sha256;
 export const auditionIndex = z.strictObject({
   hash: digest,
   flipped: z.boolean(),
+  replacementOnly: z.boolean().optional(),
   role: roleId.optional(),
   voice: z
     .string()
@@ -138,7 +139,7 @@ function windows(book: Transcript, score: Score, cmd: Command) {
       .slice(first, first + count)
       .flat()
       .map((s) => ({ ...s, passageIndex: s.passageIndex - first }));
-    const samples = [sample(parts, score)];
+    const samples = cmd.replacementOnly ? [] : [sample(parts, score)];
     let auditioned: Reading | undefined;
     if (replacement) {
       check(
@@ -245,6 +246,7 @@ export async function audition(cmd: Command, book: Transcript, series: Series, a
     scenes,
     role: cmd.role,
     voice: cmd.voice,
+    replacementOnly: cmd.replacementOnly,
     delivery: cmd.delivery,
     rule: selections[0].auditioned,
   });
@@ -258,6 +260,7 @@ export async function audition(cmd: Command, book: Transcript, series: Series, a
     return console.log(
       JSON.stringify({
         characters,
+        replacementOnly: cmd.replacementOnly,
         cap,
         requests: todo.length,
         required,
@@ -271,6 +274,7 @@ export async function audition(cmd: Command, book: Transcript, series: Series, a
         })),
       }),
     );
+  if (cmd.replacementOnly) console.log("Replacement only. A is the proposed voice. No current-voice comparison.");
   if (todo.length) {
     const key = await access.key();
     const target = required.map(
@@ -400,7 +404,7 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
         basis: "audition",
       },
     ];
-  } else if (voice && selected) {
+  } else if (voice && (selected || manifest.replacementOnly)) {
     const replacement = score.voices.find((v) => v.voiceId === voice) ?? {
       voiceId: voice,
       language: book.language,

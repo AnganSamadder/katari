@@ -94,7 +94,7 @@ function validate(book: Transcript, score: Score) {
   const ids = new Set(voices.map((v) => v.voiceId));
   check(
     ids.size === voices.length &&
-      voices.every((v) => v.language === "*" || v.language.split("-")[0] === book.language),
+      voices.every((v) => v.language === "*" || v.language.split("-")[0].toLowerCase() === book.language),
   );
   const roles = new Map(cast.roles.map((r) => [r.roleId, r]));
   check(roles.has("narrator") && roles.size === cast.roles.length && cast.roles.every((r) => ids.has(r.voiceId)));

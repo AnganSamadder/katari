@@ -668,3 +668,43 @@ it("keeps homographs distinct and records only the exact referenced mention for 
   const change = revise(b, s, { rules: [{ ...s.rules[1], mode: "say", basis: "reader" }] });
   expect(project(b, change.next).rows[0][0].text).toBe("The wind made the sail wynd around the mast.");
 });
+
+it("counts the second mention even when the first is inside a longer accepted phrase", () => {
+  const row = { passageIndex: 0, voiceId: "x", text: "north wind, wind, wind" };
+  const speak = compileReadings([
+    { form: "north wind", spoken: "NORTH wynd", scope: "series", basis: "reader", mode: "say" },
+    { form: "wind", spoken: "WINND", scope: "once", at: 1, occurrence: 2, basis: "reader", mode: "say" },
+  ]);
+  expect(speak([row], 0)[0].text).toBe("NORTH wynd, WINND, wind");
+});
+
+it("refuses work that cannot be saved on a stale draft before any paid step", async () => {
+  const profile = join(root, "account-personal");
+  const one = volume(),
+    two = volume(["Aya waved."], 2);
+  const a = await openSeries(profile, one);
+  await a.save(seedScore(one, { ...seed(one), rules: [] }));
+  const b = await openSeries(profile, two);
+  await b.save(seedScore(two, seed(two)));
+  await b.approve();
+  vi.spyOn(imported, "importBook").mockResolvedValue(one);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const prompt = vi.fn(async () => "");
+  for (const args of [
+    ["research", "test.epub", "--limit", "1"],
+    ["audition", "test.epub", "--characters", "200"],
+  ])
+    await expect(run(args, root, prompt)).rejects.toThrow(/refresh/i);
+  expect(prompt).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(await session(a.directory, one.editionID).hold()).toBeUndefined();
+  await run(["guide", "test.epub"], root, prompt);
+});
+
+it("accepts the same case-insensitive voice locales as the director", () => {
+  const b = volume(),
+    source = seed(b);
+  expect(seedScore(b, { ...source, voices: voices.map((v) => ({ ...v, language: "EN-US" })) }).voices).toHaveLength(
+    3,
+  );
+});

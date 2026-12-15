@@ -24,6 +24,11 @@ const defaults = new Map(
   }),
 );
 
+const infinity = new Set(defaults.values());
+export function knownInfinityVoice(id: string) {
+  return infinity.has(id);
+}
+
 export function retirement(voiceId: string) {
   const replacement = defaults.get(voiceId);
   return replacement ? { replacement, retires: "2026-12-31" } : undefined;

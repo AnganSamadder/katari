@@ -744,6 +744,27 @@ it("sends actual blinded audio only through explicit API billing and vetoes a fl
   const guide = await openSeries(join(dir, "account-personal"), b);
   await guide.save(
     seedScore(b, {
+      portrayals: [{ roleId: "visitor", register: "warm", pace: "fast", phrasing: "short", pressure: "firm" }],
+      rules: [
+        {
+          form: "Ona",
+          spoken: "OH-nah",
+          roleId: "visitor",
+          voiceId: "a",
+          mode: "say",
+          scope: "series",
+          basis: "reader",
+        },
+        {
+          form: "Ona",
+          spoken: "OFF-target",
+          roleId: "narrator",
+          voiceId: "n",
+          mode: "say",
+          scope: "series",
+          basis: "reader",
+        },
+      ],
       version: 1,
       language: "en",
       editionID: b.editionID,
@@ -781,7 +802,14 @@ it("sends actual blinded audio only through explicit API billing and vetoes a fl
     const request = JSON.parse(String(opts?.body));
     expect(request.store).toBe(false);
     const content = request.input[0].content;
-    expect(content[0].text).not.toContain("playful");
+    expect(content[0].text).not.toMatch(/playful|visitor|OFF-target/);
+    const note = JSON.parse(content[0].text);
+    expect(note.roles[0]).toMatchObject({ speaker: 1, register: "warm" });
+    expect(note.turns[0]).toMatchObject({
+      speaker: 1,
+      text: b.texts[0],
+      readings: [{ form: "Ona", spoken: "OH-nah" }],
+    });
     const audios = content.slice(1).map((c: any) => c.audio_url);
     expect(audios).toHaveLength(2);
     expect(audios.every((u: string) => u.startsWith("data:audio/wav;base64,UklG"))).toBe(true);
@@ -961,4 +989,22 @@ it("auditions a replacement without a former voice’s workaround and saves only
   const next = (await openSeries(join(dir, "account-personal"), b)).score!;
   expect(next.samples[0]).toMatchObject({ roleId: "visitor", voiceId: "n" });
   expect(next.rules.some((rule) => rule.voiceId === "a")).toBe(false);
+  synth.mockClear();
+  const replacement = [...command, "--voice", "fresh", "--replacement-only"];
+  await expect(run([...command, "--replacement-only"], dir, agree)).rejects.toThrow(/role.+voice/);
+  await run([...replacement, "--json"], dir, agree);
+  expect(JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])).toMatchObject({
+    replacementOnly: true,
+    required: ["fresh"],
+    requests: 1,
+  });
+  expect(synth).not.toHaveBeenCalled();
+  await run(replacement, dir, agree);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(synth.mock.calls[0][1]?.body)).inputs[0]).toMatchObject({ voice_id: "fresh" });
+  expect(vi.mocked(roster.checkRoster).mock.calls.at(-1)![2]?.assigned).toEqual(["fresh"]);
+  await expect(run(["pick", "test.epub", "--take", "B"], dir, agree)).rejects.toThrow(/available sample/);
+  await run(["pick", "test.epub", "--take", "A"], dir, agree);
+  const changed = await openSeries(join(dir, "account-personal"), b);
+  expect(changed.score!.cast.roles[1].voiceId).toBe("fresh");
 });

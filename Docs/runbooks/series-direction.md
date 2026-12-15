@@ -13,7 +13,7 @@ voice=scripts/katari-voices
 "$voice" estimate "$book" --scope book
 ```
 
-The first command works offline. It shows the returning cast and expected number of direction requests. Preparation asks for confirmation before sending the title, voice choices and text in sections to OpenAI. It uses the linked ChatGPT plan and Astra by default. Use `--billing api` for separate API billing. A plan failure stops the operation. Preparation can read the available voices from ElevenLabs or use an explicit `KATARI_VOICES` roster. No speech is generated.
+The first command works offline. It shows the returning cast and expected number of direction requests. Preparation asks for confirmation before sending the title, voice choices and text in sections to OpenAI. It uses the linked ChatGPT plan and Astra by default. Use `--billing api` for separate API billing. A plan failure stops the operation. Automatic casting uses ElevenLabs **Voices read** and **User read** to check the roster and tier. Set `KATARI_VOICES` to supply your own roster. No speech is generated.
 
 Katari uses author, language and EPUB series metadata or a volume title. If the match is unclear or two translations need separate casts, pass the same `--series "My English edition"` to every book command in that production. Use `--profile NAME` consistently for a separate local account. The guide stays on this Mac. Only approval promotes the narrator, selected recurring names, performance notes and confirmed series readings. A temporary title or disguise should stay local to a book. Check the names marked **remember** before approval.
 
@@ -41,7 +41,7 @@ Listen to the local WAVs. Compare first syllables, endings, stress, added words,
 "$voice" guide "$book" --term nindle
 ```
 
-Choose the label you actually heard. For a pronunciation comparison, choose `once` (the selected passage or numbered occurrence), `book` or `series`. A pronunciation picked for a speaker stays with that voice. Omit `--apply` when choosing a delivery or a replacement voice. A recast clears the old voice's tuning and workarounds. It keeps the role's portrayal. Katari verifies the chosen line against the proposed change before saving. [Retiring voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices) get a warning and a candidate to audition. The reader chooses any replacement.
+Choose the label you actually heard. For a pronunciation comparison, choose `once` (the selected passage or numbered occurrence), `book` or `series`. A pronunciation picked for a speaker stays with that voice. Omit `--apply` when choosing a delivery or a replacement voice. A recast clears the old voice's tuning and workarounds. It keeps the role's portrayal. Katari verifies the chosen line against the proposed change before saving. [Retiring voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices) get a warning and a candidate to audition. The reader chooses any replacement. If the old voice has already disappeared, add `--replacement-only` to `audition --role ID --voice NEW_ID`. Only the proposed take is labeled A. Listen before using `pick --take A`. [Voice Library access through the API](https://elevenlabs.io/docs/overview/capabilities/voices) requires an eligible paid plan. Check availability with `--check-only` before buying additional credits.
 
 ### Optional listening review
 

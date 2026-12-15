@@ -146,7 +146,7 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
       const send = await connectDirector(await access.billing(), book.model);
       const roster = process.env.KATARI_VOICES
         ? voicesFor(book.language)
-        : (await checkRoster(await access.key(), book.language, { skipQuota: true, series: true })).voices;
+        : (await checkRoster(await access.key(), book.language, { series: true })).voices;
       check(roster.length, "No new voices available. Check your configured KATARI_VOICES or your workspace.");
       await directVolume(series, book, roster, send, (n, total) => console.log("Directed section", n, "of", total));
     }
@@ -160,6 +160,10 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
     await series.save(inherit(series, score), true);
     return report(book, series, cmd);
   }
+  check(
+    !series.stale || !["research", "pick", "revise", "audition"].includes(action),
+    "The series changed. Refresh this direction before editing or creating comparisons.",
+  );
   if (action === "pick") return pick(cmd, book, series, access);
   if (action === "review") return review(cmd, book, series, access);
   if (action === "audition") return audition(cmd, book, series, access);

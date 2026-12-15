@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { voicesFor } from "../convex/config";
 import { voice, type Voice } from "../convex/director";
-import { retirement } from "./retirements";
+import { retirement, knownInfinityVoice } from "./retirements";
 import { LocalError } from "./book";
 
 const usage = z.object({
   tier: z.string().regex(/^[\w-]{1,80}$/), character_limit: z.int().nonnegative(), character_count: z.int().nonnegative(),
 });
+const availability = z.object({ disable_at_unix: z.number() });
 const page = z.object({
   voices: z.array(z.object({
     voice_id: voice.shape.voiceId, category: z.string().nullish(), available_for_tiers: z.array(z.string()).nullish(),
@@ -51,9 +52,17 @@ export async function checkVoices(key: string, language: string, selected?: Voic
     listed += result.voices.length;
     for (const entry of result.voices) {
       if (quota && entry.available_for_tiers?.length && !entry.available_for_tiers.includes(quota.tier)) continue;
+      const infinity = knownInfinityVoice(entry.voice_id);
+      if (infinity && (quota?.tier.toLowerCase() === "free" || (!selected && !quota))) continue;
+      const disable = availability.safeParse(entry.sharing);
+      if (disable.success && disable.data.disable_at_unix * 1000 <= Date.now()) continue;
       const sunset = automatic && series && !selected && retirement(entry.voice_id);
-      if (sunset && new Date().toISOString().slice(0,10) >= sunset.retires) continue;
-      if (automatic && (entry.sharing || !["generated", "premade"].includes(entry.category ?? ""))) continue;
+      if (sunset && new Date().toISOString().slice(0, 10) >= sunset.retires) continue;
+      // A known provider replacement can be listed as a shared professional
+      // voice. Never extend that exception to arbitrary library voices or clones.
+      const eligibleInfinity = infinity && (selected || series) &&
+        ["professional", "generated", "premade"].includes(entry.category ?? "");
+      if (automatic && !eligibleInfinity && (entry.sharing || !["generated", "premade"].includes(entry.category ?? ""))) continue;
       const saved = selected?.find(v => v.voiceId === entry.voice_id);
       const { language: lang, age, accent, gender, description, use_case } = entry.labels ?? {};
       if (automatic && typeof lang === "string" && lang.split("-")[0].toLowerCase() !== language) continue;
@@ -71,7 +80,8 @@ export async function checkVoices(key: string, language: string, selected?: Voic
     query.set("next_page_token", result.next_page_token);
   }
   if (selected && (assigned ?? selected.map(v => v.voiceId)).some(id => !options.has(id)))
-    throw new LocalError(balance + " A selected voice is missing. Check the ElevenLabs workspace and existing cast.");
+    throw new LocalError(balance + " A selected voice is missing. Check workspace access and plan eligibility." +
+      " For a retired voice, try audition --role ID --voice NEW_ID --replacement-only.");
   const voices = selected?.filter(v => options.has(v.voiceId)) ?? [...(options.size ? options : temporary).values()].slice(0, limit);
   if (!voices.length)
     throw new LocalError(balance + ` No suitable voices found among ${listed} checked. Add voices you can use or supply approved IDs in KATARI_VOICES.`);
