@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { review } from "./review";
 import { audition, listen, pick } from "./audition";
-import { voicesFor } from "../convex/config";
 import { type Transcript } from "./book";
 import { type parseCommand } from "./commands";
 import { directVolume, directionCalls, investigate, reviewPoints } from "./direction";
@@ -68,7 +67,12 @@ export function report(book: Transcript, series: Series, cmd: Command) {
   const words = score
     ? reviewPoints(book, score)
         .filter((r) => (!cmd.term || r.form === cmd.term) && (!cmd.role || r.roleId === cmd.role))
-        .map(({ rule, localOccurrence: _, ...point }) => ({ ...rule, ...point }))
+        .map(({ rule, localOccurrence: _, ...point }) => ({
+          ...rule,
+          ...point,
+          alternative:
+            rule.alternative === rule.spoken || rule.alternative === rule.form ? undefined : rule.alternative,
+        }))
     : [];
   const data = {
     identityConflicts,
@@ -198,11 +202,8 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
           : "Uses your plan allowance. Check optional credit spending in ChatGPT.",
       );
       if (!(await confirm("DIRECT " + billing.toUpperCase() + " " + book.passages.length))) return;
+      const { voices: roster } = await checkRoster(await access.key(), book.language, { series: true });
       const send = await connectDirector(await access.billing(), book.model);
-      const roster = process.env.KATARI_VOICES
-        ? voicesFor(book.language)
-        : (await checkRoster(await access.key(), book.language, { series: true })).voices;
-      check(roster.length, "No new voices available. Check your configured KATARI_VOICES or your workspace.");
       await directVolume(series, book, roster, send, (n, total) => console.log("Directed section", n, "of", total));
     }
     return report(book, series, cmd);

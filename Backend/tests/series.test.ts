@@ -1246,3 +1246,23 @@ it("stops before direction if the new roster no longer includes the returning na
   await expect(directVolume(await openSeries(root, next), next, missing, send)).rejects.toThrow(/missing.*narrator/);
   expect(send).not.toHaveBeenCalled();
 });
+
+it("promotes the alternative after a natural reading without offering the same test twice", () => {
+  const b = volume(["Aya runs.", "“I’m Aya!”"]);
+  const original = seedScore(b, seed(b));
+  original.rules.push({
+    form: "Aya",
+    spoken: "Aya",
+    alternative: "Ah-ya",
+    mode: "keep",
+    scope: "series",
+    basis: "audition",
+    roleId: "aya",
+    voiceId: "a",
+  });
+  const { next } = revise(b, original, { recast: [{ roleId: "aya", voice: voices[2] }] });
+  const rule = reviewPoints(b, next, 2)[0].rule;
+  expect(rule).toMatchObject({ spoken: "Ah-ya", mode: "check", basis: "recast" });
+  expect(rule.alternative).toBeUndefined();
+  expect(project(b, next).rows[1][0].text).toBe(b.texts[1]);
+});

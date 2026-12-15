@@ -345,7 +345,10 @@ export async function audition(cmd: Command, book: Transcript, series: Series, a
     console.log(balance);
     console.log(
       "Passages",
-      selections.map((s) => s.passage).join(", "),
+      scenes
+        .filter((s) => s.samples.some((id) => !ready.has(id)))
+        .map(({ passage, count }) => (count === 1 ? passage : `${passage}–${passage + count - 1}`))
+        .join(", "),
       "·",
       todo.length,
       "v4 requests ·",

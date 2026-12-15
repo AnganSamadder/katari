@@ -13,7 +13,7 @@ voice=scripts/katari-voices
 "$voice" estimate "$book" --scope book
 ```
 
-The first command works offline. It shows the returning cast and expected number of direction requests. Preparation asks for confirmation before sending the title, voice choices and text in sections to OpenAI. It uses the linked ChatGPT plan and Astra by default. Use `--billing api` for separate API billing. A plan failure stops the operation. Automatic casting uses ElevenLabs **Voices read** and **User read** to check the roster and tier. Set `KATARI_VOICES` to supply your own roster. No speech is generated.
+The first command works offline. It shows the returning cast and expected number of direction requests. Preparation asks for confirmation before sending the title, voice choices and text in sections to OpenAI. It uses the linked ChatGPT plan and Astra by default. Use `--billing api` for separate API billing. A plan failure stops the operation. Before the director sees any book text, Katari checks the roster and plan with ElevenLabs **Voices read** and **User read**. This check also runs when you supply your own roster in `KATARI_VOICES`. No speech is generated.
 
 Katari uses author, language and EPUB series metadata or a volume title. If the match is unclear or two translations need separate casts, pass the same `--series "My English edition"` to every book command in that production. Use `--profile NAME` consistently for a separate local account. The guide stays on this Mac. Only approval promotes the narrator, selected recurring names, performance notes and confirmed series readings. A temporary title or disguise should stay local to a book. Check the names marked **remember** before approval.
 

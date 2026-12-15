@@ -1330,6 +1330,9 @@ it("keeps a two-speaker reply connected and separates it from a later contrastin
   const agree = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
   const args = ["audition", "book.epub", "--passage", "1", "--characters", "120"];
   const exchange = [...args, "--through", "2"];
+  await run(exchange, dir, async () => "");
+  expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toMatch(/Passages 1–2 · 1 v4/);
+  expect(synth).not.toHaveBeenCalled();
   await run(exchange, dir, agree);
   await run(exchange, dir, agree);
   const contrast = [...args, "--role", "visitor", "--contrast", "3"];
@@ -1348,4 +1351,34 @@ it("keeps a two-speaker reply connected and separates it from a later contrastin
   const chosen = await openSeries(join(dir, "account-personal"), b);
   expect(chosen.score?.samples).toMatchObject([{ roleId: "visitor", voiceId: "a" }]);
   expect(chosen.approved).toBe(false);
+});
+
+it("preflights a configured roster before connecting the director or sending any book text", async () => {
+  const b = { ...book(["Aya waved."]), offset: 0 };
+  vi.spyOn(books, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  vi.stubEnv("KATARI_VOICES", JSON.stringify(voices));
+  const director = vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
+  const metadata = vi.fn<typeof fetch>(async (url, init) => {
+    expect(init?.method).toBe("GET");
+    expect(init?.body).toBeUndefined();
+    const path = new URL(String(url)).pathname;
+    if (path === "/v1/user/subscription")
+      return Response.json({ tier: "starter", character_limit: 2000, character_count: 10 });
+    expect(path).toBe("/v2/voices");
+    return Response.json({
+      voices: [
+        { voice_id: "n", category: "generated" },
+        { voice_id: "a", category: "generated", sharing: { status: "disabled" } },
+      ],
+      has_more: false,
+    });
+  });
+  vi.stubGlobal("fetch", metadata);
+  const confirm = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
+  await expect(run(["prepare", "demo.epub"], dir, confirm)).rejects.toThrow(/selected voice is missing/);
+  expect(metadata).toHaveBeenCalledTimes(2);
+  expect(director).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

@@ -67,6 +67,8 @@ export function replaceVoice(score: Score, id: string, next: Score["voices"][num
       ...r,
       voiceId: next.voiceId,
       spoken: r.mode === "keep" && r.alternative ? r.alternative : r.spoken,
+      alternative:
+        r.mode === "keep" || r.alternative === r.form || r.alternative === r.spoken ? undefined : r.alternative,
       mode: "check",
       basis: r.basis === "audition" ? "recast" : r.basis,
     };
