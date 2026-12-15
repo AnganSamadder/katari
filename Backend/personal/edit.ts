@@ -76,10 +76,6 @@ export function inherit(series: Series, input: Score) {
       if (!score.voices.some((v) => v.voiceId === role.voiceId))
         score.voices.push(prior.voices.find((v) => v.voiceId === role.voiceId)!);
     } else {
-      check(
-        role.roleId === "narrator" || existing.aliases.some((n) => role.aliases.includes(n)),
-        "A returning role ID belongs to another character.",
-      );
       existing.aliases = [...new Set([...existing.aliases, ...role.aliases])];
       replaceVoice(
         score,

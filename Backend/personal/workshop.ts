@@ -51,7 +51,8 @@ function warnAboutReplacements(source: Score, next: Score) {
 
 export function report(book: Transcript, series: Series, cmd: Command) {
   const { score, revision, approved, stale } = series;
-  const returning = series.prior.roles.map((r) => r.roleId);
+  const identityConflicts = score ? series.identityConflicts(score) : [];
+  const returning = series.prior.roles.map((r) => r.roleId).filter((id) => !identityConflicts.includes(id));
   const cast =
     score?.cast.roles
       .filter((r) => !cmd.role || r.roleId === cmd.role)
@@ -69,6 +70,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
         .map(({ rule, localOccurrence: _, ...point }) => ({ ...rule, ...point }))
     : [];
   const data = {
+    identityConflicts,
     prepared: !!score,
     approved,
     revision,
@@ -97,6 +99,12 @@ export function report(book: Transcript, series: Series, cmd: Command) {
   if (stale) console.log("Newer series choices are available. Refresh before revising this edition.");
   if (!score)
     return console.log(returning.length, "returning speakers.", directionCalls(book), "planned direction requests.");
+  for (const id of identityConflicts)
+    console.log(
+      "Identity conflict",
+      id,
+      "· use revise to correct the recurring names or remove this ID from regulars before approval.",
+    );
   for (const c of cast) {
     const names = score.regulars.find((p) => p.roleId === c.roleId)?.names;
     console.log(

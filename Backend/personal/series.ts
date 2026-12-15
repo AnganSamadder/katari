@@ -160,20 +160,33 @@ export async function privateFile(path: string, max = 32 * 1024 * 1024) {
   return (await privateBytes(path, max)).toString("utf8");
 }
 
+function identityConflicts(catalog: Catalog, draft: Score) {
+  const roles = new Map(catalog.roles.map((r) => [r.roleId, r]));
+  return draft.regulars
+    .filter(({ roleId, names }) => {
+      const role = roles.get(roleId);
+      return role && !names.some((n) => role.aliases.includes(n));
+    })
+    .map((r) => r.roleId);
+}
+
 function relevant(catalog: Catalog, book: Transcript, draft?: Score) {
   const text = book.texts.join("\n");
   // Import and refresh must also check a draft’s existing series decisions.
   // They may refer to names or terms that are absent from this volume.
   const regulars = new Set(draft?.regulars.map((r) => r.roleId));
   const saved = new Set(draft?.rules.filter((r) => r.scope === "series").map(readingKey));
-  const roles = catalog.roles.filter(
-    (r) =>
-      r.roleId === "narrator" ||
-      regulars.has(r.roleId) ||
-      r.aliases.some((name) => {
-        return text.includes(name) && wordPattern(name).test(text);
-      }),
-  );
+  const conflicts = new Set(draft && identityConflicts(catalog, draft));
+  const roles = catalog.roles.filter((r) => {
+    if (r.roleId === "narrator") return true;
+    // A shared ID does not establish identity. Keep the local character
+    // editable on refresh. Promotion checks the permanent names again.
+    if (conflicts.has(r.roleId)) return false;
+    if (regulars.has(r.roleId)) return true;
+    const local = draft?.cast.roles.find((actor) => actor.roleId === r.roleId);
+    if (local && !local.aliases.some((name) => r.aliases.includes(name))) return false;
+    return r.aliases.some((name) => text.includes(name) && wordPattern(name).test(text));
+  });
   const active = new Set(roles.map((r) => r.roleId));
   return {
     roles,
@@ -199,7 +212,7 @@ function promote(current: Catalog, score: Score): Catalog {
     if (existing && names)
       check(
         names.some((n) => existing.aliases.includes(n)),
-        "Conflicting character identity. Review this cast.",
+        "Conflicting character identity. Correct the recurring names or remove this role from regulars with revise.",
       );
     const aliases = [...new Set([...(existing?.aliases ?? []), ...(names ?? [])])];
     check(aliases.length <= 8, "Keep at most eight approved names for a recurring speaker.");
@@ -301,6 +314,7 @@ export async function openSeries(profile: string, book: Transcript, production?:
     },
     prior: relevant(current, book),
     forDraft: (input: Score) => relevant(current, book, input),
+    identityConflicts: (input: Score) => identityConflicts(current, input),
     async save(input: Score, refresh = false) {
       const next = scoreSchema.parse(input);
       check(!book.offset && next.passages.length === book.passages.length);
