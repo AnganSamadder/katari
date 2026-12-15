@@ -8,9 +8,9 @@ import { directVolume, directionCalls, investigate, reviewPoints } from "./direc
 import { inherit, parsePrivate, revise } from "./edit";
 import { connectDirector, type Billing } from "./inference";
 import { session } from "./progress";
-import { overlay } from "./readings";
+import { overlay, readingKey } from "./readings";
 import { retirement } from "./retirements";
-import { check, seedScore, type Series } from "./series";
+import { check, seedScore, type Score, type Series } from "./series";
 import { vocabulary } from "./vocabulary";
 import { checkRoster } from "./voices";
 
@@ -21,6 +21,26 @@ export type Access = {
   billing: () => Promise<Billing>;
   prompt: (label: string) => Promise<string>;
 };
+
+function warnAboutReplacements(source: Score, next: Score) {
+  const rules = new Map(next.rules.map((r) => [readingKey(r), r]));
+  let changed = false;
+  for (const r of source.rules) {
+    if (r.mode !== "say" && r.mode !== "keep") continue;
+    const choice = rules.get(readingKey(r));
+    if (choice?.mode === r.mode && r.spoken === choice.spoken) continue;
+    changed = true;
+    console.log(
+      "Reading change",
+      r.form,
+      r.roleId ?? "all speakers",
+      r.mode === "keep" ? r.form : r.spoken,
+      "→",
+      choice ? (choice.mode === "keep" ? choice.form : choice.spoken) : "removed with previous voice",
+    );
+  }
+  return changed;
+}
 
 export function report(book: Transcript, series: Series, cmd: Command) {
   const { score, revision, approved, stale } = series;
@@ -39,7 +59,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
   const words = score
     ? reviewPoints(book, score)
         .filter((r) => (!cmd.term || r.form === cmd.term) && (!cmd.role || r.roleId === cmd.role))
-        .map(({ rule, ...point }) => ({ ...rule, ...point }))
+        .map(({ rule, localOccurrence: _, ...point }) => ({ ...rule, ...point }))
     : [];
   const data = {
     prepared: !!score,
@@ -104,7 +124,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
       w.meaning ?? "",
       "·",
       w.mode,
-      w.spoken,
+      w.mode === "keep" ? w.form : w.spoken,
       "·",
       w.basis,
     );
@@ -132,7 +152,9 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
     }
     if (seed) {
       const source = seedScore(book, await parsePrivate(resolve(seed)));
-      await series.save(inherit(series, source));
+      const next = inherit(series, source);
+      if (warnAboutReplacements(source, next) && !(await confirm("IMPORT " + series.revision))) return;
+      await series.save(next);
       console.log("Verified the saved directions offline. Original files are unchanged.");
     } else {
       console.log("Send the title, cast and full text in sections to OpenAI using", billing, book.model);
@@ -156,8 +178,10 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
   check(score, "Run prepare on this edition first.");
   if (action === "refresh") {
     if (!series.stale) return console.log("Already using this revision.");
+    const next = inherit(series, score);
+    warnAboutReplacements(score, next);
     if (!(await confirm("REFRESH " + series.revision))) return;
-    await series.save(inherit(series, score), true);
+    await series.save(next, true);
     return report(book, series, cmd);
   }
   check(

@@ -727,3 +727,39 @@ it("keeps a new named production out of the standalone recording cache before pr
   expect(prompt).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("preserves new series pronunciations on import and refresh and shows conflicts before replacing them", async () => {
+  const profile = join(root, "account-personal");
+  const one = volume(["Aya held a nindle in the wind."]);
+  const two = volume(["Aya found another nindle."], 2);
+  const draft = await openSeries(profile, one);
+  const lead = {
+    form: "wind",
+    spoken: "wynd",
+    scope: "series",
+    basis: "audition",
+    mode: "say",
+    roleId: "narrator",
+    voiceId: "n",
+  };
+  const raw = seed(one);
+  const input = seedScore(one, { ...raw, rules: [...raw.rules, lead] });
+  await draft.save(input);
+  const other = await openSeries(profile, two);
+  const changed = { ...seed(two).rules[0], spoken: "NEEN-dle" };
+  await other.save(seedScore(two, { ...seed(two), rules: [changed] }));
+  await other.approve();
+  const current = await openSeries(profile, one);
+  expect(current.stale).toBe(true);
+  expect(inherit(current, input).rules).toEqual(expect.arrayContaining([lead, changed]));
+  vi.spyOn(imported, "importBook").mockResolvedValue(one);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  await run(["refresh", "demo.epub"], root, async () => "");
+  expect(log.mock.calls.flat().join(" ")).toMatch(/nindle.*NIN-dull.*NEEN-dle/);
+  expect((await openSeries(profile, one)).stale).toBe(true);
+  await run(["refresh", "demo.epub"], root, async (s) => s.match(/^Type (.+?) to /)?.[1] ?? "");
+  const refreshed = await openSeries(profile, one);
+  expect(refreshed.stale).toBe(false);
+  expect(refreshed.score?.rules).toEqual(expect.arrayContaining([lead, changed]));
+  expect(fetch).not.toHaveBeenCalled();
+});

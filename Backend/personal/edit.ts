@@ -100,10 +100,9 @@ export function inherit(series: Series, input: Score) {
       prior.roles.filter((r) => r.roleId !== "narrator").map((r) => ({ roleId: r.roleId, names: r.aliases })),
     );
     score.dictionaries = prior.dictionaries;
-    score.rules = overlay(
-      score.rules.filter((r) => r.scope !== "series"),
-      prior.rules,
-    );
+    // A stale draft may have new decisions that have never been promoted.
+    // Recasts already discarded readings tied to a previous voice.
+    score.rules = overlay(score.rules, prior.rules);
   }
   return score;
 }

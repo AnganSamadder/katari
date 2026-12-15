@@ -9,7 +9,7 @@ import { mixScene, playbackStarts } from "./mix";
 import { project, type Part } from "./performance";
 import { openLibrary, reuse } from "./render";
 import { loadData, session } from "./progress";
-import { compileReadings, overlay, reading, roleId, type Reading } from "./readings";
+import { compileReadings, overlay, phonetic, reading, roleId, type Reading } from "./readings";
 import { check, type Score, type Series } from "./series";
 import { clip, privateDirectory, readAudio, save } from "./storage";
 import { checkRoster } from "./voices";
@@ -61,11 +61,11 @@ function windows(book: Transcript, score: Score, cmd: Command) {
   const choices: Window[] = [];
   if (cmd.term) {
     const matches = points.filter((r) => r.form === cmd.term && (!cmd.role || r.roleId === cmd.role));
-    const word = matches.find((r) => !cmd.occurrence || cmd.occurrence === r.rule.occurrence);
+    const word = matches.find((r) => !cmd.occurrence || cmd.occurrence === r.occurrence);
     check(word, "No matching term in this voice. Check the spelling and passage.");
     check(
       cmd.occurrence ||
-        !matches.some((r) => r !== word && r.at === word.at && r.roleId === word.roleId && r.rule.occurrence),
+        !matches.some((r) => r !== word && r.at === word.at && r.roleId === word.roleId && r.occurrence),
       "This line has multiple meanings. Choose --role, --passage and --occurrence from the guide.",
     );
     choices.push({
@@ -164,14 +164,20 @@ function windows(book: Transcript, score: Score, cmd: Command) {
       );
     } else if (rule) {
       const turn = parts.find((p) => p.roleId === role)!;
+      const natural =
+        rule.mode === "say" &&
+        (!rule.alternative || rule.alternative === rule.spoken || rule.alternative === rule.form);
       const edit: Reading = {
         ...rule,
         roleId: role,
         voiceId: turn.voiceId,
         scope: "once",
         at: first + 1,
-        spoken: rule.mode === "say" ? (rule.alternative ?? rule.form) : rule.spoken,
-        mode: rule.mode === "say" && !rule.alternative ? "keep" : "say",
+        spoken:
+          natural || rule.mode === "suggest" || rule.mode === "check"
+            ? rule.spoken
+            : (rule.alternative ?? rule.spoken),
+        mode: natural ? "keep" : "say",
       };
       auditioned = edit;
       const change = compileReadings(overlay(score.rules, [edit]));
@@ -396,14 +402,15 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
     const existing =
       applicable.find((p) => p.localOccurrence === rule.occurrence)?.rule ??
       applicable.find((p) => !p.localOccurrence)?.rule;
-    const chosen = selected
-      ? rule
-      : existing?.mode === "say"
-        ? existing
-        : { ...rule, mode: "keep", spoken: rule.form };
+    const baseline = existing?.mode === "say" ? existing : { ...rule, mode: "keep" };
+    const [chosen, other] = selected ? [rule, baseline] : [baseline, rule];
     edits.rules = [
       {
         ...chosen,
+        // A/B remains reversible. An absent alternative to a spoken
+        // correction is the natural spelling, including numeric forms.
+        spoken: chosen.mode === "keep" && phonetic.safeParse(rule.form).success ? rule.form : chosen.spoken,
+        alternative: other.mode === "say" ? other.spoken : undefined,
         scope,
         at: scope === "once" ? at : undefined,
         occurrence: scope === "once" ? rule.occurrence : undefined,

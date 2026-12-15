@@ -1009,7 +1009,7 @@ it("auditions a replacement without a former voice’s workaround and saves only
   expect(changed.score!.cast.roles[1].voiceId).toBe("fresh");
 });
 
-async function mixedAudition() {
+async function mixedAudition(withThird = false) {
   const b = { ...book(["“wind,” she said, pointing to the wind and wind."]), offset: 0 };
   const profile = join(dir, "account-personal");
   const guide = await openSeries(profile, b);
@@ -1047,6 +1047,20 @@ async function mixedAudition() {
           at: 1,
           occurrence: 2,
         },
+        ...(withThird
+          ? [
+              {
+                form: "wind",
+                spoken: "WINND",
+                alternative: "WIND",
+                mode: "say",
+                basis: "reader",
+                scope: "once",
+                at: 1,
+                occurrence: 3,
+              },
+            ]
+          : []),
       ],
     }),
   );
@@ -1066,25 +1080,22 @@ async function mixedAudition() {
 it.each([false, true])(
   "translates a whole-line occurrence to the correct speaker for both takes (choose alternative %s)",
   async (alternate) => {
-    const { b, profile, agree, manifest } = await mixedAudition();
-    await run(
-      [
-        "audition",
-        "test.epub",
-        "--passage",
-        "1",
-        "--term",
-        "wind",
-        "--role",
-        "narrator",
-        "--occurrence",
-        "2",
-        "--characters",
-        "200",
-      ],
-      dir,
-      agree,
-    );
+    const { b, profile, agree, manifest, log } = await mixedAudition();
+    const cmd = [
+      "audition",
+      "test.epub",
+      "--passage",
+      "1",
+      "--term",
+      "wind",
+      "--role",
+      "narrator",
+      "--occurrence",
+      "2",
+      "--characters",
+      "200",
+    ];
+    await run(cmd, dir, agree);
     const texts = synth.mock.calls.map((c) =>
       JSON.parse(String(c[1]?.body))
         .inputs.map((p: { text: string }) => p.text)
@@ -1100,6 +1111,11 @@ it.each([false, true])(
     const { production } = await openLibrary(profile, b, next);
     expect(production.scenes[0].cached!.map((p) => p.text).join("")).toBe(texts[Number(alternate)]);
     expect(next.score!.rules.at(-1)).toMatchObject({ roleId: "narrator", occurrence: 1, voiceId: "n" });
+    await run([...cmd, "--json"], dir, agree);
+    expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+      requests: 0,
+      scenes: [{ variants: [{ saved: true }, { saved: true }] }],
+    });
   },
 );
 
@@ -1134,3 +1150,31 @@ it.each([false, true])(
     expect(cast.roles.map((r) => r.voiceId)).toEqual(["n", "a"]);
   },
 );
+
+it("keeps passage-wide numbers in guide and audition after saving a speaker-specific take", async () => {
+  const { log, agree, manifest } = await mixedAudition(true);
+  const cmd = [
+    "audition",
+    "test.epub",
+    "--passage",
+    "1",
+    "--term",
+    "wind",
+    "--role",
+    "narrator",
+    "--characters",
+    "200",
+    "--occurrence",
+  ];
+  await run([...cmd, "3"], dir, agree);
+  const current = (await manifest()).flipped ? "B" : "A";
+  await run(["pick", "test.epub", "--take", current], dir, agree);
+  await run(["guide", "test.epub", "--term", "wind", "--json"], dir, agree);
+  const guide = JSON.parse(log.mock.calls.at(-1)![0]);
+  expect(guide.words.map((r: { occurrence: number }) => r.occurrence)).toEqual([2, 3]);
+  await run([...cmd, "3"], dir, agree);
+  expect(synth).toHaveBeenCalledTimes(2);
+  await run([...cmd, "2"], dir, agree);
+  expect(synth).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(synth.mock.calls.at(-1)![1]?.body)).inputs[1].text).toContain("the WINND and WINND");
+});

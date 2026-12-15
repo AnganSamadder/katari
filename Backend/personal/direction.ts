@@ -179,8 +179,9 @@ function applySection(score: Score, batch: Batch, result: z.infer<typeof decisio
       const turns = spans
         .filter((s) => s.passage === term.reference)
         .map((s, i) => ({ text: s.text, roleId: row.cues[i].roleId }));
-      mention = speakerMention(turns, term.form, term.occurrence);
-      if (!mention) continue;
+      const match = speakerMention(turns, term.form, term.occurrence);
+      if (!match) continue;
+      mention = { roleId: match.roleId, occurrence: match.occurrence };
     }
     score.rules = overlay(score.rules, [
       {
@@ -304,6 +305,7 @@ export function reviewPoints(book: Transcript, score: Score, passage?: number) {
     at: number;
     count: number;
     rule: Reading;
+    occurrence?: number;
     localOccurrence?: number;
   }[] = [];
   const inspect = compileReadings(score.rules, true);
@@ -315,6 +317,10 @@ export function reviewPoints(book: Transcript, score: Score, passage?: number) {
       for (const rule of s.matches) {
         const roles = groups.get(rule) ?? new Map<string, (typeof found)[number]>();
         groups.set(rule, roles);
+        // The guide and --occurrence both count the original passage. A saved
+        // voice-specific reading still uses an ordinal within the speaker.
+        const mention = rule.occurrence ? speakerMention(spans, rule.form, rule.occurrence, rule.roleId) : undefined;
+        if (rule.occurrence) check(mention?.roleId === s.roleId);
         const row = roles.get(s.roleId) ?? {
           form: rule.form,
           roleId: s.roleId,
@@ -322,10 +328,8 @@ export function reviewPoints(book: Transcript, score: Score, passage?: number) {
           at,
           count: 0,
           rule,
-          localOccurrence:
-            rule.occurrence && !rule.roleId
-              ? speakerMention(spans, rule.form, rule.occurrence)?.occurrence
-              : rule.occurrence,
+          occurrence: mention?.global,
+          localOccurrence: mention?.occurrence,
         };
         row.count++;
         if (book.texts[i].length < book.texts[row.at - 1 - book.offset].length) row.at = at;

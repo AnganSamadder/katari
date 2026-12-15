@@ -49,12 +49,12 @@ export const reading = z
 export type Reading = z.infer<typeof reading>;
 type Change = { start: number; end: number; spokenStart: number; spokenEnd: number };
 
-function identity(r: Reading) {
+export function readingKey(r: Reading) {
   return JSON.stringify([r.form, r.scope, r.at, r.occurrence, r.roleId, r.voiceId]);
 }
 export function overlay(base: Reading[], additions: Reading[]) {
-  const merged = new Map(base.map((r) => [identity(r), r]));
-  for (const entry of additions) merged.set(identity(entry), entry);
+  const merged = new Map(base.map((r) => [readingKey(r), r]));
+  for (const entry of additions) merged.set(readingKey(entry), entry);
   return Array.from(merged.values());
 }
 
@@ -72,13 +72,21 @@ function boundary(text: string, i: number) {
 
 // Passage-wide references count across speakers. Voice-specific readings
 // count only that speaker's mentions, even when several roles share a voice.
-export function speakerMention(parts: { text: string; roleId: string }[], name: string, ordinal: number) {
+export function speakerMention(
+  parts: { text: string; roleId: string }[],
+  name: string,
+  ordinal: number,
+  speaker?: string,
+) {
   const counts = new Map<string, number>();
+  let global = 0;
   for (const { text, roleId } of parts) {
     for (const { index } of text.matchAll(starts)) {
       if (!text.startsWith(name, index) || !boundary(text, index + name.length)) continue;
       const occurrence = (counts.get(roleId) ?? 0) + 1;
-      if (--ordinal === 0) return { roleId, occurrence };
+      global++;
+      if (speaker ? roleId === speaker && occurrence === ordinal : global === ordinal)
+        return { roleId, occurrence, global };
       counts.set(roleId, occurrence);
     }
   }
