@@ -756,6 +756,7 @@ it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded 
           basis: "reader",
         },
         ...(focus === "shared" ? [{ form:"Ona", spoken:"OH-nah", mode:"say", scope:"series", basis:"reader" }] : []),
+        { form:"sit", spoken:"siht", mode:"suggest", scope:"book", basis:"source", source:"https://example.org/words" },
         {
           form: "Ona",
           spoken: "OFF-target",
@@ -807,7 +808,10 @@ it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded 
     const note = JSON.parse(content[0].text);
     expect(note.roles[0]).toMatchObject({ speaker: 1, register: "warm" });
     expect(note.turns[0]).toMatchObject({speaker: 1, text: b.texts[0]});
-    expect(note.turns[0].readings).toEqual(focus === "delivery" ? [{ form: "Ona", spoken: "OH-nah" }] : []);
+    expect(note.turns[0].readings).toEqual([
+      ...(focus === "delivery" ? [{ form: "Ona", spoken: "OH-nah" }] : []),
+      { form:"sit", spoken:"siht", unconfirmed:true },
+    ]);
     expect(note.turns[0].pronunciationOptions).toEqual(
       focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down.”", b.texts[0]] :
         focus === "shared" ? ["“OH-nah, sit down.”"] : undefined,
@@ -1011,7 +1015,7 @@ it("auditions a replacement without a former voice’s workaround and saves only
   expect(changed.score!.cast.roles[1].voiceId).toBe("fresh");
 });
 
-async function mixedAudition(withThird = false, withPhrase = false) {
+async function mixedAudition(withThird = false, withPhrase = false, hint = false) {
   const b = { ...book(["“wind,” she said, pointing to the wind and wind."]), offset: 0 };
   const profile = join(dir, "account-personal");
   const guide = await openSeries(profile, b);
@@ -1043,8 +1047,9 @@ async function mixedAudition(withThird = false, withPhrase = false) {
           form: "wind",
           spoken: "wynd",
           alternative: "WINND",
-          mode: "say",
-          basis: "reader",
+          mode: hint ? "suggest" : "say",
+          basis: hint ? "source" : "reader",
+          source: hint ? "https://example.org/wind" : undefined,
           scope: "once",
           at: 1,
           occurrence: 2,
@@ -1182,11 +1187,12 @@ it("keeps passage-wide numbers in guide and audition after saving a speaker-spec
   expect(JSON.parse(String(synth.mock.calls.at(-1)![1]?.body)).inputs[1].text).toContain("the WINND and WINND");
 });
 
-it.each([2, 3, 0, "solo"])(
+it.each([2, 3, 0, "solo", "hint"])(
   "keeps the entire spoken turn blind for repeated and nested readings (occurrence %s)",
   async (ordinal) => {
-    const { b, agree } = await mixedAudition(true, !ordinal);
-    const solo = ordinal === "solo";
+    const hint = ordinal === "hint";
+    const { b, agree } = await mixedAudition(!hint, !ordinal, hint);
+    const solo = ordinal === "solo" || hint;
     await run(
       [
         "audition",
@@ -1239,8 +1245,8 @@ it.each([2, 3, 0, "solo"])(
       const original = " she said, pointing to the wynd and WINND.";
       if (solo) {
         expect(second).toBeUndefined();
-        expect(first.pronunciationOptions).toEqual([original]);
-        expect(first.readings).toEqual([]);
+        expect(first.pronunciationOptions).toEqual(hint ? undefined : [original]);
+        expect(first.readings).toEqual(hint ? [{ form:"wind", spoken:"wynd", occurrence:1, unconfirmed:true }] : []);
         continue;
       }
       expect(first.pronunciationOptions).toBeUndefined();

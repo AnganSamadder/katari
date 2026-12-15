@@ -314,7 +314,7 @@ export function reviewPoints(book: Transcript, score: Score, passage?: number) {
     const at = book.offset + i + 1;
     if (passage && at !== passage) continue;
     for (const s of inspect(spans, book.offset))
-      for (const rule of s.matches) {
+      for (const { rule } of s.matches) {
         const roles = groups.get(rule) ?? new Map<string, (typeof found)[number]>();
         groups.set(rule, roles);
         // The guide and --occurrence both count the original passage. A saved

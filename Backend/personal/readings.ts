@@ -121,7 +121,7 @@ export function compileReadings(rules: Reading[], inspect = false) {
       if (at !== last) counts.clear();
       last = at;
       const changes: Change[] = [];
-      const matches: Reading[] = [];
+      const matches: { rule: Reading; start: number }[] = [];
       const { text } = span;
       let out = "",
         cursor = 0;
@@ -147,7 +147,7 @@ export function compileReadings(rules: Reading[], inspect = false) {
           winner ??= r;
         }
         if (start < cursor || !winner) continue;
-        if (inspect) matches.push(winner);
+        if (inspect) matches.push({ rule: winner, start });
         out += text.slice(cursor, start);
         const spokenStart = out.length,
           end = start + winner.form.length;

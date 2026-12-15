@@ -6,7 +6,7 @@ import { auditionIndex, auditionVoice, savedSample } from "./audition";
 import { sha, type Transcript } from "./book";
 import { listModels } from "./inference";
 import { project } from "./performance";
-import { compileReadings } from "./readings";
+import { compileReadings, wordPattern } from "./readings";
 import { loadData, session } from "./progress";
 import { answer, question } from "./questions";
 import { check, privateBytes, type Series } from "./series";
@@ -44,7 +44,7 @@ Fail wording for inserted, omitted, substituted, repeated or rearranged words, e
 Allow accent, approved pronunciations and normal reductions. Never use text alone to declare the words correct. Listen for lost first syllables, garbling, whispered exits and invented laughs.
 Distinguish pronunciation and stress from performance. A correct word can still sound flat, miscast or overacted.
 Check conversational intent, listener, contrast, continuity under pressure, repetitive emphasis and interruptions.
-Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Unconfirmed hints are provisional.
+Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Count occurrences from one within that turn. Unconfirmed hints are provisional.
 pronunciationOptions lists one or more possible readings of the same printed turn, in no particular order. Accept any that fit. Use them only for pronunciation. Judge wording against the printed turn.
 Use any reference only for intended sound and pronunciation. Never transfer a different script's attribution.
 If a detail cannot be heard, mark it uncertain. A clean take must pass on all criteria. Reject both when needed.
@@ -168,7 +168,7 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
       const options =
         other !== undefined && other !== spoken
           ? [spoken, other].sort()
-          : (index.voice || s.matches.some((r) => r.occurrence)) && spoken !== source[i].text
+          : (index.voice || s.matches.some(({ rule }) => rule.occurrence)) && spoken !== source[i].text
             ? [spoken]
             : undefined;
       return {
@@ -176,21 +176,26 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
         passage: s.passageIndex - start + 1,
         text: source[i].text,
         pronunciationOptions: options,
-        readings: options
-          ? []
-          : s.matches
-              .filter(
-                (r) =>
-                  r.mode !== "keep" &&
-                  !(index.voice && index.role === r.roleId && r.voiceId && !index.replacementOnly),
-              )
-              .map((r) => ({
-                form: r.form,
-                spoken: r.spoken,
-                occurrence: r.occurrence,
-                meaning: r.meaning,
-                unconfirmed: r.mode !== "say" || undefined,
-              })),
+        readings: s.matches.flatMap(({ rule: r, start }) => {
+          if (r.mode === "keep" || (index.voice && index.role === r.roleId && r.voiceId)) return [];
+          // Preserve independent researched hints even when this turn also
+          // auditions a different spelling. No hint can favor one variant.
+          if (options) {
+            const overlaps = (c: { start: number; end: number }) => c.start < start + r.form.length && start < c.end;
+            if (r.mode === "say" || baseline[i].changes.some(overlaps) || alternative?.[i].changes.some(overlaps))
+              return [];
+          }
+          const hits = [...source[i].text.matchAll(wordPattern(r.form))];
+          return [
+            {
+              form: r.form,
+              spoken: r.spoken,
+              occurrence: hits.length > 1 ? hits.findIndex((m) => m.index === start) + 1 || undefined : undefined,
+              meaning: r.meaning,
+              unconfirmed: r.mode !== "say" || undefined,
+            },
+          ];
+        }),
       };
     });
     const details = {
