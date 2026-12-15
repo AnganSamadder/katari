@@ -958,3 +958,48 @@ it("lets an explicit recast and pronunciation win when linking a character, leav
   expect(next.cast.roles[1].voiceId).toBe("n");
   expect(next.cast.roles[0].voiceId).toBe("x");
 });
+
+it("retains a local actor's tuning, audition and readings when an alias and the same voice are chosen together", async () => {
+  const one = volume(["“Mae says nindle.”"]);
+  const two = volume(["Aya returned."], 2);
+  const draft = seedScore(one, seed(one));
+  const older = draft.cast.roles[1];
+  older.aliases = ["Mae"];
+  older.voiceId = "x";
+  draft.regulars = [{ roleId: "aya", names: ["Mae"] }];
+  draft.tuning = [{ roleId: "aya", gain: 0, pitch: 0.91, pace: 1 }];
+  draft.samples = [{ roleId: "aya", voiceId: "x", digest: sha("saved"), editionID: one.editionID }];
+  draft.rules = [{ ...draft.rules[0], roleId: "aya", voiceId: "x", spoken: "LOCAL" }];
+  const approved = seedScore(two, seed(two));
+  approved.samples = [{ roleId: "aya", voiceId: "a", digest: sha("different"), editionID: two.editionID }];
+  approved.tuning = [{ roleId: "aya", gain: 1, pitch: 1.11, pace: 0.98 }];
+  approved.rules = [{ ...approved.rules[0], roleId: "aya", voiceId: "a", spoken: "OTHER" }];
+  const profile = join(root, "account-personal");
+  const b = await openSeries(profile, two);
+  await b.save(approved);
+  await b.approve();
+  await (await openSeries(profile, one)).save(draft);
+  vi.spyOn(imported, "importBook").mockResolvedValue(one);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const changes = {
+    regulars: [{ roleId: "aya", names: ["Aya", "Mae"] }],
+    recast: [{ roleId: "aya", voice: voices[2] }],
+  };
+  expect(() => revise(one, draft, { ...changes, recast: [...changes.recast, ...changes.recast] })).toThrow(
+    /one voice per role/,
+  );
+  const file = join(root, "edits.json");
+  await save(file, JSON.stringify(changes));
+  await run(["revise", "demo.epub", "--edits", file], root, async (s) => s.match(/^Type (.+?) to /)?.[1] ?? "");
+  const later = await openSeries(profile, one);
+  expect(later.score?.cast.roles[1].voiceId).toBe("x");
+  expect(later.score?.samples).toEqual(draft.samples);
+  expect(later.score?.tuning).toEqual(draft.tuning);
+  expect(later.score?.rules.filter((r) => r.scope === "series")).toEqual(draft.rules);
+  expect(log.mock.calls.flat().join(" ")).toMatch(/0 passage/);
+  await later.approve();
+  const sequel = await openSeries(profile, volume(["Aya held a nindle."], 3));
+  expect(sequel.prior.tuning).toEqual(draft.tuning);
+  expect(sequel.prior.samples).toEqual(draft.samples);
+  expect(sequel.prior.rules).toEqual(draft.rules);
+});

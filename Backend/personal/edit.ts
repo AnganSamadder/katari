@@ -62,9 +62,16 @@ export function replaceVoice(score: Score, id: string, next: Score["voices"][num
 }
 
 // Inherited choices carry no passage reference into the next edition.
-export function inherit(series: Series, input: Score, only?: ReadonlySet<string>) {
+export function inherit(
+  series: Series,
+  input: Score,
+  link?: { ids: ReadonlySet<string>; recast: ReadonlyMap<string, string> },
+) {
   const score = structuredClone(input),
-    prior = series.forDraft(input, only);
+    prior = series.forDraft(input, link?.ids);
+  // Never switch through a series voice on the way to an explicit choice.
+  // A temporary recast would discard the local actor's sample and tuning.
+  const different = new Set<string>();
   for (const role of prior.roles) {
     const existing = score.cast.roles.find((r) => r.roleId === role.roleId);
     if (!existing) {
@@ -77,6 +84,11 @@ export function inherit(series: Series, input: Score, only?: ReadonlySet<string>
         score.voices.push(prior.voices.find((v) => v.voiceId === role.voiceId)!);
     } else {
       existing.aliases = [...new Set([...existing.aliases, ...role.aliases])];
+      const final = link?.recast.get(role.roleId);
+      if (final && final !== role.voiceId) {
+        different.add(role.roleId);
+        continue;
+      }
       replaceVoice(
         score,
         role.roleId,
@@ -85,8 +97,14 @@ export function inherit(series: Series, input: Score, only?: ReadonlySet<string>
     }
   }
   if (series.revision) {
-    score.tuning = replaceByRole(score.tuning, prior.tuning);
-    score.samples = replaceByRole(score.samples, prior.samples);
+    score.tuning = replaceByRole(
+      score.tuning,
+      prior.tuning.filter((t) => !different.has(t.roleId)),
+    );
+    score.samples = replaceByRole(
+      score.samples,
+      prior.samples.filter((t) => !different.has(t.roleId)),
+    );
     score.portrayals = replaceByRole(score.portrayals, prior.portrayals);
     score.regulars = replaceByRole(
       score.regulars,
@@ -97,10 +115,13 @@ export function inherit(series: Series, input: Score, only?: ReadonlySet<string>
           return { roleId, names: [...new Set([...aliases, ...names])] };
         }),
     );
-    if (!only) score.dictionaries = prior.dictionaries;
+    if (!link) score.dictionaries = prior.dictionaries;
     // A stale draft may have new decisions that have never been promoted.
     // Recasts already discarded readings tied to a previous voice.
-    score.rules = overlay(score.rules, prior.rules);
+    score.rules = overlay(
+      score.rules,
+      prior.rules.filter((r) => !r.voiceId || !r.roleId || !different.has(r.roleId)),
+    );
   }
   return score;
 }
@@ -111,6 +132,8 @@ export function revise(book: Transcript, score: Score, edits: unknown, series?: 
   const changes = result.data;
   let next = structuredClone(score);
   let linking = false;
+  const recast = new Map(changes.recast?.map((item) => [item.roleId, item.voice.voiceId]));
+  check(recast.size === (changes.recast?.length ?? 0), "Choose one voice per role in each edit.");
   if (changes.regulars) {
     next.regulars = changes.regulars;
     for (const { roleId, names } of changes.regulars) {
@@ -129,7 +152,7 @@ export function revise(book: Transcript, score: Score, edits: unknown, series?: 
           .filter((id) => conflicts.has(id) || !score.regulars.some((r) => r.roleId === id)),
       );
       if (linked.size) {
-        next = inherit(series, next, linked);
+        next = inherit(series, next, { ids: linked, recast });
         linking = true;
       }
     }
