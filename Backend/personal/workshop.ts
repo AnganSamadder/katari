@@ -25,6 +25,13 @@ export type Access = {
 function warnAboutReplacements(source: Score, next: Score) {
   const rules = new Map(next.rules.map((r) => [readingKey(r), r]));
   let changed = false;
+  for (const old of source.cast.roles) {
+    const updated = next.cast.roles.find((r) => r.roleId === old.roleId);
+    if (updated && updated.voiceId !== old.voiceId) {
+      console.log("Voice change", old.roleId, old.voiceId, "→", updated.voiceId);
+      changed = true;
+    }
+  }
   for (const r of source.rules) {
     if (r.mode !== "say" && r.mode !== "keep") continue;
     const choice = rules.get(readingKey(r));

@@ -763,3 +763,88 @@ it("preserves new series pronunciations on import and refresh and shows conflict
   expect(refreshed.score?.rules).toEqual(expect.arrayContaining([lead, changed]));
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("cannot roll back a later series pronunciation from a draft or import that never says the word", async () => {
+  const profile = join(root, "account-personal");
+  const one = volume(["The sailor returned."]);
+  const two = volume(["Aya bought a nindle."], 2);
+  const three = volume(["Aya shared a nindle."], 3);
+  const stale = await openSeries(profile, one);
+  const input = seedScore(one, seed(one));
+  await stale.save(input);
+  const active = await openSeries(profile, two);
+  const changed = { ...seed(two).rules[0], spoken: "NEEN-dle" };
+  const raw = structuredClone(seed(two));
+  raw.cast.roles.find((x) => x.roleId === "aya")!.voiceId = "x";
+  const current = seedScore(two, { ...raw, rules: [changed, { ...changed, roleId: "aya", voiceId: "x" }] });
+  await active.save(current);
+  await active.approve();
+  const pending = await openSeries(profile, one);
+  expect(pending.prior.rules).toHaveLength(0);
+  expect(pending.prior.roles.map((r) => r.roleId)).toEqual(["narrator"]);
+  expect(inherit(pending, input).rules).toContainEqual(changed);
+  vi.spyOn(imported, "importBook").mockResolvedValue(one);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  await run(["refresh", "book.epub"], root, async (s) => s.match(/^Type (.+?) to /)?.[1] ?? "");
+  expect(log.mock.calls.flat().join(" ")).toMatch(/nindle.*NIN-dull.*NEEN-dle/);
+  const reviewed = await openSeries(profile, one);
+  await reviewed.approve();
+  const sequel = await openSeries(profile, three);
+  expect(sequel.prior.rules).toEqual(expect.arrayContaining([changed, { ...changed, roleId: "aya", voiceId: "x" }]));
+  expect(sequel.prior.roles.find((r) => r.roleId === "aya")!.voiceId).toBe("x");
+  const fourth = volume(["Another winter."], 4);
+  const file = join(root, "older-guide.json");
+  await save(file, JSON.stringify(seed(fourth)));
+  vi.mocked(imported.importBook).mockResolvedValue(fourth);
+  log.mockClear();
+  const args = ["prepare", "book.epub", "--seed", file];
+  await run(args, root, async () => "");
+  expect(log.mock.calls.flat().join(" ")).toMatch(/nindle.*NIN-dull.*NEEN-dle/);
+  expect((await openSeries(profile, fourth)).score).toBeUndefined();
+  await run(args, root, async (s) => s.match(/^Type (.+?) to /)?.[1] ?? "");
+  const fresh = await openSeries(profile, fourth);
+  expect(fresh.score?.rules).toContainEqual(changed);
+  expect(fresh.approved).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("keeps a temporary speaker from changing a different permanent character who happens to have the same ID", async () => {
+  const one = volume();
+  const two = volume(["A visitor sat down."], 2);
+  const three = volume(["Aya held a nindle."], 3);
+  const a = await openSeries(root, one);
+  const rule = { ...seed(one).rules[0], roleId: "aya", voiceId: "a" };
+  await a.save(seedScore(one, { ...seed(one), rules: [rule] }));
+  await a.approve();
+  const temp = await openSeries(root, two);
+  const other = { ...rule, spoken: "wrong" };
+  const score = seedScore(two, { ...seed(two), regulars: [], rules: [other] });
+  score.cast.roles[1].aliases = ["Visitor"];
+  await temp.save(inherit(temp, score));
+  await temp.approve();
+  const future = await openSeries(root, three);
+  expect(future.prior.rules.find((r) => r.roleId === "aya")).toEqual(rule);
+});
+
+it("keeps new tuning and unambiguous additional names during an unrelated series refresh", async () => {
+  const one = volume(),
+    two = volume(["Aya laughed."], 2);
+  const draft = await openSeries(root, one);
+  const score = seedScore(one, seed(one));
+  score.tuning.push({ roleId: "aya", pitch: 0.98, gain: 1, pace: 0.95 });
+  score.cast.roles[1].aliases.push("Aya Roe");
+  score.regulars[0].names.push("Aya Roe");
+  await draft.save(score);
+  const active = await openSeries(root, two);
+  await active.save(seedScore(two, seed(two)));
+  await active.approve();
+  const older = await openSeries(root, one);
+  const updated = inherit(older, score);
+  expect(updated.tuning).toEqual(score.tuning);
+  expect(updated.regulars).toEqual(score.regulars);
+  await older.save(updated, true);
+  await older.approve();
+  const future = await openSeries(root, volume(["Aya Roe laughed."], 3));
+  expect(future.prior.tuning).toEqual(score.tuning);
+  expect(future.prior.roles[1].aliases).toEqual(["Aya", "Aya Roe"]);
+});

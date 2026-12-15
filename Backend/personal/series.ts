@@ -5,7 +5,7 @@ import { castSchema, compatibleCast, splitPassages, voice, type Role } from "../
 import { delivery } from "../convex/synthesis";
 import { rest, selection } from "../convex/planning";
 import { LocalError, sha, type Transcript } from "./book";
-import { form, overlay, phonetic, reading, roleId, wordPattern } from "./readings";
+import { form, overlay, phonetic, reading, readingKey, roleId, wordPattern } from "./readings";
 import { privateDirectory, save } from "./storage";
 
 function key(value: string) {
@@ -160,11 +160,16 @@ export async function privateFile(path: string, max = 32 * 1024 * 1024) {
   return (await privateBytes(path, max)).toString("utf8");
 }
 
-function relevant(catalog: Catalog, book: Transcript) {
+function relevant(catalog: Catalog, book: Transcript, draft?: Score) {
   const text = book.texts.join("\n");
+  // Import and refresh must also check a draft’s existing series decisions.
+  // They may refer to names or terms that are absent from this volume.
+  const regulars = new Set(draft?.regulars.map((r) => r.roleId));
+  const saved = new Set(draft?.rules.filter((r) => r.scope === "series").map(readingKey));
   const roles = catalog.roles.filter(
     (r) =>
       r.roleId === "narrator" ||
+      regulars.has(r.roleId) ||
       r.aliases.some((name) => {
         return text.includes(name) && wordPattern(name).test(text);
       }),
@@ -174,7 +179,7 @@ function relevant(catalog: Catalog, book: Transcript) {
     roles,
     voices: catalog.voices.filter((v) => roles.some((r) => r.voiceId === v.voiceId)),
     rules: catalog.rules
-      .filter((r) => (!r.roleId || active.has(r.roleId)) && text.includes(r.form))
+      .filter((r) => (!r.roleId || active.has(r.roleId)) && (text.includes(r.form) || saved.has(readingKey(r))))
       .map(({ reference: _reference, ...r }) => r),
     samples: catalog.samples.filter((t) => active.has(t.roleId)),
     portrayals: catalog.portrayals.filter((t) => active.has(t.roleId)),
@@ -229,7 +234,10 @@ function promote(current: Catalog, score: Score): Catalog {
     ],
     rules: overlay(
       current.rules,
-      score.rules.filter((r) => r.scope === "series" && (r.mode === "say" || r.mode === "keep")),
+      score.rules.filter(
+        (r) =>
+          r.scope === "series" && (!r.roleId || updated.has(r.roleId)) && (r.mode === "say" || r.mode === "keep"),
+      ),
     ).filter((r) => !r.roleId || (roles.has(r.roleId) && (!r.voiceId || roles.get(r.roleId)?.voiceId === r.voiceId))),
     dictionaries: score.dictionaries,
   });
@@ -292,6 +300,7 @@ export async function openSeries(profile: string, book: Transcript, production?:
       return entry()?.hash;
     },
     prior: relevant(current, book),
+    forDraft: (input: Score) => relevant(current, book, input),
     async save(input: Score, refresh = false) {
       const next = scoreSchema.parse(input);
       check(!book.offset && next.passages.length === book.passages.length);

@@ -64,7 +64,7 @@ export function replaceVoice(score: Score, id: string, next: Score["voices"][num
 // Inherited choices carry no passage reference into the next edition.
 export function inherit(series: Series, input: Score) {
   const score = structuredClone(input),
-    prior = series.prior;
+    prior = series.forDraft(input);
   for (const role of prior.roles) {
     const existing = score.cast.roles.find((r) => r.roleId === role.roleId);
     if (!existing) {
@@ -89,15 +89,17 @@ export function inherit(series: Series, input: Score) {
     }
   }
   if (series.revision) {
-    score.tuning = replaceByRole(
-      score.tuning.filter((t) => !prior.roles.some((r) => r.roleId === t.roleId)),
-      prior.tuning,
-    );
+    score.tuning = replaceByRole(score.tuning, prior.tuning);
     score.samples = replaceByRole(score.samples, prior.samples);
     score.portrayals = replaceByRole(score.portrayals, prior.portrayals);
     score.regulars = replaceByRole(
       score.regulars,
-      prior.roles.filter((r) => r.roleId !== "narrator").map((r) => ({ roleId: r.roleId, names: r.aliases })),
+      prior.roles
+        .filter((r) => r.roleId !== "narrator")
+        .map(({ roleId, aliases }) => {
+          const names = score.regulars.find((r) => r.roleId === roleId)?.names ?? [];
+          return { roleId, names: [...new Set([...aliases, ...names])] };
+        }),
     );
     score.dictionaries = prior.dictionaries;
     // A stale draft may have new decisions that have never been promoted.

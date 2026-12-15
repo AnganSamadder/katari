@@ -389,6 +389,10 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
   if (rule) {
     const scope = cmd.apply ?? "once";
     const at = scenes[0].passage;
+    if (scope === "series" && actor !== "narrator" && !score.regulars.some((r) => r.roleId === actor))
+      console.log(
+        "This speaker is local to the book. Add a recurring name before approval to carry the reading forward.",
+      );
     // The baseline can already include an accepted phonetic correction.
     check(
       !rule.occurrence || scope === "once",
