@@ -45,6 +45,7 @@ Allow accent, approved pronunciations and normal reductions. Never use text alon
 Distinguish pronunciation and stress from performance. A correct word can still sound flat, miscast or overacted.
 Check conversational intent, listener, contrast, continuity under pressure, repetitive emphasis and interruptions.
 Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Unconfirmed hints are provisional.
+Pronunciation candidates are unordered possibilities for the same word. Either can fit. Judge what you hear in context.
 Use any reference only for intended sound and pronunciation. Never transfer a different script's attribution.
 If a detail cannot be heard, mark it uncertain. A clean take must pass on all criteria. Reject both when needed.
 Prefer a clear improvement only. Return exactly one rating per candidate in order. Never invent a second take.`;
@@ -106,7 +107,15 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
       audios.push(sample.audio);
     }
     const key = sha(
-      JSON.stringify(["review-v2", index.hash, scene, audios.map((a) => sha(a)), reference && sha(reference)]),
+      JSON.stringify([
+        "review-v3",
+        instructions,
+        index.hash,
+        index.rule,
+        scene,
+        audios.map((a) => sha(a)),
+        reference && sha(reference),
+      ]),
     );
     const paths = priorities.map((_, n) => join(run.dir, key + "-" + n + ".json"));
     const votes = await Promise.all(paths.map((p) => loadData(p, verdict)));
@@ -132,11 +141,10 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
     key = billing.apiKey;
   }
   const score = series.score!;
-  const { original } = project(book, score);
-  const inspect = compileReadings(
-    score.rules.filter((r) => r.mode === "say" || r.mode === "keep" || r.basis === "source"),
-    true,
-  );
+  const { original, rows } = project(book, score);
+  const targets = score.rules.filter((r) => r.mode === "say" || r.mode === "keep" || r.basis === "source");
+  if (index.rule) targets.push(index.rule);
+  const inspect = compileReadings(targets, true);
   for (const { scene, paths, votes, audios } of jobs) {
     const start = scene.passage - 1,
       end = start + scene.count;
@@ -144,19 +152,26 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
     // sees who says each phrase without learning voice IDs, A/B order or cues.
     const speakers = new Map(scene.roles.map((r, i) => [r, i + 1]));
     const source = original.slice(start, end).flat();
+    const baseline = rows.slice(start, end).flat();
     const turns = inspect(source, book.offset).map((s, i) => ({
       speaker: speakers.get(s.roleId),
       passage: s.passageIndex - start + 1,
       text: source[i].text,
       readings: s.matches
-        .filter((r) => r.mode !== "keep")
-        .map((r) => ({
-          form: r.form,
-          spoken: r.spoken,
-          occurrence: r.occurrence,
-          meaning: r.meaning,
-          unconfirmed: r.mode !== "say" || undefined,
-        })),
+        .map((r, j) => {
+          const term = { form: r.form, occurrence: r.occurrence, meaning: r.meaning };
+          if (r === index.rule) {
+            // Speaker-local occurrence counts can differ from the original rule's
+            // passage-wide count. Match the exact printed range in the baseline.
+            const span = baseline[i],
+              at = s.matchStarts[j];
+            const edit = span.changes.find((c) => c.start === at && c.end === at + r.form.length);
+            const current = edit ? span.text.slice(edit.spokenStart, edit.spokenEnd) : r.form;
+            return { ...term, candidates: [current, r.mode === "keep" ? r.form : r.spoken].sort() };
+          }
+          if (r.mode !== "keep") return { ...term, spoken: r.spoken, unconfirmed: r.mode !== "say" || undefined };
+        })
+        .filter(Boolean),
     }));
     const details = {
       language: book.language,
