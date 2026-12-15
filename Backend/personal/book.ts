@@ -59,7 +59,7 @@ export async function importBook(path: string, range: Range) {
 export function sceneKey(book: Transcript, scene: Script) {
   return sha(JSON.stringify([book.editionID, book.offset + scene.first, book.model, scene.hashes, scene.previousHash, scene.nextHash]));
 }
-type SavedCues = { key: string; cues: (Required<Pick<Span, "voiceId" | "delivery" | "pause">> & { dependsOnContext: boolean })[] };
+type SavedCues = { key: string; cues: (Required<Pick<Span, "voiceId" | "delivery" | "pause">> & { dependsOnContext: boolean; roleId?: string })[] };
 export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast, directed?: SavedCues, performance?: Performance) {
   const selection = plan({ ...book, performance: performance?.performance }, takes);
   const cast = performance?.score.cast ?? selection.cast ?? saved;

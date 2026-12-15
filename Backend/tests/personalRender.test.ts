@@ -1382,3 +1382,225 @@ it("preflights a configured roster before connecting the director or sending any
   expect(director).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
+
+const clearAudio = {
+  wording: "pass",
+  pronunciation: "pass",
+  timing: "pass",
+  clarity: "pass",
+  performance: "pass",
+  identity: "pass",
+};
+const listenOptions = { ...options, audioReview: { apiKey: "review-only", retakeCharacters: 400 } };
+function withListeners(first: "pass" | "flat" | "outage" = "pass", loseComparison = false) {
+  const heard: any[] = [];
+  const api = vi.fn<typeof fetch>(async (url, init) => {
+    if (url !== "https://api.openai.com/v1/responses") return synth(url, init);
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer review-only");
+    const body = JSON.parse(String(init?.body));
+    expect(body.store).toBe(false);
+    const content = body.input[0].content;
+    const { count, exampleCount } = JSON.parse(content[0].text);
+    expect(content.length).toBe(1 + count + exampleCount);
+    heard.push(content);
+    if (first === "outage" || (count === 2 && loseComparison)) return new Response(null, { status: 503 });
+    const flat = { ...clearAudio, performance: "flat" };
+    const swapped = heard.length % 3 === 2;
+    const grade =
+      count === 2
+        ? { prefer: swapped ? "A" : "B", ratings: swapped ? [clearAudio, flat] : [flat, clearAudio], corrections: [] }
+        : first === "flat"
+          ? { prefer: "neither", ratings: [flat], corrections: [{ turn: 1, change: "warm" }] }
+          : { prefer: "A", ratings: [clearAudio], corrections: [] };
+    return Response.json({
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [
+            { type: "output_text", text: JSON.stringify({ ...grade, ...(exampleCount && { matches: [[1]] }) }) },
+          ],
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", withArchive(api));
+  return heard;
+}
+
+it("discloses separate Astra audio billing once and never listens or retries on sign-in or export", async () => {
+  const source = book(["“Let's find the hidden brook.”"]);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(books, "importBook").mockResolvedValue(source);
+  vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
+  const access = vi
+    .spyOn(inference, "listModels")
+    .mockResolvedValue([{ slug: "gpt-6.3-astra", display_name: "Astra" }]);
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 500, balance: "500", tier: "free" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  vi.stubEnv("OPENAI_API_KEY", "review-only");
+  const flags = ["private.epub", "--review-audio", "--retake-characters", "400"];
+  const heard = withListeners("flat");
+  await run(["estimate", ...flags, "--json"], dir);
+  expect(JSON.parse(log.mock.calls.at(-1)![0]).audioReview).toMatchObject({
+    model: "gpt-6.3-astra",
+    calls: 3,
+    maximumCalls: 6,
+    retakeCharacters: 400,
+  });
+  expect(access).not.toHaveBeenCalled();
+  await run(["check", ...flags], dir);
+  expect(access).toHaveBeenCalledWith({ apiKey: "review-only" });
+  expect(heard).toHaveLength(0);
+  const record = ["render", ...flags, "--output", output];
+  await run(record, dir, async () => "RECORD AND BACK UP CHATGPT gpt-6.3-astra 3-3");
+  expect(synth).not.toHaveBeenCalled();
+  await run(record, dir, async (label) => {
+    expect(log.mock.calls.flat().join(" ")).toMatch(/OpenAI API.*audio/i);
+    expect(label).toContain("REVIEW API 400");
+    return label.split("Type ")[1].split(" to proceed")[0];
+  });
+  expect(heard).toHaveLength(6);
+  expect(synth).toHaveBeenCalledTimes(2);
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(synth.mock.calls[1][1]?.body)).inputs[0].text).toBe("[warm] " + source.texts[0]);
+  access.mockClear();
+  await run([...record.slice(0, -1), join(dir, "cached.katariaudio")], dir);
+  expect(access).not.toHaveBeenCalled();
+  expect(heard).toHaveLength(6);
+  expect(synth).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])("keeps paid takes private across a listener outage, comparison %s", async (comparing) => {
+  const source = book();
+  withListeners(comparing ? "flat" : "outage", comparing);
+  await expect(render(await openLibrary(dir, source), output, listenOptions)).rejects.toThrow();
+  expect(synth).toHaveBeenCalledTimes(comparing ? 2 : 1);
+  expect(upload).not.toHaveBeenCalled();
+  await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  const held = await openLibrary(dir, source);
+  expect(held.pending).toBe("listening");
+  expect(held.production.reused).toBe(0);
+  await held.reconcile();
+  await expect(render(await openLibrary(dir, source), output, options)).rejects.toThrow(/review-audio/);
+  const heard = withListeners();
+  await render(await openLibrary(dir, source), output, listenOptions);
+  expect(heard).toHaveLength(3);
+  expect(heard[0]).toHaveLength(comparing ? 3 : 2);
+  expect(synth).toHaveBeenCalledTimes(comparing ? 2 : 1);
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect((await openLibrary(dir, source)).pending).toBeUndefined();
+});
+
+it("holds a rejected recording before a retake can cross the run allowance", async () => {
+  const source = book();
+  const heard = withListeners("flat");
+  await expect(
+    render(await openLibrary(dir, source), output, {
+      ...options,
+      audioReview: { apiKey: "review-only", retakeCharacters: 4 },
+    }),
+  ).rejects.toThrow(/allowance/i);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(3);
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("can finish a held performance without an ElevenLabs key or quota and refuses an unreviewed retry", async () => {
+  const source = book();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(books, "importBook").mockResolvedValue(source);
+  const rosterCheck = vi.spyOn(roster, "checkRoster").mockRejectedValue(new Error("Unexpected ElevenLabs access"));
+  vi.spyOn(inference, "listModels").mockResolvedValue([{ slug: "gpt-6.3-astra", display_name: "Astra" }]);
+  vi.stubEnv("ELEVENLABS_API_KEY", "");
+  vi.stubEnv("OPENAI_API_KEY", "review-only");
+  const flags = ["test.epub", "--review-audio"];
+  withListeners("outage");
+  const profile = join(dir, "account-personal");
+  await expect(render(await openLibrary(profile, source), output, listenOptions)).rejects.toThrow();
+  const held = await openLibrary(profile, source);
+  const staged = join(held.directory, "listening", held.state.held!.first.sha256 + ".wav");
+  expect((await stat(staged)).mode & 0o777).toBe(0o600);
+  await run(["reconcile", "test.epub"], dir, async () => "CHECKED");
+  await expect(run(["render", "test.epub", "--output", output], dir)).rejects.toThrow(/review-audio/);
+  await run(["estimate", ...flags, "--json"], dir);
+  expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+    spoken: 0,
+    scenes: 0,
+    directorCalls: 0,
+    audioReview: { calls: 3, resuming: true },
+  });
+  const heard = withListeners();
+  await run(
+    ["render", ...flags, "--output", output],
+    dir,
+    async (prompt) => prompt.split("Type ")[1].split(" to proceed")[0],
+  );
+  expect(rosterCheck).not.toHaveBeenCalled();
+  expect(heard).toHaveLength(3);
+  expect(synth).toHaveBeenCalledTimes(1);
+  expect(upload).toHaveBeenCalledTimes(1);
+  await expect(stat(staged)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await openLibrary(profile, source)).production.reused).toBe(3);
+});
+
+it("counts context and tags against a single retake budget shared across the run", async () => {
+  const source = book(["“Yes.”", "“Now.”"], [0, 1]);
+  const heard = withListeners("flat");
+  await expect(
+    render(await openLibrary(dir, source), output, {
+      ...options,
+      audioReview: { apiKey: "review-only", retakeCharacters: 14 },
+    }),
+  ).rejects.toThrow(/allowance/i);
+  expect(synth).toHaveBeenCalledTimes(3);
+  expect(heard).toHaveLength(9);
+  expect(upload).toHaveBeenCalledTimes(1);
+  const library = await openLibrary(dir, source);
+  expect(library.production.reused).toBe(1);
+  expect(library.heldScene).toBe(1);
+  await library.reconcile(true);
+  const cleared = await openLibrary(dir, source);
+  expect(cleared.heldScene).toBeUndefined();
+  expect(cleared.production.reused).toBe(1);
+  expect(synth).toHaveBeenCalledTimes(3);
+});
+
+it("keeps a paid take privately if the turn is too short for its approved tuning", async () => {
+  const b = { ...book(["“Oh?”"]), offset: 0 };
+  const guide = await openSeries(dir, b);
+  await guide.save(
+    seedScore(b, {
+      version: 1,
+      language: "en",
+      editionID: b.editionID,
+      work: b.work,
+      offset: 0,
+      engine: "eleven_v4",
+      model: b.model,
+      voices,
+      cast,
+      tuning: [{ roleId: "visitor", pitch: 1.12, pace: 1.06, gain: 0 }],
+      passages: [
+        {
+          hash: b.passages[0].hash,
+          cues: [{ roleId: "visitor", delivery: "neutral", pause: "none", dependsOnContext: false }],
+        },
+      ],
+    }),
+  );
+  await guide.approve();
+  const heard = withListeners();
+  await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
+  const library = await openLibrary(dir, b, guide);
+  expect(library.pending).toBe("listening");
+  expect(library.state.held?.first.frames).toBe(1200);
+  expect(library.production.reused).toBe(0);
+  expect(heard).toHaveLength(0);
+  expect(upload).not.toHaveBeenCalled();
+  await library.reconcile();
+  await expect(render(await openLibrary(dir, b, guide), output, listenOptions)).rejects.toThrow("quality");
+  expect(synth).toHaveBeenCalledTimes(1);
+});

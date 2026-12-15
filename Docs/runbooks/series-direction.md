@@ -81,7 +81,9 @@ If the old voice is retiring or already unavailable, add `--replacement-only` to
 
 This reviews the most recently selected comparison or saved scene. The limit counts scenes. Each new scene requires three separate Astra API requests. Katari lists the request count and asks before sending audio, the passage, neighboring text and performance notes. This operation requires API billing. It cannot use plan sign-in. For one scene, `--reference FILE` includes a private mono 24 kHz, 16-bit PCM WAV up to 100 seconds long. Only share material you have permission to send.
 
-Review compares level-matched copies, reverses the candidate order for one listener and checks audible wording, pronunciation, clarity, timing, identity and acting separately. A recommendation needs two complete passes in favor and no explicit defect from any listener. It never changes a choice or generates a retake.
+Review compares level-matched copies, reverses the candidate order for one listener and checks audible wording, pronunciation, clarity, timing, identity and acting separately. All three listeners must pass every criterion and at least two must prefer the candidate. A fault, uncertain rating or rejection blocks that take. This audition command never changes a choice or generates a retake.
+
+Use a quiet aside, a change of mind and a reply to a second character. A lively solo can still be hard to identify next to a similar voice. Preserve the printed line and the chosen name reading across comparisons. For a [check during recording](personal-narration.md#check-new-audio-automatically), Katari can compare a returning speaker with short examples from the same run. An approved series keeps its exact voice assignments, tuning and pronunciation rules.
 
 ## Make a correction
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  castSchema, directBook, directScene, DirectorError, voice,
+  castSchema, directBook, directScene, DirectorError, voice, voiceFit,
   type DirectorTransport, type Voice,
 } from "../convex/director";
 import { plan, type Candidate } from "../convex/planning";
@@ -12,6 +12,8 @@ import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production,
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { project, type Performance } from "./performance";
 import { check, openSeries, type Series } from "./series";
+import { fitVoices, type ScenePerformance } from "../listening";
+import { clearHeld, held, reviewSession, type ListeningApproval } from "./listening";
 import { mixScene, playbackStarts } from "./mix";
 import { PlanError } from "./inference";
 import { ChatGPTAuthError } from "./chatgpt";
@@ -25,11 +27,13 @@ const stateSchema = z.strictObject({
   voices: z.array(voice).max(64).optional(),
   cast: castSchema.optional(),
   takes: z.array(takeSchema),
-  pending: z.enum(["casting", "direction", "speech"]).optional(),
+  pending: z.enum(["casting", "direction", "speech", "listening"]).optional(),
+  held: held.optional(),
+  fits: z.array(voiceFit).max(40).optional(),
   directed: z.object({
     key: z.string(),
     cues: z.array(z.object({
-      voiceId: voice.shape.voiceId, delivery: z.string(), pause: z.string(), dependsOnContext: z.boolean(),
+      voiceId: voice.shape.voiceId, roleId: voiceFit.shape.roleId.optional(), delivery: z.string(), pause: z.string(), dependsOnContext: z.boolean(),
     })),
   }).optional(),
 });
@@ -174,10 +178,22 @@ export async function openLibrary(profile: string, book: Transcript, guide?: Ser
         : state.cast?.roles.map(role => role.voiceId);
     },
     get pending() { return state.pending; },
-    async reconcile() {
-      if (!state.pending) return;
+    get heldScene() {
+      if (!state.held) return;
+      const scene = production.scenes.find(s => s.texts && !s.source && !s.rest);
+      if (scene && sceneKey(book, scene) === state.held.key) return scene.first;
+    },
+    needsSynthesis(retakeCharacters = 0) {
+      if (state.held && retakeCharacters && !state.held.second) return true;
+      return production.scenes.some(s => !s.source && !s.rest && s.first !== this.heldScene);
+    },
+    async reconcile(discard = false) {
+      const old = discard ? state.held : undefined;
+      if (discard) delete state.held;
+      else if (!state.pending) return;
       delete state.pending;
       await persist();
+      await clearHeld(directory, old);
     },
   };
 }
@@ -202,7 +218,7 @@ export function savedSelection({ profile, production: { book }, state, persist, 
     },
   };
 }
-type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string; onPending?: (id: string) => void };
+type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string; audioReview?: ListeningApproval; onPending?: (id: string) => void };
 type Script = Production["scenes"][number];
 
 export async function reuse(library: Library, scene: Script): Promise<Clip> {
@@ -227,7 +243,7 @@ export async function reuse(library: Library, scene: Script): Promise<Clip> {
   return part;
 }
 
-async function createPart(library: Library, scene: Script, approved?: Approved): Promise<Clip> {
+async function createPart(library: Library, scene: Script, approved?: Approved, review?: ReturnType<typeof reviewSession>): Promise<Clip> {
   const { state, persist, production: { book: { model, language } } } = library;
   const { hashes, previousHash, nextHash, previous, next, audition, texts } = scene;
   async function store(pcm: Uint8Array, timings: { startFrame: number; cutBefore: number | null }[], contextual: boolean[]) {
@@ -235,7 +251,7 @@ async function createPart(library: Library, scene: Script, approved?: Approved):
     const part = clip.parse({
       performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
       hashes, previousHash, nextHash, sha256: sha(bytes), frames: pcm.length / 2,
-      starts: library.production.performance ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0),
+      starts: library.production.performance || review || state.fits?.length ? playbackStarts(pcm, timings) : timings.map((t, i) => i ? t.startFrame : 0),
       cuts: timings.map(t => t.cutBefore), contextual,
     });
     await save(join(library.directory, part.sha256 + ".wav"), bytes);
@@ -263,17 +279,50 @@ async function createPart(library: Library, scene: Script, approved?: Approved):
     const result = await directScene({ ...config, cast: state.cast, passages: texts, previousText: previous, nextText: next });
     state.cast = result.cast;
     spans = result.spans;
-    state.directed = { key: sceneKey(library.production.book, scene), cues: spans.map(({ voiceId, delivery, pause, dependsOnContext }) =>
-      ({ voiceId, delivery, pause, dependsOnContext })) };
+    state.directed = { key: sceneKey(library.production.book, scene), cues: result.spans.map(({ voiceId, roleId, delivery, pause, dependsOnContext }) =>
+      ({ voiceId, roleId, delivery, pause, dependsOnContext })) };
   }
   if (!spans.every(c => state.voices!.some(v => v.voiceId === c.voiceId)))
     throw new LocalError("The saved directions no longer match this scene.");
-  state.pending = "speech";
-  await persist();
   const score = library.production.performance?.score;
-  const raw = await renderScene(approved.elevenKey, spans, language, previous, next, score?.dictionaries);
-  const { pcm, timings } = score?.tuning.length
-    ? mixScene(raw.pcm, raw.timings, raw.segments, spans, score.tuning) : raw;
+  const cast = state.cast;
+  const turns = spans.map(s => {
+    // Previous local indexes lacked role IDs. Never guess when two roles
+    // share a voice and a listening decision would depend on the answer.
+    const matching = cast.roles.filter(r => r.voiceId === s.voiceId);
+    const roleId = s.roleId ?? (matching.length === 1 ? matching[0].roleId : undefined);
+    check((!review && !state.fits?.length) || matching.some(r => r.roleId === roleId),
+      "The saved scene has ambiguous speakers. Review its cast before listening.");
+    return { ...s, roleId: roleId ?? "" };
+  });
+  const record = async (input: ScenePerformance["spans"]) => {
+    state.pending = "speech";
+    await persist();
+    const raw = await renderScene(approved.elevenKey, input, language, previous, next, score?.dictionaries);
+    // Keep a recoverable original before applying any edits for the panel.
+    if (review || !score?.tuning.length) return raw;
+    const mix = mixScene(raw.pcm, raw.timings, raw.segments, input, score.tuning);
+    return { ...raw, pcm: mix.pcm, timings: mix.timings, frames: mix.frames };
+  };
+  const active = [...new Set(turns.map(t => t.roleId))];
+  const fits = score ? [] : state.fits ?? (state.takes.some(t => t.clips.length)
+    ? cast.roles.map(r => ({ roleId: r.roleId, preset: "original" as const })) : []);
+  const fresh = active.filter(id => id && !fits.some(f => f.roleId === id));
+  const checked = review && await review({
+    language, spans: turns, texts, previous, next, cast: { ...cast, fits }, notes: score?.portrayals, tuning: score?.tuning,
+    performance: library.production.performance?.performance.slice(scene.first, scene.first + scene.count),
+  }, score ? [] : fresh, {
+    key: sceneKey(library.production.book, scene), directory: library.directory,
+    prior: state.held, record,
+    commit: async entry => {
+      state.pending = "listening";
+      state.held = entry;
+      await persist();
+    },
+  });
+  const { pcm, timings } = checked?.audio ?? fitVoices(await record(turns), turns, fits);
+  if (!score && (review || state.fits)) state.fits = [...fits, ...fresh.map(roleId =>
+    checked?.changes.find(c => c.roleId === roleId) ?? { roleId, preset: "original" as const })];
   return store(pcm, timings, texts.map((_, i) => spans.some(s => s.passageIndex === i && s.dependsOnContext)));
 }
 
@@ -283,7 +332,12 @@ export async function render(library: Library, output: string, approved?: Approv
   library.assertReady();
   await checkDestination(output);
   const needsSpeech = scenes.some(s => !s.rest && !s.source);
-  if (needsSpeech && (!approved?.elevenKey.trim() || !approved.voices.length || (needsDirector(library.production) && !approved.send)))
+  const review = approved?.audioReview && reviewSession(approved.audioReview);
+  if (needsSpeech && state.held && (!review || library.heldScene === undefined))
+    throw new LocalError("Resume the same selection with --review-audio or reconcile the held recording first.");
+  if (needsSpeech && (!approved?.voices.length ||
+      (library.needsSynthesis(approved.audioReview?.retakeCharacters) && !approved.elevenKey.trim()) ||
+      (needsDirector(library.production) && !approved.send)))
     throw new LocalError("Review and approve this recording first.");
   if (approved && library.requiredVoices?.some(id => !approved.voices.some(v => v.voiceId === id)))
     throw new LocalError("An assigned voice is missing from the approved cast.");
@@ -298,15 +352,17 @@ export async function render(library: Library, output: string, approved?: Approv
   let connected = true;
   for (const scene of scenes.slice(clips.length)) {
     try {
-      const part = reusable.get(scene.first) ?? await createPart(library, scene, approved);
+      const part = reusable.get(scene.first) ?? await createPart(library, scene, approved, review);
       clips.push(part);
       if (take?.backup && archive) {
         delete state.pending;
-        if (!scene.source && !scene.rest) delete state.directed;
+        const finished = !scene.source && !scene.rest ? state.held : undefined;
+        if (!scene.source && !scene.rest) { delete state.directed; delete state.held; }
         // Commit the clip and its queue entry together before the first upload attempt.
         const voices = state.cast?.roles.map(({ roleId, voiceId }) => ({ roleId, voiceId })) ?? [];
         take.backup.pending.push({ index: clips.length - 1, first: book.offset + scene.first, voices });
         await persist();
+        await clearHeld(directory, finished);
         if (connected && !await flushBackup(archive, take, directory, persist)) {
           connected = false;
           approved?.onPending?.(take.backup.creation);
@@ -314,9 +370,9 @@ export async function render(library: Library, output: string, approved?: Approv
       }
       progress?.(clips.length);
     } catch (error) {
-      if ((error instanceof DirectorError && error.code === "rejected") ||
+      if (!state.held && ((error instanceof DirectorError && error.code === "rejected") ||
           error instanceof ChatGPTAuthError || (error instanceof PlanError && error.rejected) ||
-          (error instanceof SynthesisError && error.rejected)) {
+          (error instanceof SynthesisError && error.rejected))) {
         delete state.pending;
         await persist();
       }

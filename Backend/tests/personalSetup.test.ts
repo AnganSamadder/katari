@@ -272,3 +272,20 @@ it("allows verified additional languages for known Infinity voices without widen
   expect((await search("ja")).voices.map((v) => v.voiceId)).toEqual([known]);
   await expect(search("it")).rejects.toThrow(/suitable/);
 });
+
+it("requires explicit audio review and a bounded extra character allowance for a retake", () => {
+  for (const action of ["estimate", "check", "render"]) {
+    const args = [action, "test.epub", ...(action === "render" ? ["--output", "a.katariaudio"] : [])];
+    expect(parseCommand([...args, "--review-audio"])).toMatchObject({ reviewAudio: true, retakeCharacters: 0 });
+    expect(parseCommand([...args, "--review-audio", "--retake-characters", "750000"])).toMatchObject({
+      retakeCharacters: 750000,
+    });
+    for (const value of ["-1", "1.1", "NaN", "750001"]) {
+      expect(() => parseCommand([...args, "--review-audio", "--retake-characters", value])).toThrow();
+    }
+    expect(() => parseCommand([...args, "--retake-characters", "5"])).toThrow();
+  }
+  for (const action of ["approve", "prepare", "guide", "reconcile"]) {
+    expect(() => parseCommand([action, "test.epub", "--review-audio"])).toThrow();
+  }
+});

@@ -15,6 +15,18 @@ Use **Preview** to audition a cast before ordering the rest. It starts at the cu
 - From `Backend/`, run `npm ci`, `npm run check`, then `npm test`. The tests use isolated Convex state, stub provider responses and test signed-purchase handling without a live store. To run the backend locally, start `CONVEX_AGENT_MODE=anonymous npx convex dev` in a checkout with no linked deployment. Leave generation disabled.
 - Use the original [Paper Ferry auditions](../../Fixtures/narration/README.md) for a paid listening test. Each language has an original and a revision. Compare the cast, attribution, ruby readings, joins and Follow position. A silent test or a valid timeline cannot establish how it sounds.
 
+## Check new recordings before playback
+
+Listening is off by default. To run a pilot, set `KATARI_AUDIO_REVIEW=true` with a positive `KATARI_DAILY_SCENES` and confirm the operator's OpenAI API project can use [Astra audio input](https://developers.openai.com/api/docs/guides/audio-understanding). Use the same production controls below. A missing daily limit disables reviewed generation. The daily limit counts both first attempts and retakes. It does not cap dollars or the number of listening requests.
+
+A paid quote shows that OpenAI will receive the new audio and text. The reader approves once. The client returns the offered review version with the price. Refresh the quote if consent is missing or the configuration changes. Saved audio and silent breaks never require listening.
+
+Each new scene goes to three separate Astra requests with different listening priorities. They check words, pronunciations, timing, clarity, speaker identity and acting. Where a recent checked scene in this order has short, isolated turns, the listeners must match up to two of them by ear. An incorrect match, a defect or an uncertain rating blocks that candidate. Two listeners must also prefer it.
+
+If two listeners agree on a repair, Katari can adjust an uncommitted character's pitch and pace locally or request one new performance of the same words. It keeps the narrator, established voices, pronunciation choices and EPUB anchors. A second panel gets both takes at matched listening levels in different orders. Only a clear improvement that passes every check can replace the first take. The operator covers the extra calls. The reader pays once for each completed new passage.
+
+A failed comparison stops the order with `quality_hold`. Partial or malformed responses cannot approve audio. A provider interruption may report an unknown outcome. Verify usage before trying again. Previously completed passages remain available. Check a preview and the provider receipts before committing to a long selection.
+
 ## Enable a bounded pilot
 
 Use a separate Convex deployment for each store environment. Configure the backend from `Backend/` using the [Convex deployment workflow](https://docs.convex.dev/production/overview). Put secrets in Convex environment variables. Keep them out of the iOS app, source control and logs.

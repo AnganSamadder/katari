@@ -48,7 +48,7 @@ export const clip = z.strictObject({
   c.cuts.every((x, i) => x === null || (x <= c.starts[i] && (!i || x > c.starts[i-1]))));
 export type Clip = z.infer<typeof clip>;
 
-export async function readAudio(directory: string, part: Clip) {
+export async function readAudio(directory: string, part: Pick<Clip, "sha256" | "frames">) {
   const path = join(directory, part.sha256 + ".wav");
   const info = await lstat(path);
   if (info.isFile() && info.size === 44 + 2 * part.frames) {

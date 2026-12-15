@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerTimeoutMs } from "./config";
 import { delivery } from "./synthesis";
 
 type SourceSpan = { id: string; passageIndex: number; text: string };
@@ -70,7 +71,9 @@ const options = z.object({
 });
 export type Voice = z.infer<typeof voice>;
 export type Role = z.infer<typeof role>;
-export type Cast = z.infer<typeof castSchema>;
+export const voiceFit = z.strictObject({ roleId, preset: z.enum(["original", "clearer", "lighter", "springier", "grounded"]) });
+export type VoiceFit = z.infer<typeof voiceFit>;
+export type Cast = z.infer<typeof castSchema> & { fits?: VoiceFit[] };
 export type DirectorRequest = {
   model: ReturnType<typeof directorModel>;
   instructions: string;
@@ -128,7 +131,19 @@ function mergeCast(base: Cast, addition: Cast, code: Failure): Cast {
 // Reuse the director's role, alias and pronunciation rules when combining takes.
 export function compatibleCast(base: Cast, addition: Cast): Cast | undefined {
   try {
-    return mergeCast(base, addition, "invalid_input");
+    const result = mergeCast(base, addition, "invalid_input");
+    if (!base.fits && !addition.fits) return result;
+    const fits = new Map<string, VoiceFit>();
+    for (const cast of [base, addition]) {
+      // Legacy recordings used the original voice. Never interleave them
+      // with differently adjusted audio of the same role.
+      for (const fit of cast.fits ?? cast.roles.map(({ roleId }) => ({ roleId, preset: "original" as const }))) {
+        const earlier = fits.get(fit.roleId);
+        if (earlier && earlier.preset !== fit.preset) return undefined;
+        fits.set(fit.roleId, fit);
+      }
+    }
+    return { ...result, fits: [...fits.values()] };
   } catch (error) {
     if (error instanceof DirectorError) return undefined;
     throw error;
@@ -201,7 +216,7 @@ export function apiDirector(apiKey: string): DirectorTransport {
 export async function apiResponse(apiKey: string, body: object) {
   if (!apiKey.trim()) throw new DirectorError("invalid_input");
   const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(180_000),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(providerTimeoutMs),
     headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }).catch(() => { throw new DirectorError("unknown"); });

@@ -34,7 +34,7 @@ function direct(body: { input: string }) {
 }
 
 // Ten milliseconds per Unicode scalar, with a 100 ms silent splice between turns.
-function recording(inputs: { text: string; voice_id: string }[]) {
+function recording(inputs: { text: string; voice_id: string }[], signal = "\x10\x10") {
   const characters: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];
@@ -45,7 +45,7 @@ function recording(inputs: { text: string; voice_id: string }[]) {
     for (const character of text) {
       characters.push(character);
       starts.push(pcm.length / 48000);
-      pcm += "\x10\x10".repeat(240);
+      pcm += (i && signal !== "\x10\x10" ? "\x08\x08" : signal).repeat(240);
       ends.push(pcm.length / 48000);
     }
     return {
@@ -754,4 +754,256 @@ test("the operator sees managed paid and reused audio, never secrets or the orig
   await call("delete", { id: first.id });
   await expect(t.query(internal.archive.inspect, { id: first.id })).rejects.toThrow("access_denied");
   expect((await t.query(internal.archive.inspect, { id: again.id })).parts[0].file).toBe(master.parts[0].file);
+});
+
+// Exercise the public quote, approval and scheduled worker. The first three
+// calls assess the unedited voice. Round two interchanges its A/B labels.
+const clear = {
+  wording: "pass",
+  pronunciation: "pass",
+  clarity: "pass",
+  timing: "pass",
+  identity: "pass",
+  performance: "pass",
+};
+
+function enableListening(fault?: Partial<Record<keyof typeof clear, string>>, change?: string, rejectSecond = false) {
+  vi.stubEnv("KATARI_AUDIO_REVIEW", "true");
+  vi.stubEnv("KATARI_DAILY_SCENES", "12");
+  const heard: string[][] = [];
+  render.mockImplementationOnce(recording).mockImplementationOnce((inputs) => recording(inputs, "\x15\x15"));
+  provider.mockImplementation(async (url, options) => {
+    const input = JSON.parse(String(options?.body));
+    if (url === "https://api.elevenlabs.io/v1/text-to-dialogue/with-timestamps?output_format=pcm_24000")
+      return render(input.inputs);
+    if (url !== "https://api.openai.com/v1/responses") throw new Error("Unexpected provider");
+    if (typeof input.input === "string") return direct(input);
+    const content = input.input[0].content;
+    heard.push(content.slice(1).map((x: { audio_url: string }) => x.audio_url));
+    const bad = { ...clear, ...fault };
+    const { count, exampleCount } = JSON.parse(content[0].text);
+    const first = count === 1;
+    const reversed = heard.length % 3 === 2;
+    const correction = change ? [{ turn: 1, change }] : [];
+    const needsFix = fault && heard.length <= 3;
+    const response = first
+      ? {
+          prefer: needsFix ? "neither" : "A",
+          ratings: [needsFix ? bad : clear],
+          corrections: needsFix ? correction : [],
+        }
+      : rejectSecond
+        ? { prefer: "neither", ratings: [bad, bad], corrections: [] }
+        : { prefer: reversed ? "A" : "B", ratings: reversed ? [clear, bad] : [bad, clear], corrections: [] };
+    return Response.json({
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [
+            { type: "output_text", text: JSON.stringify({ ...response, ...(exampleCount && { matches: [[1]] }) }) },
+          ],
+        },
+      ],
+    });
+  });
+  return heard;
+}
+
+test("the reader consents to listening in the quote, then reuses the result offline from the providers", async () => {
+  await grant();
+  const heard = enableListening();
+  const { quote, order } = await prepare();
+  expect(quote).toMatchObject({ audioReview: "astra-v1", credits: price });
+  expect(await denied("start", order)).toBe("stale");
+  expect(provider).not.toHaveBeenCalled();
+  const start = { ...order, audioReview: "astra-v1" };
+  const job = await finish(await call("start", start));
+  expect(job).toMatchObject({ state: "ready", used: price });
+  expect(heard).toHaveLength(3);
+  expect(heard.every((row) => row.length === 1 && row[0].startsWith("data:audio/wav;base64,UklG"))).toBe(true);
+  expect(await call("start", start)).toMatchObject({ id: job.id });
+  const repeated = await prepare();
+  expect(repeated.quote).not.toHaveProperty("audioReview");
+  expect(repeated.quote.credits).toBe(0);
+  expect((await finish(await call("start", repeated.order))).used).toBe(0);
+  expect(heard).toHaveLength(3);
+  expect(render).toHaveBeenCalledTimes(1);
+});
+
+test("a failed hearing can get one independently reviewed retake, charged to the reader once", async () => {
+  await grant();
+  const heard = enableListening({ performance: "flat" }, "warm");
+  const { order } = await prepare();
+  const job = await finish(await call("start", { ...order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "ready", used: price });
+  expect(heard).toHaveLength(6);
+  expect(render).toHaveBeenCalledTimes(2);
+  const second = render.mock.calls[1][0];
+  expect(second[0]).toEqual({ voice_id: "n", text: "[warm] " + original[0] });
+  expect(await balance()).toBe(initial - price);
+  await audio(job.parts[0]);
+});
+
+test("a second failure delivers no bad audio and releases all undelivered credits", async () => {
+  await grant();
+  const heard = enableListening({ wording: "fail" }, undefined, true);
+  const { order } = await prepare();
+  const job = await finish(await call("start", { ...order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "failed", used: 0, error: "quality_hold", parts: [] });
+  expect(await balance()).toBe(initial);
+  expect(heard).toHaveLength(6);
+  expect(render).toHaveBeenCalledTimes(2);
+  expect((await prepare()).quote.credits).toBe(price);
+});
+
+test("retakes respect the same atomic daily limit as speech and disabled review invalidates the old quote", async () => {
+  await grant();
+  const heard = enableListening({ wording: "fail" });
+  vi.stubEnv("KATARI_DAILY_SCENES", "1");
+  const { order } = await prepare();
+  const checked = { ...order, audioReview: "astra-v1" };
+  vi.stubEnv("KATARI_AUDIO_REVIEW", undefined);
+  expect(await denied("start", checked)).toBe("stale");
+  vi.stubEnv("KATARI_AUDIO_REVIEW", "true");
+  const job = await finish(await call("start", checked));
+  expect(job).toMatchObject({ state: "failed", used: 0, error: "rate_limited", parts: [] });
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(3);
+  expect(await balance()).toBe(initial);
+});
+
+test("continuity uses only newly checked clips in this order, never a cached scene", async () => {
+  await grant();
+  const heard = enableListening();
+  const lines = [1, 2, 3].map(
+    (n) =>
+      "“Will you be ready to meet us at the mountain pass after the rain has stopped and the sun sets on day " +
+      n +
+      "?”",
+  );
+  const { order } = await prepare(lines.slice(0, 2), key, [0, 1]);
+  const book = await finish(await call("start", { ...order, audioReview: "astra-v1" }));
+  expect(book).toMatchObject({ state: "ready", completed: 2 });
+  expect(heard.map((r) => r.length)).toEqual([1, 1, 1, 2, 2, 2]);
+  expect(heard[3][1]).toBe(heard[0][0]);
+  const again = await prepare([lines[0], lines[2]], key, [0, 1]);
+  expect(again.quote.reused).toBe(1);
+  expect(await finish(await call("start", { ...again.order, audioReview: "astra-v1" }))).toMatchObject({
+    state: "ready",
+  });
+  expect(heard.slice(6).map((r) => r.length)).toEqual([1, 1, 1]);
+});
+
+test.each([1, 4])("stopping at listener %i cannot publish or initiate another take", async (during) => {
+  await grant();
+  const heard = enableListening({ performance: "flat" }, "warm");
+  const { order } = await prepare();
+  const job = await call("start", { ...order, audioReview: "astra-v1" });
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const result = provider(...args);
+    if (heard.length === during) await call("cancel", { id: job.id });
+    return result;
+  });
+  expect(await finish(job)).toMatchObject({ state: "cancelled", used: 0, parts: [] });
+  expect(render).toHaveBeenCalledTimes(during === 1 ? 1 : 2);
+  expect(await balance()).toBe(initial);
+});
+
+test("an unavailable listener cannot degrade into an unchecked recording or a second bill", async () => {
+  await grant();
+  const heard = enableListening();
+  const { order } = await prepare();
+  const job = await call("start", { ...order, audioReview: "astra-v1" });
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const result = provider(...args);
+    return heard.length === 2 ? new Response(null, { status: 503 }) : result;
+  });
+  expect(await finish(job)).toMatchObject({ state: "uncertain", used: 0, parts: [] });
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(3);
+  expect(await balance()).toBe(initial);
+});
+
+test("a newly fitted voice keeps its pace and voice ID through another order and free reuse", async () => {
+  await grant();
+  const heard = enableListening({ identity: "fail" }, "springier");
+  const a = "“We can race to the gate if you like.”";
+  const b = "“You know I always win.”";
+  const first = await prepare([a]);
+  const job = await finish(await call("start", { ...first.order, audioReview: "astra-v1" }));
+  expect(job).toMatchObject({ state: "ready", used: a.length });
+  expect(job.parts[0].frames).toBeLessThan(240 * a.length);
+  expect(heard).toHaveLength(6);
+  expect(render).toHaveBeenCalledTimes(1);
+  const next = await prepare([a, b], key, [0, 1]);
+  expect(next.quote.reused).toBe(1);
+  const book = await finish(await call("start", { ...next.order, audioReview: "astra-v1" }));
+  expect(book).toMatchObject({ state: "ready", used: b.length });
+  expect(heard).toHaveLength(9);
+  expect(render).toHaveBeenCalledTimes(2);
+  expect(render.mock.calls.map(([inputs]) => inputs[0].voice_id)).toEqual(["m", "m"]);
+  expect(book.parts[0].sha256).toBe(job.parts[0].sha256);
+  expect(book.parts[1].frames).toBe(Math.round((240 * b.length) / 1.128));
+  const stored = await t.run((ctx) => ctx.db.query("books").collect());
+  for (const row of stored) expect(row.cast?.fits).toContainEqual({ roleId: "mira", preset: "springier" });
+});
+
+test("disabling listening after speech was requested cannot publish the take or pay for a retry", async () => {
+  await grant();
+  const heard = enableListening({ performance: "flat" }, "warm");
+  const { order } = await prepare();
+  const job = await call("start", { ...order, audioReview: "astra-v1" });
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const result = await provider(...args);
+    if (heard.length) vi.stubEnv("KATARI_AUDIO_REVIEW", "false");
+    return result;
+  });
+  expect(await finish(job)).toMatchObject({ state: "failed", used: 0, parts: [] });
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(3);
+  expect(await balance()).toBe(initial);
+});
+
+test("an unchecked first appearance after a checked scene locks the original sound", async () => {
+  await grant();
+  const heard = enableListening();
+  const a = "A stranger climbed the stairs.";
+  const b = "“There is a letter for me.”";
+  const first = await prepare([a]);
+  expect(await finish(await call("start", { ...first.order, audioReview: "astra-v1" }))).toMatchObject({
+    state: "ready",
+  });
+  vi.stubEnv("KATARI_AUDIO_REVIEW", "false");
+  const second = await prepare([a, b], key, [0, 1]);
+  expect(second.quote.reused).toBe(1);
+  const next = await finish(await call("start", second.order));
+  expect(next).toMatchObject({ state: "ready", used: b.length });
+  const saved = await t.run((ctx) => ctx.db.get(next.id as Id<"books">));
+  expect(saved?.cast?.fits).toContainEqual({ roleId: "mira", preset: "original" });
+  expect(heard).toHaveLength(3);
+});
+
+test("does not start a billable retake when the worker cannot reserve time for its comparison", async () => {
+  await grant();
+  const heard = enableListening({ performance: "flat" }, "warm");
+  const { order } = await prepare();
+  const job = await call("start", { ...order, audioReview: "astra-v1" });
+  let delayed = false;
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const result = await provider(...args);
+    if (heard.length === 3 && !delayed) {
+      delayed = true;
+      vi.setSystemTime(Date.now() + 4 * 60_000);
+    }
+    return result;
+  });
+  const result = await finish(job);
+  expect(delayed).toBe(true);
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveLength(3);
+  expect(result).toMatchObject({ state: "failed", error: "quality_hold", used: 0, parts: [] });
+  expect(await balance()).toBe(initial);
 });
