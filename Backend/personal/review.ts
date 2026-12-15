@@ -45,7 +45,7 @@ Allow accent, approved pronunciations and normal reductions. Never use text alon
 Distinguish pronunciation and stress from performance. A correct word can still sound flat, miscast or overacted.
 Check conversational intent, listener, contrast, continuity under pressure, repetitive emphasis and interruptions.
 Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Unconfirmed hints are provisional.
-pronunciationOptions are unordered pronunciations of the same printed turn. Either can fit. Use them only for pronunciation. Judge wording against the printed turn.
+pronunciationOptions lists one or more possible readings of the same printed turn, in no particular order. Accept any that fit. Use them only for pronunciation. Judge wording against the printed turn.
 Use any reference only for intended sound and pronunciation. Never transfer a different script's attribution.
 If a detail cannot be heard, mark it uncertain. A clean take must pass on all criteria. Reject both when needed.
 Prefer a clear improvement only. Return exactly one rating per candidate in order. Never invent a second take.`;
@@ -164,8 +164,13 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
       // Compare whole spoken turns. A phrase can contain other pronunciations,
       // and speaker-specific counts may differ from whole-passage ordinals.
       const other = alternative?.[i].text;
+      const spoken = baseline[i].text;
       const options =
-        other !== undefined && other !== baseline[i].text ? [baseline[i].text, other].sort() : undefined;
+        other !== undefined && other !== spoken
+          ? [spoken, other].sort()
+          : (index.voice || s.matches.some((r) => r.occurrence)) && spoken !== source[i].text
+            ? [spoken]
+            : undefined;
       return {
         speaker: speakers.get(s.roleId),
         passage: s.passageIndex - start + 1,

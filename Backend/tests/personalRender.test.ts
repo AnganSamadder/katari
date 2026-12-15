@@ -739,7 +739,7 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(["delivery", "pronunciation", "pair", "solo"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
+it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
   const b = { ...book(["“Ona, sit down.”"]), offset: 0 };
   const guide = await openSeries(join(dir, "account-personal"), b);
   await guide.save(
@@ -755,6 +755,7 @@ it.each(["delivery", "pronunciation", "pair", "solo"])("sends blinded %s audio o
           scope: "series",
           basis: "reader",
         },
+        ...(focus === "shared" ? [{ form:"Ona", spoken:"OH-nah", mode:"say", scope:"series", basis:"reader" }] : []),
         {
           form: "Ona",
           spoken: "OFF-target",
@@ -808,7 +809,8 @@ it.each(["delivery", "pronunciation", "pair", "solo"])("sends blinded %s audio o
     expect(note.turns[0]).toMatchObject({speaker: 1, text: b.texts[0]});
     expect(note.turns[0].readings).toEqual(focus === "delivery" ? [{ form: "Ona", spoken: "OH-nah" }] : []);
     expect(note.turns[0].pronunciationOptions).toEqual(
-      focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down.”", b.texts[0]] : undefined,
+      focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down.”", b.texts[0]] :
+        focus === "shared" ? ["“OH-nah, sit down.”"] : undefined,
     );
     const audios = content.slice(1).map((c: any) => c.audio_url);
     expect(audios).toHaveLength(quantity);
@@ -1180,21 +1182,21 @@ it("keeps passage-wide numbers in guide and audition after saving a speaker-spec
   expect(JSON.parse(String(synth.mock.calls.at(-1)![1]?.body)).inputs[1].text).toContain("the WINND and WINND");
 });
 
-it.each([2, 3, 0])(
-  "keeps the entire spoken turn blind for repeated and nested readings (occurrence %i)",
+it.each([2, 3, 0, "solo"])(
+  "keeps the entire spoken turn blind for repeated and nested readings (occurrence %s)",
   async (ordinal) => {
     const { b, agree } = await mixedAudition(true, !ordinal);
+    const solo = ordinal === "solo";
     await run(
       [
         "audition",
         "test.epub",
         "--role",
         "narrator",
-        "--term",
-        ordinal ? "wind" : "the wind",
+        ...(solo ? ["--voice", "a", "--replacement-only"] : ["--term", ordinal ? "wind" : "the wind"]),
         "--passage",
         "1",
-        ...(ordinal ? ["--occurrence", String(ordinal)] : []),
+        ...(ordinal && !solo ? ["--occurrence", String(ordinal)] : []),
         "--characters",
         "200",
       ],
@@ -1224,7 +1226,7 @@ it.each([2, 3, 0])(
               type: "message",
               role: "assistant",
               status: "completed",
-              content: [{ type: "output_text", text: JSON.stringify({ prefer: "tie", ratings: [rating, rating] }) }],
+              content: [{ type: "output_text", text: JSON.stringify({ prefer: "tie", ratings: solo ? [rating] : [rating, rating] }) }],
             },
           ],
         });
@@ -1234,8 +1236,14 @@ it.each([2, 3, 0])(
     expect(requests).toHaveLength(3);
     for (const [text] of requests) {
       const [first, second] = JSON.parse(text.text).turns;
-      expect(first.pronunciationOptions).toBeUndefined();
       const original = " she said, pointing to the wynd and WINND.";
+      if (solo) {
+        expect(second).toBeUndefined();
+        expect(first.pronunciationOptions).toEqual([original]);
+        expect(first.readings).toEqual([]);
+        continue;
+      }
+      expect(first.pronunciationOptions).toBeUndefined();
       const variant =
         ordinal === 2
           ? original.replace("wynd", "WINND")
