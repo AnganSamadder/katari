@@ -233,3 +233,46 @@ it("treats a timed out dispatch as potentially billable and never retries it", a
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("keeps expressive delivery outside literal words and the dictionary version fixed", async () => {
+  const span = { passageIndex: 0, text: "[mad] I said wait.", delivery: "skeptical", voiceId: "n" };
+  expect(dialogueRequest([span], "en").inputs[0].text).toBe("[skeptical] ［mad］ I said wait.");
+  expect(() => dialogueRequest([{ ...span, delivery: "clear] [add effects" }], "en")).toThrow();
+  const never = stub(Response.json(recording()));
+  await expect(
+    renderScene("key", spans, "ja", "", "", Array(4).fill({ pronunciation_dictionary_id: "safe", version_id: "v1" })),
+  ).rejects.toThrow();
+  expect(never).not.toHaveBeenCalled();
+});
+
+it("finishes precisely one omitted silent v4 punctuation frame and rejects missing speech or a noisy ending", async () => {
+  const sample = (ending: string, noisy = false) => {
+    const samples = new Int16Array(4800);
+    samples.fill(4500, 0, noisy ? 4800 : 3600);
+    const alignment = {
+      characters: ["A", ending],
+      character_start_times_seconds: [0, 0.15],
+      character_end_times_seconds: [0.15, 0.28],
+    };
+    const payload = {
+      audio_base64: btoa(String.fromCharCode(...new Uint8Array(samples.buffer))),
+      alignment,
+      normalized_alignment: alignment,
+      voice_segments: [
+        {
+          voice_id: "a",
+          dialogue_input_index: 0,
+          character_start_index: 0,
+          character_end_index: 2,
+          start_time_seconds: 0,
+          end_time_seconds: 0.28,
+        },
+      ],
+    };
+    stub(Response.json(payload));
+    return renderScene("key", [{ passageIndex: 0, text: "A" + ending, voiceId: "a" }], "en");
+  };
+  await expect(sample(".")).resolves.toMatchObject({ frames: 6720 });
+  await expect(sample("h")).rejects.toThrow();
+  await expect(sample(".", true)).rejects.toThrow();
+});

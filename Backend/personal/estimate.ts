@@ -66,7 +66,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
     speech++;
     spans += directed.spans.length;
     const body = dialogueRequest(directed.spans, language, scene.previous, scene.next);
-    spoken += characterCount(body);
+    spoken += characterCount({ inputs: directed.spans });
     context += [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
     if (scene.cached) {
       tagged += characterCount(body);

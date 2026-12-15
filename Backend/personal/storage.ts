@@ -40,9 +40,9 @@ export async function save(file: string, contents: string | Uint8Array) {
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const clip = z.strictObject({
   sha256: digest, frames: z.int().min(1).max(4_999_978), starts: z.array(z.int().nonnegative()).min(1).max(32),
-  hashes: z.array(digest), cuts: z.array(z.int().nonnegative().nullable()), contextual: z.array(z.boolean()),
+  hashes: z.array(digest), performance: z.array(digest).optional(), cuts: z.array(z.int().nonnegative().nullable()), contextual: z.array(z.boolean()),
   previousHash: digest.optional(), nextHash: digest.optional(),
-}).refine(c => c.starts[0] === 0 && c.cuts[0] === 0 && c.hashes.length === c.starts.length &&
+}).refine(c => c.starts[0] === 0 && c.cuts[0] === 0 && c.hashes.length === c.starts.length && (!c.performance || c.performance.length === c.starts.length) &&
   c.contextual.length === c.starts.length && c.cuts.length === c.starts.length &&
   c.starts.every((x, i) => x < c.frames && (!i || x > c.starts[i-1])) &&
   c.cuts.every((x, i) => x === null || (x <= c.starts[i] && (!i || x > c.starts[i-1]))));

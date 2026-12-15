@@ -196,12 +196,16 @@ export async function restoreBackup(archive: Archive, take: Take, directory: str
     `Recovered the verified clips. Skipped ${damaged} damaged local files and ${missing} missing or mismatched backups.`);
 }
 
-export function startTake(archive: Archive, { book, scenes }: Production, takes: Take[]): Take {
+export function startTake(archive: Archive, { book, scenes, performance }: Production, takes: Take[]): Take {
   const { work, editionID, offset, language, model, title } = book;
   const signature = sha(JSON.stringify([work, editionID, offset, language, model, title, book.edges,
-    book.passages, scenes.map(s => s.count)]));
+    book.passages, scenes.map(s => s.count), ...(performance ? [performance.performance] : [])]));
   const partial = takes.find(t => matches(archive, t) && t.backup?.signature === signature &&
-    t.clips.length < scenes.length && t.clips.every((_, i) => scenes[i].source || scenes[i].rest));
+    t.clips.length < scenes.length && t.clips.every((part, i) => {
+      const scene = scenes[i];
+      return (scene.source || scene.rest) && part.hashes.length === scene.count && part.hashes.every((h, j) =>
+        book.passages[scene.first + j].hash === h && part.performance?.[j] === performance?.performance[scene.first + j]);
+    }));
   if (partial) return partial;
   const { origin, owner } = archive;
   const take: Take = { work, editionID, offset, clips: [], backup: {

@@ -11,11 +11,14 @@ import { SynthesisError } from "../convex/synthesis";
 import { archiveOrigin } from "./archive";
 import { importBook, LocalError, needsDirector } from "./book";
 import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
-import { approvalText, billingFor, describe, parseCommand, requireVoiceBalance, usage } from "./commands";
+import { approvalText, billingFor, describe, isSeriesAction, parseCommand, requireVoiceBalance, usage } from "./commands";
 import { measure } from "./estimate";
 import { connectDirector, listModels, PlanError } from "./inference";
 import { openLibrary, render, savedSelection, updateBackups } from "./render";
 import { exclusive, privateDirectory } from "./storage";
+import { openSeries } from "./series";
+import { workshop } from "./workshop";
+import { session as progress } from "./progress";
 import { checkRoster } from "./voices";
 
 const root = join(homedir(), "Library", "Application Support", "Katari Narration");
@@ -100,7 +103,16 @@ export async function run(args: string[], root: string, prompt = answer) {
     return;
   }
   const book = await importBook(cmd.path!, cmd);
-  const library = await openLibrary(directory, book);
+  const series = await openSeries(directory, book, cmd.series);
+  if (isSeriesAction(cmd.action)) return workshop(cmd, book, series, { profile: directory, key: () => key("ELEVENLABS_API_KEY"), billing, prompt });
+  const preparation = progress(series.directory, book.editionID);
+  const earlier = await preparation.hold();
+  if (earlier && cmd.action === "reconcile") {
+    console.log("An interrupted", earlier, "request might have counted. Check provider usage before retrying.");
+    if (await prompt("Type CHECKED to clear this hold without generating anything · ") === "CHECKED") await preparation.clear();
+    return;
+  }
+  const library = await openLibrary(directory, book, series);
   if (cmd.action === "archive-saved") {
     const saved = savedSelection(library);
     if (!saved.count) return console.log("No unqueued recordings for this edition. Use archive-retry for pending backups.");
@@ -121,10 +133,15 @@ export async function run(args: string[], root: string, prompt = answer) {
   }
   if (cmd.action === "estimate") {
     const quote = await measure(library.production, library.voices);
-    if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: library.pending }));
+    if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: earlier ?? library.pending, approved: series.score && series.approved }));
     console.log(describe(quote, cmd.billing));
+    if (series.score && !series.approved) console.log("Draft estimate. Review the cast before recording.");
     if (library.pending) console.log("Check usage before resuming the interrupted " + library.pending + " request.");
     return;
+  }
+  if (cmd.action === "render") {
+    if (earlier) throw new LocalError("Check provider usage, then run reconcile for this book.");
+    library.assertReady();
   }
   if (library.pending) throw new LocalError("Check provider usage, then run reconcile for this book.");
   const ready = library.production.scenes.every(s => s.source || s.rest);
@@ -150,7 +167,8 @@ export async function run(args: string[], root: string, prompt = answer) {
 
   requireVoiceBalance(remaining);
   console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
-  console.log("Katari sends the title, excerpts and voice styles to OpenAI and spoken text with context to ElevenLabs.");
+  if (send) console.log("Katari sends the title, excerpts and voice styles to OpenAI.");
+  console.log("Katari sends spoken text with context to ElevenLabs.");
   console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");
   console.log(`Katari backs up this entire selection, including reused clips and partial work, in Convex at ${origin}.`);
   console.log("Katari’s operator can access the audio, title, book and passage hashes, language, timing, model and cast IDs.");

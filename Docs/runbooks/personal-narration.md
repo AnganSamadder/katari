@@ -2,6 +2,8 @@
 
 Use an eligible ChatGPT plan or your own OpenAI API billing for casting and direction. ElevenLabs supplies the voices and bills separately. The Mac saves a recording you can import into Katari on iPhone. You pay the providers directly. New recordings include a [private backup in Convex](private-archive.md). The Mac can estimate and re-export saved audio offline.
 
+For recurring characters, invented vocabulary and short listening comparisons, use the [series direction workflow](series-direction.md) after setup. Prepare the first volume before recording so later books can reuse the same cast.
+
 ## Start offline
 
 On a Mac with Node.js 24, npm and Xcode, open the project in Xcode once and resolve its Swift packages. The Mac importer builds from the same EPUB code as the iPhone app and uses its pinned Readium ZIPFoundation revision. In Terminal, run these commands from the repository root. Replace the example path with your own unencrypted, reflowable EPUB.

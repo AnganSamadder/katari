@@ -36,7 +36,10 @@ function literal(text: string) {
   return text.replaceAll("[", "［").replaceAll("]", "］");
 }
 
-const deliveries = ["neutral", "calm", "warm", "urgent", "quiet", "loud"];
+export const delivery = z.enum(["neutral", "calm", "warm", "urgent", "quiet", "loud",
+  "skeptical", "playful", "surprised", "dry", "exasperated", "restrained", "anxious", "thoughtful",
+  "amused", "incredulous", "indignant", "awed", "disappointed", "sheepish", "firmly", "impatient"]);
+const deliveries: string[] = delivery.options;
 const pauses = ["none", "short", "long"];
 
 export function characterCount(request: { inputs: { text: string }[] }) {
@@ -48,6 +51,7 @@ export function dialogueRequest(
   language: string,
   previousText = "",
   futureText = "",
+  preserveCues = false,
 ) {
   const language_code = language.split("-")[0].toLowerCase();
   if (!/^[a-z]{2}$/.test(language_code) || !spans.length ||
@@ -66,6 +70,7 @@ export function dialogueRequest(
     return { voice_id: voiceId, text: prefix + literal(text) + suffix };
   });
   if (characterCount({ inputs }) > maxCharacters) {
+    if (preserveCues) throw new SynthesisError(true);
     inputs.forEach((input, i) => { input.text = literal(spans[i].text); });
     if (characterCount({ inputs }) > maxCharacters) throw new SynthesisError(true);
   }
@@ -156,6 +161,32 @@ function cutBefore(pcm: DataView, previous: Timing, next: Timing) {
   return right - left >= quiet ? Math.floor((left + right) / 2) : null;
 }
 
+// v4 can report one additional 80 ms tick solely for final punctuation
+// or a pause. Require both alignments and the actual tail to agree. Never
+// synthesize a missing voiced sample or shift a word to fit shorter audio.
+function finishSilence(data: z.infer<typeof responseSchema>, request: ReturnType<typeof dialogueRequest>,
+  bytes: Uint8Array<ArrayBuffer>) {
+  const last = data.voice_segments.at(-1)!;
+  const n = bytes.length / 2, end = frame(last.end_time_seconds);
+  if (end <= n) return bytes;
+  const suffix = request.inputs.at(-1)!.text.match(/(?: \[(?:short|long) pause\]|[.!?…。”’！？])$/u)?.[0];
+  const a = data.alignment;
+  if (n < 1200 || end - n !== 1920 || !suffix || last.dialogue_input_index !== request.inputs.length - 1 ||
+      JSON.stringify(a) !== JSON.stringify(data.normalized_alignment)) throw new SynthesisError(false);
+  const cut = a.characters.length - suffix.length;
+  const prefix = frame(a.character_end_times_seconds[cut-1]);
+  verify(cut > last.character_start_index && last.character_end_index === a.characters.length &&
+    a.characters.join("") === request.inputs.map(i => i.text).join("") &&
+    prefix === frame(a.character_start_times_seconds[cut]) && prefix <= n &&
+    (suffix.length === 1 ? prefix >= n - 6000 : prefix === n) &&
+    frame(a.character_end_times_seconds.at(-1)!) === end &&
+    data.voice_segments.slice(0,-1).every(s => frame(s.end_time_seconds) <= n) &&
+    !audible(new DataView(bytes.buffer), n - 1200, n));
+  const padded = new Uint8Array(end * 2);
+  padded.set(bytes);
+  return padded;
+}
+
 function verifyScene(
   data: z.infer<typeof responseSchema>,
   spans: readonly Span[],
@@ -163,8 +194,9 @@ function verifyScene(
 ) {
   const binary = atob(data.audio_base64);
   verify(binary.length > 0 && binary.length % 2 === 0 && !/^(RIFF|OggS|ID3|fLaC)/.test(binary));
-  const pcm = new Uint8Array(binary.length);
-  for (let i = 0; i < pcm.length; i++) pcm[i] = binary.charCodeAt(i);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  const pcm = finishSilence(data, request, bytes);
   const samples = new DataView(pcm.buffer);
   const frames = pcm.length / 2;
   const { characters, starts, ends } = checkAlignment(data.alignment, frames);
@@ -239,8 +271,13 @@ function verifyScene(
   const tail = timings[timings.length - 1].endFrame;
   verify(head <= sampleRate && frames - tail <= sampleRate &&
     !audible(samples, 0, head - sampleRate / 10) && !audible(samples, tail + sampleRate / 10, frames));
-  return { pcm, frames, timings };
+  return { pcm, frames, timings, segments };
 }
+
+const dictionaries = z.array(z.strictObject({
+  pronunciation_dictionary_id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+  version_id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+})).max(3);
 
 export async function renderScene(
   apiKey: string,
@@ -248,9 +285,14 @@ export async function renderScene(
   language: string,
   previousText?: string,
   futureText?: string,
+  locators?: z.infer<typeof dictionaries>,
 ) {
   if (!apiKey.trim()) throw new SynthesisError(true);
   const request = dialogueRequest(spans, language, previousText, futureText);
+  if (locators?.length) {
+    if (!dictionaries.safeParse(locators).success) throw new SynthesisError(true);
+    Object.assign(request, { pronunciation_dictionary_locators: locators });
+  }
   let requestId: string | null = null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 180_000);
