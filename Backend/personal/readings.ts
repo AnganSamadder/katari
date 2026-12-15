@@ -32,7 +32,7 @@ export const reading = z
     roleId: roleId.optional(),
     voiceId: voice.shape.voiceId.optional(),
     mode: z.enum(["suggest", "say", "keep", "check"]),
-    basis: z.enum(["reader", "audition", "source", "inferred", "book"]),
+    basis: z.enum(["reader", "audition", "recast", "source", "inferred", "book"]),
     source: z
       .url({ protocol: /^https$/ })
       .max(1024)
@@ -98,7 +98,10 @@ export function compileReadings(rules: Reading[], inspect = false) {
   const lookup = new Map<string, Reading[]>();
   function rank(r: Reading) {
     return (
+      // A recast's inactive name check outranks general book hints in the
+      // guide. Confirmed readings still control actual speech.
       (r.mode === "say" || r.mode === "keep" ? 128 : r.mode === "check" && r.at ? 100 : 0) +
+      (r.mode === "check" && r.voiceId && !r.at ? 32 : 0) +
       (r.scope === "once" ? 64 : r.scope === "book" ? 8 : 0) +
       (r.occurrence ? 16 : 0) +
       (r.roleId ? 2 : 0) +

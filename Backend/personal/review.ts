@@ -44,6 +44,8 @@ Fail wording for inserted, omitted, substituted, repeated or rearranged words, e
 Allow accent, approved pronunciations and normal reductions. Never use text alone to declare the words correct. Listen for lost first syllables, garbling, whispered exits and invented laughs.
 Distinguish pronunciation and stress from performance. A correct word can still sound flat, miscast or overacted.
 Check conversational intent, listener, contrast, continuity under pressure, repetitive emphasis and interruptions.
+Judge adjacent replies without relying on names. Check for unearned sighs or laughs, gaps that lose the cue and a swallowed landing.
+A spelling that helped another performer may sound forced here. Judge the sound in the full phrase.
 Speaker numbers match each turn to the acting notes. Readings apply only to their turn. Count occurrences from one within that turn. Unconfirmed hints are provisional.
 pronunciationOptions lists one or more possible readings of the same printed turn, in no particular order. Accept any that fit. Use them only for pronunciation. Judge wording against the printed turn.
 Use any reference only for intended sound and pronunciation. Never transfer a different script's attribution.
@@ -148,7 +150,9 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
   const active = index.replacementOnly && replacement ? replacement : project(book, score);
   const compare = index.rule && compileReadings([...score.rules, index.rule]);
   const inspect = compileReadings(
-    active.score.rules.filter((r) => r.mode === "say" || r.mode === "keep" || r.basis === "source"),
+    active.score.rules.filter(
+      (r) => r.mode === "say" || r.mode === "keep" || r.basis === "source" || r.basis === "recast",
+    ),
     true,
   );
   for (const { scene, paths, votes, audios } of jobs) {
@@ -190,6 +194,7 @@ export async function review(cmd: Command, book: Transcript, series: Series, acc
             {
               form: r.form,
               spoken: r.spoken,
+              alternative: r.mode === "say" ? undefined : r.alternative,
               occurrence: hits.length > 1 ? hits.findIndex((m) => m.index === start) + 1 || undefined : undefined,
               meaning: r.meaning,
               unconfirmed: r.mode !== "say" || undefined,

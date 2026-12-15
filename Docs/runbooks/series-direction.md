@@ -19,6 +19,23 @@ Katari uses author, language and EPUB series metadata or a volume title. If the 
 
 Preparation saves each finished section. If a request times out, check provider usage before running `"$voice" reconcile "$book"` and retrying. You can import a private version 1 direction file with `prepare "$book" --seed FILE`. The edition, model, passages, roles and voices must match. An import starts a draft and never replaces an existing guide.
 
+## Replace a retiring voice
+
+ElevenLabs [retires its Default voices on December 31, 2026](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices). Its Infinity voices have an indefinite notice period. A suggested replacement can sound different. Katari matches provider IDs, keeps old recordings playable and blocks new synthesis with known retiring IDs.
+
+To audition a new cast for an existing guide, use a fresh production name. These commands work offline.
+
+```bash
+production="Ferry English Infinity"
+"$voice" recast "$book" --series "$production"
+"$voice" guide "$book" --series "$production" --role narrator
+"$voice" audition "$book" --series "$production" --role narrator --characters 500 --json
+```
+
+If the original production was named, add `--from-series "Original name"` to `recast`. Use `--series "$production"` on **every** later command for the new cast, including `prepare` on sequels. The original guide, recordings and approvals stay in place. Recasting stops if the draft exists, a role lacks an exact published mapping or the change would collapse two distinct voices into one.
+
+The draft keeps speaker IDs, portrayals, cues and printed words. A changed voice loses its old tuning and selected take. Its pronunciation fixes become listening candidates. Unchanged speakers keep their settings. Review the new cast in context, especially adjoining replies and names said under pressure.
+
 ## Check names, invented words and delivery
 
 ```bash
@@ -34,16 +51,27 @@ Preparation saves each finished section. If a request times out, check provider 
 - **Audition** with `--json` is an offline quote. With `--check-only` it checks voice metadata and quota without sending book text. Add `--skip-quota` to check only voice metadata. Neither check proves that synthesis will succeed. Without these flags, Katari asks for a typed confirmation before contacting the speech endpoint. The cap covers 1–5,000 new input characters across the comparison, including cues. Voice rates and currency charges can vary. Check your provider spending controls.
 - For an exchange, omit the speaker and term. Use `--role ID --voice NEW_ID` to try a replacement on quiet and expressive lines when available. Use `--role ID --delivery skeptical` to compare delivery alone. Add `--passage N` to select an exact passage. For multiple meanings in one line, use the guide's `--role`, `--passage` and `--occurrence` with `--term`. The guide and `--occurrence` count from one across the original passage, including all speakers.
 
-Listen to the local WAVs. Compare first syllables, endings, stress, added words, acting and the distinction between adjacent speakers. If neither improves the result, keep the current version. A good alignment alone cannot prove the performance sounds right.
+Use the passage numbers in your guide. The following examples quote the cost of one connected scene and two separate readings of one character.
+
+```bash
+"$voice" audition "$book" --passage 22 --through 24 --characters 800 --json
+"$voice" audition "$book" --role aya --passage 23 --contrast 41 --characters 800 --json
+```
+
+A connected exchange can include up to 32 consecutive passages in one chapter, ten voices and 2,000 tagged characters. It must stay on one side of a silent break. For a contrast, choose a quiet line and a change of mind by the same speaker. Add `--voice NEW_ID` to compare both voices on those same words or `--delivery curious` to test a different performance.
+
+If the guide lists a second unconfirmed spelling, add `--alternative` to a term audition. Both comparisons use the same baseline and reuse verified local samples. Try a full name in a sentence and check other forms of each invented word. A source-language spelling can help without settling how the translation should sound.
+
+Listen to the local WAVs once for the exact words, including short articles, first syllables and endings. Aligned timestamps can still hide an added word. Listen again for stress, pace, signs of fatigue and whether you can tell who replies without seeing a name. Keep the previous take if there is no clear improvement.
 
 ```bash
 "$voice" pick "$book" --take B --apply once
 "$voice" guide "$book" --term nindle
 ```
 
-Choose the label you actually heard. For a pronunciation comparison, choose `once` (the selected passage or numbered occurrence), `book` or `series`. A pronunciation picked for a speaker stays with that voice. In a manual edit, `occurrence` counts uses in the original passage, or just that speaker’s uses if you specify `roleId`. Omit `--apply` when choosing a delivery or a replacement voice. A recast clears the old voice's tuning and workarounds. It keeps the role's portrayal. Katari verifies the chosen line against the proposed change before saving. [Retiring voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices) get a warning and a candidate to audition. The reader chooses any replacement.
+Choose the label you actually heard. For a pronunciation comparison, choose `once` (the selected passage or numbered occurrence), `book` or `series`. A pronunciation picked for a speaker stays with that voice. In a manual edit, `occurrence` counts uses in the original passage, or just that speaker’s uses if you specify `roleId`. Omit `--apply` when choosing a delivery or a replacement voice. Katari verifies the chosen line against the proposed change before saving.
 
-If the old voice has already disappeared, add `--replacement-only` to `audition --role ID --voice NEW_ID`. Katari isolates that speaker’s words from the passage and labels the proposed take A. Listen before using `pick --take A`. [Voice Library access through the API](https://elevenlabs.io/docs/overview/capabilities/voices) requires an eligible paid plan. Check availability with `--check-only` before buying additional credits.
+If the old voice is retiring or already unavailable, add `--replacement-only` to `audition --role ID --voice NEW_ID`. Katari isolates that speaker’s words from the passage and labels the proposed take A. Listen before using `pick --take A`. [Voice Library access through the API](https://elevenlabs.io/docs/overview/capabilities/voices) requires an eligible paid plan. Check availability with `--check-only` before buying additional credits.
 
 ### Optional listening review
 
@@ -86,7 +114,7 @@ Add `roleId` to narrow a rule to one speaker, and `voiceId` for a workaround spe
 "$voice" listen "$book" --passage 23
 ```
 
-Approval saves a revision locally. Rendering requires a separate confirmation for provider use and [private backup](private-archive.md) at the configured `KATARI_AUDIOBOOK_URL`. The operator can access that backup. A fully saved selection can be exported offline. **Listen** reopens the matching saved WAV, including any inseparable neighbors, and selects it for optional review. It makes no provider requests. On iPhone open the same EPUB and choose **Premium voice → From Mac → Import recording**.
+Approval saves a revision locally. For new Infinity roles without a selected sample, read the listed names and listen before typing the displayed `HEARD … APPROVE …` phrase. That confirmation records your judgment. It cannot verify listening on your behalf. Rendering requires a separate confirmation for provider use and [private backup](private-archive.md) at the configured `KATARI_AUDIOBOOK_URL`. The operator can access that backup. A fully saved selection can be exported offline. **Listen** reopens the matching saved WAV, including any inseparable neighbors, and selects it for optional review. It makes no provider requests. On iPhone open the same EPUB and choose **Premium voice → From Mac → Import recording**.
 
 For the next volume, run `guide` and `prepare` again. Older approved books keep their original decisions. Use `refresh` explicitly to bring newer series choices to an older edition. It preserves unrelated draft readings and shows conflicting choices before applying the approved series version. Review the new draft and estimate before approving. Keep the original exports while comparing versions.
 

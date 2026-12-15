@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { retirement } from "../retirements";
 import {
   castSchema,
   compatibleCast,
@@ -214,6 +215,17 @@ export async function directVolume(
     "This edition already has directions. Use the saved draft or choose a new production.",
   );
   const active = series.prior;
+  check(
+    !active.roles.some((r) => retirement(r.voiceId)),
+    "A returning voice is retiring. Use recast on its original volume first.",
+  );
+  const missing = active.roles.filter((role) => !roster.some((v) => v.voiceId === role.voiceId));
+  check(
+    !missing.length,
+    "Voices missing from this roster for " +
+      missing.map((r) => r.roleId).join(", ") +
+      ". Restore them or audition and approve a replacement in the previous volume.",
+  );
   const voices = [...new Map([...active.voices, ...roster].map((v) => [v.voiceId, v])).values()].slice(0, 64);
   check(active.roles.length <= 40 && active.voices.length <= 64, "Choose a smaller returning cast.");
   const { language, model, title, editionID, work } = book;

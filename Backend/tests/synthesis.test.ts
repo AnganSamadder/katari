@@ -276,3 +276,15 @@ it("finishes precisely one omitted silent v4 punctuation frame and rejects missi
   await expect(sample("h")).rejects.toThrow();
   await expect(sample(".", true)).rejects.toThrow();
 });
+
+it("directs changes of mind with bounded cues while leaving the printed tag literal", () => {
+  const text = "“[proud] まだ?”";
+  for (const delivery of ["confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]) {
+    const row = { passageIndex: 0, voiceId: "a", text, delivery };
+    const order = dialogueRequest([row], "ja", "", "", true);
+    expect(order.inputs).toEqual([{ voice_id: "a", text: "[" + delivery + "] “［proud］ まだ?”" }]);
+    expect(characterCount(order)).toBe([...text].length + delivery.length + 3);
+    expect(() => dialogueRequest([{ ...row, text: "a".repeat(1996) }], "ja", "", "", true)).toThrow(SynthesisError);
+    expect(() => dialogueRequest([{ ...row, delivery: delivery + "] [laughs" }], "ja")).toThrow(SynthesisError);
+  }
+});

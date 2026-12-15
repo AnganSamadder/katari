@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { retirement } from "../retirements";
 
 export type Span = {
   passageIndex: number;
@@ -38,7 +39,8 @@ function literal(text: string) {
 
 export const delivery = z.enum(["neutral", "calm", "warm", "urgent", "quiet", "loud",
   "skeptical", "playful", "surprised", "dry", "exasperated", "restrained", "anxious", "thoughtful",
-  "amused", "incredulous", "indignant", "awed", "disappointed", "sheepish", "firmly", "impatient"]);
+  "amused", "incredulous", "indignant", "awed", "disappointed", "sheepish", "firmly", "impatient",
+  "confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]);
 const deliveries: string[] = delivery.options;
 const pauses = ["none", "short", "long"];
 
@@ -287,7 +289,9 @@ export async function renderScene(
   futureText?: string,
   locators?: z.infer<typeof dictionaries>,
 ) {
-  if (!apiKey.trim()) throw new SynthesisError(true);
+  // Offline plans and finished recordings keep their old IDs. Never let the
+  // provider redirect an expiring ID to a different performer on a new take.
+  if (!apiKey.trim() || spans.some(s => retirement(s.voiceId))) throw new SynthesisError(true);
   const request = dialogueRequest(spans, language, previousText, futureText);
   if (locators?.length) {
     if (!dictionaries.safeParse(locators).success) throw new SynthesisError(true);
