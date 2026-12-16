@@ -95,7 +95,7 @@ export interface Recording {
   model: Transcript["model"];
   passageHashes: string[];
   parts: (Pick<Clip, "sha256" | "frames" | "starts"> & { first: number })[];
-  cast: { id: string; name: string; voice: string; voiceKey?: string }[];
+  cast: { id: string; name: string; voice: string; voiceKey?: string; aliases?: string[] }[];
 }
 
 export async function writeRecording(output: string, recording: Recording, read: (i: number) => Promise<Buffer>) {

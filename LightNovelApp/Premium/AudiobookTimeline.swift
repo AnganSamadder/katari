@@ -7,7 +7,6 @@ extension AudiobookLibrary {
         private(set) var segments: [Entry]
         private(set) var included = [Entry]()
         private(set) var cast: [AudiobookStatus.Role]
-        private var roleIDs = [String: String]()
         var primary: Entry { segments[0] }
         var id: String { primary.id }
         var files: [Entry] { segments + included }
@@ -34,9 +33,9 @@ extension AudiobookLibrary {
                   cast.contains(where: { $0.id == "narrator" }), roles.contains(where: { $0.id == "narrator" }) else { return false }
             // Use the same normalized identity check as the director. Keep
             // earlier display names even after a character gains a new alias.
-            var owners = roleIDs
-            for role in (segments.count == 1 ? cast + roles : roles) {
-                for name in [role.id, role.name] {
+            var owners = [String: String]()
+            for role in cast + roles {
+                for name in [role.id, role.name] + (role.aliases ?? []) {
                     let key = name.precomposedStringWithCompatibilityMapping.lowercased()
                     if let owner = owners[key], owner != role.id { return false }
                     owners[key] = role.id
@@ -52,43 +51,54 @@ extension AudiobookLibrary {
                         guard combined[index].voice == role.voice else { return false }
                         if let key = role.voiceKey { combined[index].voiceKey = key }
                     }
+                    var names = combined[index].aliases ?? []
+                    for name in [role.name] + (role.aliases ?? []) {
+                        if name != combined[index].name && name != role.id && !names.contains(name) { names.append(name) }
+                    }
+                    guard names.count <= 8 else { return false }
+                    if !names.isEmpty { combined[index].aliases = names }
                 } else {
                     combined.append(role)
                 }
             }
             guard combined.count <= 40 else { return false }
             segments.append(entry)
-            roleIDs = owners
             cast = combined
             return true
         }
 
-        // Every file connects two exact passage boundaries. Keep a path to
-        // each reachable end, since the longest opening can block a later join.
-        // At a tie a whole file beats several excerpts, then newer imports win.
+        // Try longer files first. A shorter opening or an older take can
+        // still be the only one that connects to the rest of the book.
         private static func longest(in files: [Entry], startingWith first: Entry) -> Self {
-            var best = Self(first)
-            var paths = [Int: Self]()
-            var start = first.offset
-            var prefix: Self?
-            for file in files {
-                if file.offset > best.range.upperBound { break }
-                if file.offset != start {
-                    start = file.offset
-                    // All files with this start are adjacent in the sorted list.
-                    prefix = paths.removeValue(forKey: start)
-                }
+            var choices = [Int: [Entry]]()
+            var reach = [Int: Int]()
+            for file in files.reversed() {
                 let end = file.offset + file.status.total
-                if paths[end] != nil { continue }
+                reach[file.offset] = max(reach[file.offset] ?? 0, reach[end] ?? end)
+                choices[file.offset, default: []].append(file)
+            }
+            var best = Self(first)
+            var pending: [(file: Entry, prefix: Self?)] = (choices[first.offset] ?? []).map { ($0, nil) }
+            var seen = [Int: Set<[AudiobookStatus.Role]>]()
+            // Bound backtracking over competing casts. If there are too many
+            // permutations, show the remaining files as separate recordings.
+            var remaining = files.count + 1_024
+            while remaining > 0, let (file, prefix) = pending.popLast() {
+                remaining -= 1
+                let end = file.offset + file.status.total
+                guard (reach[end] ?? end) > best.range.upperBound else { continue }
                 let candidate: Self
-                if file.offset == first.offset {
-                    candidate = Self(file)
-                } else {
-                    guard var joined = prefix, joined.append(file) else { continue }
+                if var joined = prefix {
+                    guard joined.append(file) else { continue }
                     candidate = joined
+                } else {
+                    candidate = Self(file)
                 }
-                paths[end] = candidate
                 if end > best.range.upperBound { best = candidate }
+                if end == reach[first.offset] { break }
+                // Equivalent casts allow exactly the same continuations.
+                guard seen[end, default: []].insert(candidate.cast).inserted else { continue }
+                for option in choices[end] ?? [] { pending.append((option, candidate)) }
             }
             return best
         }

@@ -17,7 +17,7 @@ const manifest = z.object({
   })).min(1).max(30_000),
   cast: z.array(z.object({
     id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), name: z.string().min(1).max(64), voice: z.string().min(1).max(200),
-    voiceKey: digest.optional(),
+    voiceKey: digest.optional(), aliases: z.array(z.string().min(1).max(64)).max(8).optional(),
   })).max(40),
 });
 
@@ -63,7 +63,7 @@ function addCast(cast: Recording["cast"], incoming: Recording["cast"], owners: M
   if (!incoming.some(role => role.id === "narrator"))
     throw new LocalError("A recording has no narrator to match against the other chapters.");
   for (const role of incoming) {
-    for (const name of [role.id, role.name]) {
+    for (const name of [role.id, role.name, ...(role.aliases ?? [])]) {
       const key = name.normalize("NFKC").toLowerCase();
       if (owners.has(key) && owners.get(key) !== role.id)
         throw new LocalError("The recordings assign the same character to different roles. Choose a matching cast.");
@@ -74,53 +74,74 @@ function addCast(cast: Recording["cast"], incoming: Recording["cast"], owners: M
     // Exports made before voice fingerprints only carry the voice description.
     else if (previous.voiceKey && role.voiceKey ? previous.voiceKey !== role.voiceKey : previous.voice !== role.voice)
       throw new LocalError("The recordings use different voices for the same role. Choose a matching cast.");
-    else previous.voiceKey ??= role.voiceKey;
+    else {
+      previous.voiceKey ??= role.voiceKey;
+      // Keep display names from the inputs. Joining the output again must
+      // enforce the very same character identities as a single combine.
+      const names = new Set([...(previous.aliases ?? []), role.name, ...(role.aliases ?? [])]);
+      names.delete(previous.name);
+      names.delete(previous.id);
+      if (names.size > 8) throw new LocalError("A role has too many alternate names for one recording.");
+      if (names.size) previous.aliases = [...names];
+    }
   }
   if (cast.length > 40) throw new LocalError("The combined cast exceeds the iPhone limit of 40 roles.");
 }
 
 type Source = { file: FileHandle; recording: Recording };
 
-// Each file connects two passage boundaries. Remember how to reach every
-// boundary, so a long excerpt cannot hide the only join to the next chapter.
+// Try the longest take first, but only retire an alternative after checking
+// the chapters that follow it. A newer audition may have a different cast.
 function wholeFiles(sources: Source[]) {
   if (!sources.length) throw damaged();
+  const end = sources.reduce((max, { recording: r }) => Math.max(max, r.offset + r.passageHashes.length), 0);
   const sorted = sources.sort((a, b) => a.recording.offset - b.recording.offset ||
     b.recording.passageHashes.length - a.recording.passageHashes.length);
   const start = sorted[0].recording.offset;
-  let end = start;
-  const paths = new Map<number, {
-    source: Source; cast: Recording["cast"]; owners: Map<string, string>;
-  }>();
+  // Index only exact joins that can reach the last passage without cutting audio.
+  const choices = new Map<number, Source[]>();
+  for (const source of sorted.reverse()) {
+    const { offset, passageHashes } = source.recording;
+    const next = offset + passageHashes.length;
+    if (next !== end && !choices.has(next)) continue;
+    const options = choices.get(offset) ?? [];
+    options.push(source);
+    choices.set(offset, options);
+  }
+
+  type Take = { chain: Source[]; cast: Recording["cast"]; owners: Map<string, string> };
+  const pending: { source: Source; prefix?: Take }[] = (choices.get(start) ?? []).map(source => ({ source }));
+  const seen = new Map<number, Set<string>>();
   let mismatch: LocalError | undefined;
-  for (const source of sorted) {
+  // Competing takes across many chapters can multiply exponentially. Allow
+  // every input plus bounded backtracking, as on iPhone.
+  let remaining = sources.length + 1_024;
+  while (pending.length) {
+    if (!remaining--) throw new LocalError("Too many competing takes. Choose one recording per chapter.");
+    const { source, prefix } = pending.pop()!;
     const { offset, passageHashes, model } = source.recording;
     const next = offset + passageHashes.length;
-    end = Math.max(end, next);
-    const prefix = paths.get(offset);
-    // A direct file already at this endpoint wins over a sequence of excerpts.
-    if (paths.has(next) || (!prefix && offset !== start)) continue;
     const cast = prefix?.cast.map(r => ({ ...r })) ?? [];
     const owners = new Map(prefix?.owners);
     try {
-      if (prefix && prefix.source.recording.model !== model)
+      if (prefix && prefix.chain[0].recording.model !== model)
         throw new LocalError("Choose recordings made with the same director model.");
       addCast(cast, source.recording.cast, owners);
-      paths.set(next, { source, cast, owners });
     } catch (error) {
       if (!(error instanceof LocalError)) throw error;
       mismatch ??= error;
+      continue;
     }
+    const take = { chain: [...(prefix?.chain ?? []), source], cast, owners };
+    if (next === end) return take;
+    const key = JSON.stringify([model, cast]);
+    const explored = seen.get(next) ?? new Set<string>();
+    if (explored.has(key)) continue;
+    explored.add(key);
+    seen.set(next, explored);
+    for (const option of choices.get(next) ?? []) pending.push({ source: option, prefix: take });
   }
-  const last = paths.get(end);
-  if (!last) throw mismatch ?? new LocalError("Choose consecutive chapters without gaps or partial overlaps. Katari won’t cut through a scene.");
-  const chain: Source[] = [];
-  let step: typeof last | undefined = last;
-  while (step) {
-    chain.push(step.source);
-    step = paths.get(step.source.recording.offset);
-  }
-  return { chain: chain.reverse(), cast: last.cast };
+  throw mismatch ?? new LocalError("Choose consecutive chapters without gaps or partial overlaps. Katari won’t cut through a scene.");
 }
 
 // Imported files never become paid render history. In particular, a portable

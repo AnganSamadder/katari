@@ -90,6 +90,34 @@ it("uses the shorter opening if only that exact join can complete the volume", a
   expect(chosen.parts).toHaveLength(1);
 });
 
+it("keeps alternative casts at the same endpoint until the next chapter can play", async () => {
+  const a = sha("A"), b = sha("B");
+  const opening = await source("opening", make(0, 2, a));
+  const audition = await source("audition", make(0, 2, b));
+  const middle = await source("middle", make(2, 2, a));
+  const longer = await source("longer", make(0, 4, b));
+  const end = await source("end", make(4, 2, a));
+  const paths = [longer, audition, opening, middle, end];
+  for (const [i, inputs] of [paths, [...paths].reverse(), paths.slice(1)].entries()) {
+    const result = await combine(book, inputs, join(dir, i + ".katariaudio"));
+    expect(result.cast[0].voiceKey).toBe(a);
+    expect(result.parts.map(p => p.first)).toEqual([0, 2, 4]);
+  }
+});
+
+it("bounds incompatible cast combinations and never publishes a partial book", async () => {
+  const paths = [await source("tail", make(5, 1, sha("incompatible")))];
+  for (let i = 0; i < 5; i++) {
+    for (let take = 0; take < 5; take++) {
+      const part = make(i, 1, sha("narrator"));
+      part.recording.cast.push({ id: "guest" + i, name: "Guest " + i, voice: "Take " + take });
+      paths.push(await source("chapter-" + i + "-" + take, part));
+    }
+  }
+  await expect(combine(book, paths, output)).rejects.toThrow("competing takes");
+  expect(await readdir(dir)).not.toContain("book.katariaudio");
+});
+
 it("rejects conflicting role IDs for the same normalized name, even after a display name change", async () => {
   const a = make(0, 2), b = make(2, 2), c = make(4, 2);
   a.recording.cast.push({ id: "guide", name: "Ferrywoman", voice: "Quiet" });
@@ -98,6 +126,9 @@ it("rejects conflicting role IDs for the same normalized name, even after a disp
   const paths = [await source("a", a), await source("b", b), await source("c", c)];
   await expect(combine(book, paths, output)).rejects.toThrow("role");
   await expect(combine(book, paths.slice(1), output)).rejects.toThrow("role");
+  const combined = join(dir, "chapters.katariaudio");
+  await combine(book, paths.slice(0, 2), combined);
+  await expect(combine(book, [combined, paths[2]], output)).rejects.toThrow("role");
   expect(await readdir(dir)).not.toContain("book.katariaudio");
 });
 
@@ -119,7 +150,7 @@ it("requires complete coverage, matching text and a consistent cast even across 
   expect(await readdir(dir)).not.toContain("book.katariaudio");
 });
 
-it.each(["checksum", "truncated", "trailing", "timing", "format", "offset", "fingerprint", "oversized"])(
+it.each(["checksum", "truncated", "trailing", "timing", "format", "offset", "fingerprint", "alias", "oversized"])(
   "rejects %s damage without publishing a partial file", async kind => {
     const first = await source("first", make(0, 3));
     const last = make(3, 3);
@@ -128,6 +159,7 @@ it.each(["checksum", "truncated", "trailing", "timing", "format", "offset", "fin
       last.recording.parts[0].sha256 = sha(last.audio);
     }
     if (kind === "fingerprint") last.recording.cast[0].voiceKey = "bad";
+    if (kind === "alias") last.recording.cast[0].aliases = ["a".repeat(65)];
     if (kind === "checksum") last.audio[48] ^= 1;
     if (kind === "timing") last.recording.parts[0].starts[1] = 0;
     if (kind === "offset") last.recording.parts[0].first++;

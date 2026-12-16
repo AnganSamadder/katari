@@ -598,6 +598,26 @@ struct MacRecordingImportTests {
         #expect(library.recordings(for: edition).first?.segments.map(\.status.total) == [5])
     }
 
+    @Test func aNewAuditionCannotBreakACompleteRecordingWithAMatchingCast() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        let a = digest(Data("A".utf8))
+        let b = digest(Data("B".utf8))
+        try await add(0..<2, to: library, book: edition, voiceKey: a)
+        try await add(2..<4, to: library, book: edition, voiceKey: a)
+        try await add(4..<5, to: library, book: edition, voiceKey: a)
+        for range in [0..<2, 0..<4] {
+            try await add(range, to: library, book: edition, voiceKey: b)
+            let entries = library.entries(for: edition)
+            for order in [entries, Array(entries.reversed())] {
+                let groups = AudiobookLibrary.Recording.group(order)
+                #expect(groups.map(\.range) == [0..<5])
+                #expect(groups.first?.segments.map(\.offset) == [0, 2, 4])
+                #expect(groups.first?.cast.first?.voiceKey == a)
+            }
+        }
+    }
+
     @Test func differentRoleIDsCannotClaimTheSameNormalizedCharacterName() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
@@ -608,6 +628,14 @@ struct MacRecordingImportTests {
         recast.cast?.append(.init(id: "lead", name: "ＧＵＩＤＥ", voice: "Low"))
         entries[0] = .init(status: recast, offset: 2)
         #expect(AudiobookLibrary.Recording.group(entries).map(\.range) == [0..<2, 2..<5])
+        // A combined file on the Mac can carry a later display name as an alias.
+        var first = entries[1].status
+        first.cast?[1] = .init(id: "guide", name: "Ferrywoman", voice: "Bright", aliases: ["Alice"])
+        recast.cast?[1] = .init(id: "lead", name: "ＡＬＩＣＥ", voice: "Low")
+        entries = [.init(status: first, offset: 0), .init(status: recast, offset: 2)]
+        #expect(AudiobookLibrary.Recording.group(entries).map(\.range) == [0..<2, 2..<5])
+        first.cast?[1].aliases = [String(repeating: "a", count: 65)]
+        #expect(throws: AudiobookServiceError.self) { try first.validate() }
     }
 
     @Test func gapsMismatchedCastsAndPartialOverlapsDoNotSpliceSpeech() async throws {
