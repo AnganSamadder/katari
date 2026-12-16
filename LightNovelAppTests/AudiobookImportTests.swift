@@ -343,6 +343,43 @@ struct MacRecordingImportTests {
         let active = try #require(reopened.selected(for: edition))
         #expect(active.id == previous.segment(at: 4)?.id)
         #expect(try await reopened.loader(active, edition: edition, api: nil)(4) != nil)
+
+        let overlap = try #require(library.recordings(for: edition).first?.primary)
+        #expect(await library.remove(.init(overlap), edition: edition, player: player))
+        #expect(library.selectedRecording(for: edition)?.range == 1..<5)
+        let timeline = try #require(player.audiobookTimeline)
+        #expect(timeline.passages == 1..<5)
+        #expect(player.position == 4)
+        #expect(player.seekAudiobook(toFrame: 0, in: timeline.id))
+        #expect(player.position == 1)
+    }
+
+    @Test func uncoveringAnAlternateTakeInAnotherGroupKeepsThePlayingFileSelected() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(1..<2, to: library, book: edition, voice: "Other")
+        try await add(2..<4, to: library, book: edition, voice: "Other")
+        try await add(0..<3, to: library, book: edition, voice: "Third")
+        try await add(2..<4, to: library, book: edition)
+        try await add(4..<5, to: library, book: edition)
+        let rows = library.recordings(for: edition)
+        try #require(rows.map(\.range) == [0..<3, 2..<5])
+        let selected = rows[1]
+        #expect(library.select(selected.primary, edition: edition))
+        let player = PlaybackCoordinator(edition: edition, position: 4, output: PlaybackTests.Output(), selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: AudiobookTimeline(selected, edition: edition),
+                                loader: library.loader(selected.primary, edition: edition, api: nil))
+        #expect(await library.remove(.init(rows[0].primary), edition: edition, player: player))
+        #expect(library.recordings(for: edition).map(\.range) == [1..<4, 4..<5])
+        #expect(player.audiobookTimeline?.passages == 4..<5)
+        #expect(player.position == 4)
+        #expect(AudiobookLibrary(directory: index, files: files).selected(for: edition)?.id == selected.segment(at: 4)?.id)
+        let last = try #require(library.selectedRecording(for: edition))
+        #expect(await library.remove(last, edition: edition, player: player))
+        #expect(!player.isUsingAudiobook)
+        #expect(library.selectedRecording(for: edition) == nil)
     }
 
     @Test func longerImportWinsInEitherOrderEvenAfterRelaunchAndKeepsTheOriginalFiles() async throws {
@@ -501,9 +538,8 @@ struct MacRecordingImportTests {
         player.seekAudiobook(toFrame: 0, in: oldClock.id)
         #expect(player.isPlaying && player.position == 2)
         #expect(output.clipStarts == [0.5, 1])
-        #expect(await library.remove(preview, edition: edition, position: player.position))
+        #expect(await library.remove(preview, edition: edition, player: player))
         let kept = try #require(library.selectedRecording(for: edition))
-        player.updateRecording(from: chapter, to: kept, loader: library.loader(kept.primary, edition: edition, api: nil))
         #expect(player.isPlaying && output.clipStarts.count == 2)
         output.clipFinished?(true)
         #expect(!player.isPlaying && player.position == 3)

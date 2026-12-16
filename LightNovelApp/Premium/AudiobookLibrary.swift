@@ -427,19 +427,39 @@ final class AudiobookLibrary {
         await remove(Recording(entry), edition: edition)
     }
 
-    @discardableResult func remove(_ recording: Recording, edition: Edition, position: Int? = nil) async -> Bool {
+    @discardableResult func remove(_ recording: Recording, edition: Edition,
+                                   player: PlaybackCoordinator? = nil) async -> Bool {
         let ids = Set(recording.files.map(\.id))
-        // The saved selection in an older library may be a now-covered file.
-        // Keep the playing segment when a listener removes another source.
-        let selected = selectedRecording(for: edition)
-        let playing = position.flatMap { selected?.segment(at: $0) } ?? selected?.primary
-        return await removeUnused { next in
-            next.jobs[edition.id]?.removeAll { ids.contains($0.id) }
-            if let id = next.selected[edition.id], let selected, selected.contains(id), selected.contains(recording.id) {
-                next.selected[edition.id] = playing.flatMap { ids.contains($0.id) ? nil : $0.id }
+        var previous: Recording?
+        let saved = await removeUnused { next in
+            // Removing a longer, overlapping take in another row can uncover
+            // a chapter here, or move the selected file to a different group.
+            previous = selectedRecording(for: edition)
+            if let previous, previous.primary.isImported && recording.primary.isImported {
+                let playing = player.flatMap { previous.segment(at: $0.position) }
+                if let playing {
+                    next.selected[edition.id] = ids.contains(playing.id) ? nil : playing.id
+                } else if let id = next.selected[edition.id], ids.contains(id) {
+                    next.selected[edition.id] = ids.contains(previous.id) ? nil : previous.id
+                }
+            } else if let id = next.selected[edition.id], ids.contains(id) {
+                next.selected[edition.id] = nil
             }
+            next.jobs[edition.id]?.removeAll { ids.contains($0.id) }
             next.downloads.subtract(ids.subtracting(next.ids))
         }
+        guard saved else { return false }
+        if recording.primary.isImported { importRevision = UUID() }
+        guard let player, player.isUsingAudiobook, let previous else { return true }
+        if previous.primary.isImported, recording.primary.isImported,
+           let current = selectedRecording(for: edition), current.primary.isImported {
+            player.updateRecording(from: previous, to: current,
+                                   loader: loader(current.primary, edition: edition, api: nil))
+        } else if previous.contains(recording.id) {
+            player.pause()
+            player.useDeviceNarration()
+        }
+        return true
     }
 
     @discardableResult func removeEdition(_ edition: Edition) async -> Bool {

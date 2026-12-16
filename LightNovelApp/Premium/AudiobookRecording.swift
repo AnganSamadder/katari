@@ -186,17 +186,8 @@ struct AudiobookRecording: View {
     private func remove(_ target: AudiobookLibrary.Recording) {
         run {
             if let api { try await api.delete(entry.id) }
-            let selected = library.selectedRecording(for: edition)
-            guard await library.remove(target, edition: edition, position: player?.position) else {
+            guard await library.remove(target, edition: edition, player: player) else {
                 throw CocoaError(.fileWriteUnknown)
-            }
-            guard let player, let selected, selected.contains(target.id) else { return }
-            if let remaining = library.selectedRecording(for: edition), remaining.primary.isImported {
-                player.updateRecording(from: selected, to: remaining,
-                                       loader: library.loader(remaining.primary, edition: edition, api: nil))
-            } else {
-                player.pause()
-                player.useDeviceNarration()
             }
         }
     }
