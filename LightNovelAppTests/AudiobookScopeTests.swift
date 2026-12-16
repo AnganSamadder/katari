@@ -24,6 +24,25 @@ struct AudiobookScopeTests {
         #expect(AudiobookScope.chapter.range(edition, at: 7) == nil)
     }
 
+    @Test func chapterScrubbingAndSelectionUsePublishedHeadingsAcrossSpineFiles() {
+        var book = edition
+        book.chapters = [.init(href: "one", title: "Chapter 1", firstPassage: 0),
+                         .init(href: "insert", title: "4", firstPassage: 2),
+                         .init(href: "two", title: "Chapter 2", firstPassage: 6)]
+        for i in 2..<6 {
+            book.passages[i].anchor.spineIndex = 1
+            book.passages[i].anchor.href = "insert"
+        }
+        #expect(book.spokenChapterEnd(at: 1) == 2)
+        #expect(AudiobookScope.chapter.range(book, at: 4) == 0..<6)
+        book.chapters[1].title = "A named subsection"
+        book.contentsStarts = [0, 6]
+        #expect(AudiobookScope.chapter.range(book, at: 1) == 0..<6)
+        #expect(AudiobookScope.chapter.range(book, at: 6) == 6..<7)
+        book.contentsStarts = []
+        #expect(AudiobookScope.chapter.range(book, at: 1) == 0..<2)
+    }
+
     @Test func testPreviewNeverCutsAnAnchorEvenIfItIsLong() {
         var book = edition
         book.passages[1].spokenText = String(repeating: "x", count: 1200)

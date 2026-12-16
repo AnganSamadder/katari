@@ -50,6 +50,9 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
     var passages: [Passage]
     var artwork: [ArtOccurrence]
     var renditionVersion: Int? = nil
+    /// One entry in the publisher's contents can span several spine documents.
+    /// Optional so existing shelves and their saved positions stay valid.
+    var contentsStarts: [Int]? = nil
 
     var needsRenditionUpdate: Bool { (renditionVersion ?? 0) < EPUBImporter.renditionVersion }
 

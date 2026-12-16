@@ -26,6 +26,7 @@ actor EPUBImporter {
 
         let timeline = EPUBTimeline(editionID: id)
         var chapters: [BookChapter] = []
+        var contentsStarts = [Int]()
         let targets = package.contents?.fragmentTargets() ?? [:]
         var fragments: [String: Set<Data>] = [:]
         var markupBytes = 0
@@ -41,6 +42,9 @@ actor EPUBImporter {
             let lang = root.attributes["xml:lang"] ?? root.attributes["lang"] ?? package.language
             let bodyLanguage = body.attributes["xml:lang"] ?? body.attributes["lang"] ?? lang
             if index < package.spine.count {
+                if package.titles[item.path] != nil, contentsStarts.last != timeline.passages.count {
+                    contentsStarts.append(timeline.passages.count)
+                }
                 chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
                 let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
                 let excludedIDs = package.frontMatterFragments[item.path] ?? []
@@ -71,7 +75,8 @@ actor EPUBImporter {
         for i in chapters.indices { chapters[i].firstPassage = min(chapters[i].firstPassage, timeline.passages.count - 1) }
         let edition = Edition(id: id, title: package.title, author: package.author, language: package.language,
                               chapters: chapters, passages: timeline.passages, artwork: timeline.artwork,
-                              renditionVersion: Self.renditionVersion)
+                              renditionVersion: Self.renditionVersion,
+                              contentsStarts: contentsStarts.filter { $0 < timeline.passages.count })
         let chapterHrefs = Dictionary(uniqueKeysWithValues: zip(package.spine.map(\.path), chapters.map(\.href)))
         let contents = package.contents?.renderedList(chapters: chapterHrefs, fragments: fragments) ?? ""
         try await finish(edition, rendition: rendition, contents: contents)

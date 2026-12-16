@@ -74,6 +74,16 @@ final class PlaybackCoordinator {
     }
 
     private var audiobookLoader: AudiobookLoader?
+    private(set) var audiobookTimeline: AudiobookTimeline?
+    private var pendingSeek: AudiobookTimeline.Target?
+    private var atRecordingEnd = false
+
+    var audiobookFrame: Int? {
+        guard !hasPreview else { return nil }
+        if atRecordingEnd, let timeline = audiobookTimeline { return timeline.frames }
+        let seconds = currentClip == nil ? pendingSeek?.secondsInClip : clipOffset
+        return audiobookTimeline?.frame(at: position, secondsInClip: seconds)
+    }
     private var audiobookTask: Task<Void, Never>?
     @ObservationIgnored var onDeselectAudiobook: (() -> Void)?
     var isUsingAudiobook: Bool { audiobookLoader != nil }
@@ -149,8 +159,9 @@ final class PlaybackCoordinator {
         }
         let library = AudiobookLibrary.shared
         onDeselectAudiobook = { library.deselect(edition) }
-        if let entry = library.selected(for: edition) {
-            restoreAudiobook(loader: library.loader(entry, edition: edition, api: AudiobookEnvironment.api))
+        if let recording = library.selectedRecording(for: edition) {
+            restoreAudiobook(timeline: AudiobookTimeline(recording, edition: edition),
+                              loader: library.loader(recording.primary, edition: edition, api: AudiobookEnvironment.api))
         }
     }
 
@@ -169,22 +180,55 @@ final class PlaybackCoordinator {
         }
     }
 
-    func restoreAudiobook(loader: @escaping AudiobookLoader) {
+    func restoreAudiobook(timeline: AudiobookTimeline? = nil, loader: @escaping AudiobookLoader) {
         if isPlaying || hasPreview { pause() }
         premiumChapter = nil
+        pendingSeek = nil
+        atRecordingEnd = false
+        defer { system?.publish() }
+        audiobookTimeline = timeline
         audiobookLoader = loader
         needsDeviceVoice = false
         message = nil
     }
 
-    func useAudiobook(loader: @escaping AudiobookLoader) {
-        restoreAudiobook(loader: loader)
+    func useAudiobook(timeline: AudiobookTimeline? = nil, loader: @escaping AudiobookLoader) {
+        restoreAudiobook(timeline: timeline, loader: loader)
         play()
+    }
+
+    func updateRecording(from previous: AudiobookLibrary.Recording, to current: AudiobookLibrary.Recording,
+                         loader: @escaping AudiobookLoader) {
+        guard isUsingAudiobook else { return }
+        audiobookLoader = loader
+        if previous.segments.map(\.id) == current.segments.map(\.id) { return }
+        let timeline = AudiobookTimeline(current, edition: edition)
+        let old = previous.segment(at: position)
+        let new = current.segment(at: position)
+        defer { system?.publish() }
+        audiobookTimeline = timeline
+        if atRecordingEnd, current.range.contains(position + 1) {
+            atRecordingEnd = false
+            _ = seek(to: position + 1)
+            return
+        }
+        if case .chapterEnd = sleepTimer { sleepAtChapterEnd() }
+        // Appending a chapter must not stop the current one. When an excerpt
+        // is superseded, its file clock is no longer valid for the next seek.
+        guard old?.id != new?.id else { return }
+        let resume = isPlaying
+        if resume { pause() }
+        pendingSeek = nil
+        premiumChapter = nil
+        if resume { play() }
     }
 
     private func deselectAudiobook() {
         guard isUsingAudiobook else { return }
         audiobookLoader = nil
+        audiobookTimeline = nil
+        pendingSeek = nil
+        atRecordingEnd = false
         onDeselectAudiobook?()
     }
 
@@ -223,6 +267,8 @@ final class PlaybackCoordinator {
         pause()
         premiumChapter = nil
         audiobookLoader = nil
+        audiobookTimeline = nil
+        pendingSeek = nil
     }
 
     func play() {
@@ -233,6 +279,7 @@ final class PlaybackCoordinator {
         if replacingPreview { stopOutput(deactivate: false) }
         if premiumChapter != nil || isUsingAudiobook {
             guard replacingPreview || activateOutput() else { return }
+            atRecordingEnd = false
             needsDeviceVoice = false
             message = nil
             isPlaying = true
@@ -281,6 +328,12 @@ final class PlaybackCoordinator {
                 return
             }
             (self.clipIndex, self.clipOffset) = start
+            if let seek = self.pendingSeek, seek.passage == position {
+                let clip = chapter.clips[start.0]
+                let end = clip.timings.first(where: { $0.passage > position })?.start ?? clip.duration
+                if seek.secondsInClip >= start.1, seek.secondsInClip < end { self.clipOffset = seek.secondsInClip }
+            }
+            self.pendingSeek = nil
             self.premiumChapter = chapter
             self.startClip(chapter)
         }
@@ -322,7 +375,7 @@ final class PlaybackCoordinator {
                 self.startClip(chapter)
             } else {
                 let next = last.passage + 1
-                if self.edition.passages.indices.contains(next) {
+                if self.edition.passages.indices.contains(next), self.audiobookTimeline?.passages.upperBound != next {
                     guard self.saveClipPosition(next, in: chapter) else { return }
                     if let loader = self.audiobookLoader, self.sleepTimer != .chapterEnd(next) {
                         self.premiumChapter = nil
@@ -337,7 +390,9 @@ final class PlaybackCoordinator {
                     self.pause()
                     self.premiumChapter = nil
                     self.clearSleep()
-                    self.message = "End of book"
+                    self.atRecordingEnd = self.audiobookTimeline != nil
+                    self.system?.publish()
+                    self.message = next == self.edition.passages.count ? "End of book" : "End of recording"
                 }
             }
         }
@@ -485,21 +540,45 @@ final class PlaybackCoordinator {
     }
 
     @discardableResult
-    func seek(to index: Int) -> Bool {
+    func seekAudiobook(toFrame frame: Int, in timelineID: UUID) -> Bool {
+        guard let timeline = audiobookTimeline, timeline.id == timelineID,
+              isUsingAudiobook, !hasPreview, !expireSleep() else { return false }
+        let target = timeline.target(at: frame)
+        if let clip = currentClip, clip.timings.contains(where: { $0.passage == target.passage }) {
+            seekClip(to: target.secondsInClip, in: clip.url)
+            return position == target.passage
+        }
+        return seek(to: target.passage, target: target)
+    }
+
+    @discardableResult
+    func seek(to index: Int) -> Bool { seek(to: index, target: nil) }
+
+    @discardableResult
+    private func seek(to index: Int, target: AudiobookTimeline.Target?) -> Bool {
         guard edition.passages.indices.contains(index) else { return false }
-        let resume = isPlaying && index != position
-        if index != position {
+        let reposition = index != position || target != nil
+        let resume = isPlaying && reposition
+        let previous = position
+        if reposition {
             pause()
-            guard commitPosition(index) else { return false }
+            if index != position, !commitPosition(index) { return false }
+            pendingSeek = target
+            atRecordingEnd = false
+            message = nil
             if let chapter = premiumChapter {
-                if let location = clipLocation(index, in: chapter) { (clipIndex, clipOffset) = location }
-                else { premiumChapter = nil }
+                if let location = clipLocation(index, in: chapter) {
+                    (clipIndex, clipOffset) = location
+                    if let target { clipOffset = target.secondsInClip }
+                    pendingSeek = nil
+                } else { premiumChapter = nil }
             }
         } else {
             if preview != nil { pause() }
             if message == Self.positionSaveFailure { message = nil }
         }
-        if case .chapterEnd = sleepTimer { clearSleep() }
+        if case .chapterEnd = sleepTimer,
+           target == nil || sleepBoundary(at: previous) != sleepBoundary(at: index) { clearSleep() }
         hasExplicitPausedSeek = !isPlaying && !resume
         if resume { play() }
         if !isPlaying { system?.publish() }
@@ -511,10 +590,13 @@ final class PlaybackCoordinator {
               let first = clip.timings.first, !expireSleep() else { return }
         let target = min(clip.duration.nextDown, max(first.start, seconds))
         let passage = clip.timings.last(where: { $0.start <= target })?.passage ?? first.passage
+        let previous = position
         if passage != position, !commitPosition(passage) {
             pause()
             return
         }
+        if case .chapterEnd = sleepTimer,
+           sleepBoundary(at: previous) != sleepBoundary(at: passage) { clearSleep() }
         clipOffset = target
         message = nil
         hasExplicitPausedSeek = !isPlaying
@@ -561,8 +643,12 @@ final class PlaybackCoordinator {
         }
     }
 
+    private func sleepBoundary(at passage: Int) -> Int? {
+        audiobookTimeline?.chapterEnd(at: passage) ?? edition.spokenChapterEnd(at: passage)
+    }
+
     func sleepAtChapterEnd() {
-        guard let end = edition.spokenChapterEnd(at: position) else { return }
+        guard let end = sleepBoundary(at: position) else { return }
         clearSleep()
         sleepTimer = .chapterEnd(end)
     }

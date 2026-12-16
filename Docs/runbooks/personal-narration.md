@@ -47,7 +47,23 @@ scripts/katari-voices render "$book" --output "$HOME/Downloads/Preview.katariaud
 
 Review the range, model, billing source and estimate. Press Return to cancel. Typing the exact approval phrase allows provider usage and private backup of the selection, including reused clips and partial work. Katari’s operator can access that backup. OpenAI receives the book title and selected excerpts for casting, then scenes with their context and voice choices. ElevenLabs receives spoken passages with delivery cues and nearby context. Each recording uses the EPUB’s spoken text, including ruby readings. The model assigns speakers without replacing that text.
 
-Save the file somewhere private in Files. On iPhone, import the **same EPUB**. In Listen or the reader open **Premium voice**, then **From Mac → Import recording**. In the Audiobook view, scroll to **From Mac**. Katari checks the edition, passage hashes, audio and timing before saving the recording for offline use. Keep the original file if you might remove the book or clear downloads.
+Save the file privately in Files. On iPhone, open the **same EPUB**, then **Premium voice → Import recording**. Katari checks the edition, passage hashes, audio and timing before saving the recording for offline use. Keep the original in Files if you might remove the book or clear downloads.
+
+## Add chapters to an existing recording
+
+In **Import recording**, select one or more chapter files. Katari plays consecutive files with matching voices as one audiobook, even if you imported them out of order. A complete chapter takes priority over shorter previews it covers. Expand **Imported files** to see which ones play or remove an individual copy from this device. A gap, a partial overlap, or a conflicting voice can leave separate recordings.
+
+Drag the slider to preview the text, then lift your finger to seek. Tap **Chapter** between the times to switch to **Passage** or **Book**. For a partial book, **Recording** covers all the available audio in that recording. The choice stays in effect until you change it.
+
+To record only the next chapter, estimate with `--scope chapter --from N`. Use its first passage number for `N`. Review the range before you render. Importing a file on iPhone does not add it to the online service or a new Mac’s recording history. The iPhone warns before approving a paid selection that overlaps an imported file.
+
+To make one portable file on the Mac from chapters you already have, run the following command. It works offline and uses no provider credits.
+
+```bash
+scripts/katari-voices combine "$book" Chapter1.katariaudio Chapter2.katariaudio --output Volume.katariaudio
+```
+
+Add more input files before `--output` as needed. Use the same EPUB, director model and cast. Katari copies whole audio parts with their original timing, skips covered excerpts and keeps the input files. It stops if filling a gap or resolving an overlap would require cutting a scene. Give the output a new filename. Keep the combined audio under 3 GB.
 
 ## Check new audio automatically
 

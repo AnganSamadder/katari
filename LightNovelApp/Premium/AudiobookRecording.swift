@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct AudiobookRecording: View {
-    let entry: AudiobookLibrary.Entry
+    let recording: AudiobookLibrary.Recording
+    private var entry: AudiobookLibrary.Entry { recording.primary }
     let edition: Edition
     let api: AudiobookAPI?
     let player: PlaybackCoordinator?
@@ -12,6 +13,7 @@ struct AudiobookRecording: View {
     @State private var operation: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var deleting = false
+    @State private var removingFile: AudiobookLibrary.Entry?
     private let library = AudiobookLibrary.shared
     private var status: AudiobookStatus { entry.status }
     private var previousOffer: Bool { status.contribution == "pending" || status.contribution == "published" }
@@ -19,7 +21,8 @@ struct AudiobookRecording: View {
 
     var body: some View {
         Section {
-            LabeledContent("Passages \(entry.offset + 1)–\(entry.offset + status.total)", value: label)
+            let end = entry.isImported ? recording.range.upperBound : entry.offset + status.total
+            LabeledContent("Passages \(entry.offset + 1)–\(end)", value: label)
                 .accessibilityIdentifier("audiobook.recording")
             if status.isActive {
                 ProgressView(value: Double(status.completed), total: Double(status.total)) {
@@ -72,10 +75,42 @@ struct AudiobookRecording: View {
             }
             if status.state == "ready" {
                 if !status.shared && !entry.isImported { downloadControls }
-                if let cast = status.cast, !cast.isEmpty, status.catalogUnavailable != true {
+                if !recording.cast.isEmpty, status.catalogUnavailable != true {
                     DisclosureGroup("Narrator and cast") {
-                        ForEach(cast) { role in
+                        ForEach(recording.cast) { role in
                             LabeledContent(role.name, value: role.voice)
+                        }
+                    }
+                }
+                if recording.files.count > 1 {
+                    DisclosureGroup("Imported files (\(recording.files.count))") {
+                        ForEach(recording.files) { file in
+                            let range = "Passages \(file.offset + 1)–\(file.offset + file.status.total)"
+                            HStack {
+                                LabeledContent(range, value: recording.included.contains(where: { $0.id == file.id }) ? "Covered" : "In use")
+                                Button {
+                                    removingFile = file
+                                } label: {
+                                    Image(systemName: "trash").frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Remove file for \(range)")
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("audiobook.files")
+                    .alert("Remove this file?", isPresented: Binding(get: { removingFile != nil },
+                                                                    set: { if !$0 { removingFile = nil } }),
+                           presenting: removingFile) { file in
+                        Button("Cancel", role: .cancel) {}
+                        Button("Remove", role: .destructive) { remove(.init(file)) }
+                    } message: { file in
+                        if recording.included.contains(where: { $0.id == file.id }) {
+                            Text("This removes the extra copy of passages \(file.offset + 1)–\(file.offset + file.status.total). The longer recording and the original in Files stay available.")
+                        } else {
+                            Text("Remove the file for passages \(file.offset + 1)–\(file.offset + file.status.total) from this device? Other imports and the original in Files stay available.")
                         }
                     }
                 }
@@ -113,17 +148,12 @@ struct AudiobookRecording: View {
                     .alert("Delete this recording?", isPresented: $deleting) {
                         Button("Cancel", role: .cancel) {}
                         Button("Delete", role: .destructive) {
-                            run {
-                                if let api { try await api.delete(entry.id) }
-                                if library.selected(for: edition)?.id == entry.id {
-                                    player?.pause()
-                                    player?.useDeviceNarration()
-                                }
-                                guard await library.remove(entry, edition: edition) else { throw CocoaError(.fileWriteUnknown) }
-                            }
+                            remove(recording)
                         }
                     } message: {
-                        if entry.isImported {
+                        if recording.files.count > 1 {
+                            Text("This removes all \(recording.files.count) imported files for this recording from the device. Your EPUB and the originals in Files stay where they are.")
+                        } else if entry.isImported {
                             Text("This removes the imported recording from this device. Your EPUB and the original file in Files stay where they are.")
                         } else {
                             Text(api == nil ? "This removes the local copy. Any server copy stays in your account." : "This stops any remaining work and deletes this recording from your account and its downloads from this device. Your EPUB stays on the Shelf.")
@@ -131,10 +161,12 @@ struct AudiobookRecording: View {
                     }
             }
         } header: {
-            Text(entry.isImported ? "Recording from Mac" : status.shared ? "Catalog recording" : "Your recording")
+            Text(entry.isImported ? "Imported audiobook" : status.shared ? "Catalog recording" : "Your recording")
         } footer: {
             if entry.isImported {
-                Text("If audio is missing, import the original .katariaudio file again.")
+                if !recording.included.isEmpty {
+                    Text("Covered files are kept on this device. Playback uses the longer recording.")
+                }
             } else if status.state == "ready" {
                 Text("Used \(status.used) credits. A vote shares the narrator choice for this book, without sharing the audio or text.")
             } else {
@@ -148,6 +180,24 @@ struct AudiobookRecording: View {
         .onDisappear { if progress != nil { operation?.cancel() } }
         if progress != nil {
             Button("Pause download") { operation?.cancel() }
+        }
+    }
+
+    private func remove(_ target: AudiobookLibrary.Recording) {
+        run {
+            if let api { try await api.delete(entry.id) }
+            let selected = library.selectedRecording(for: edition)
+            guard await library.remove(target, edition: edition, position: player?.position) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard let player, let selected, selected.contains(target.id) else { return }
+            if let remaining = library.selectedRecording(for: edition), remaining.primary.isImported {
+                player.updateRecording(from: selected, to: remaining,
+                                       loader: library.loader(remaining.primary, edition: edition, api: nil))
+            } else {
+                player.pause()
+                player.useDeviceNarration()
+            }
         }
     }
 
@@ -180,7 +230,13 @@ struct AudiobookRecording: View {
     }
 
     private var label: String {
-        if entry.isImported { return "Imported" }
+        if entry.isImported {
+            let frames = recording.segments.reduce(0) { total, segment in
+                total + segment.status.parts.reduce(0) { $0 + $1.frames }
+            }
+            let seconds = frames / AudiobookTimeline.rate
+            return Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3_600 ? .hourMinuteSecond : .minuteSecond))
+        }
         if status.catalogUnavailable == true { return hasPersonalAudio ? "Partly available" : "Unavailable" }
         switch status.state {
         case "ready": return downloaded ? "Saved offline" : "Ready"
