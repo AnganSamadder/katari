@@ -322,6 +322,29 @@ struct MacRecordingImportTests {
         #expect(FileManager.default.fileExists(atPath: first.path))
     }
 
+    @Test func aPartialOverlapKeepsTheSelectedFileUnderThePlayheadAfterRelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(1..<3, to: library, book: edition)
+        try await add(3..<5, to: library, book: edition)
+        let previous = try #require(library.recordings(for: edition).first)
+        #expect(library.select(previous.primary, edition: edition))
+        let player = PlaybackCoordinator(edition: edition, position: 4, output: PlaybackTests.Output(), selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: AudiobookTimeline(previous, edition: edition),
+                                loader: library.loader(previous.primary, edition: edition, api: nil))
+        try recordingData(0..<4, book: edition).write(to: source)
+        try await AudiobookScreen.importFiles([source], edition: edition, library: library, player: player) { _ in }
+        #expect(library.recordings(for: edition).map(\.range) == [0..<4, 3..<5])
+        #expect(player.audiobookTimeline?.passages == 3..<5)
+        #expect(player.position == 4)
+        let reopened = AudiobookLibrary(directory: index, files: files)
+        let active = try #require(reopened.selected(for: edition))
+        #expect(active.id == previous.segment(at: 4)?.id)
+        #expect(try await reopened.loader(active, edition: edition, api: nil)(4) != nil)
+    }
+
     @Test func longerImportWinsInEitherOrderEvenAfterRelaunchAndKeepsTheOriginalFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let files = AudiobookFiles(directory: downloads)
@@ -556,6 +579,35 @@ struct MacRecordingImportTests {
         #expect(!command.isEnabled)
         #expect(info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] == nil)
         #expect(system.perform(.position(0)) == .noSuchContent)
+    }
+
+    @Test func aShorterOpeningCanCompleteTheBookWhenALongerOneWouldBlockTheJoin() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition)
+        try await add(2..<5, to: library, book: edition)
+        try await add(0..<4, to: library, book: edition)
+        let files = library.entries(for: edition)
+        for order in [files, Array(files.reversed())] {
+            let groups = AudiobookLibrary.Recording.group(order)
+            #expect(groups.map(\.range) == [0..<5])
+            #expect(groups.first?.segments.map(\.offset) == [0, 2])
+            #expect(groups.first?.included.map(\.status.total) == [4])
+        }
+        try await add(0..<5, to: library, book: edition)
+        #expect(library.recordings(for: edition).first?.segments.map(\.status.total) == [5])
+    }
+
+    @Test func differentRoleIDsCannotClaimTheSameNormalizedCharacterName() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition, extraRole: true)
+        try await add(2..<5, to: library, book: edition)
+        var entries = library.entries(for: edition)
+        var recast = entries[0].status
+        recast.cast?.append(.init(id: "lead", name: "ＧＵＩＤＥ", voice: "Low"))
+        entries[0] = .init(status: recast, offset: 2)
+        #expect(AudiobookLibrary.Recording.group(entries).map(\.range) == [0..<2, 2..<5])
     }
 
     @Test func gapsMismatchedCastsAndPartialOverlapsDoNotSpliceSpeech() async throws {

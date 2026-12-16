@@ -215,7 +215,7 @@ final class AudiobookLibrary {
         try commit(next)
     }
 
-    func importRecording(_ source: URL, edition: Edition) async throws {
+    func importRecording(_ source: URL, edition: Edition, preserving passage: () -> Int? = { nil }) async throws {
         try Task.checkCancellation()
         guard readable else { throw CocoaError(.fileReadCorruptFile) }
         guard !removing, !importing else { throw CocoaError(.fileWriteUnknown) }
@@ -230,8 +230,13 @@ final class AudiobookLibrary {
         do {
             try Task.checkCancellation()
             guard !removing, revision == started else { throw CancellationError() }
-            // Publish the timeline and download together. Importing again repairs missing files.
+            // Pin the file under the playhead in the same commit. A partial
+            // overlap can split a group and leave its first file in another row.
             var next = index
+            if let position = passage(), let playing = selectedRecording(for: edition)?.segment(at: position),
+               playing.isImported {
+                next.selected[edition.id] = playing.id
+            }
             next.jobs[edition.id]?.removeAll { $0.id == entry.id }
             next.jobs[edition.id, default: []].insert(Reference(id: entry.id, offset: entry.offset), at: 0)
             next.downloads.insert(entry.id)

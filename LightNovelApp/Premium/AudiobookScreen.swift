@@ -51,7 +51,8 @@ struct AudiobookScreen: View {
                     estimate = nil
                     var started = 0
                     do {
-                        try await Self.importFiles(urls, edition: edition, library: library, player: player) { number in
+                        try await Self.importFiles(urls, edition: edition, library: library,
+                                                   player: player, position: position) { number in
                             started = number
                             importProgress = urls.count > 1 ? "Checking file \(number) of \(urls.count)" : "Checking and saving recording"
                         }
@@ -86,13 +87,13 @@ struct AudiobookScreen: View {
     // Verify each file separately so a failed or cancelled selection keeps the
     // completed chapters, including any that extended the current recording.
     static func importFiles(_ urls: [URL], edition: Edition, library: AudiobookLibrary,
-                            player: PlaybackCoordinator?, starting: (Int) -> Void) async throws {
+                            player: PlaybackCoordinator?, position: Int? = nil, starting: (Int) -> Void) async throws {
         for (index, url) in urls.enumerated() {
             starting(index + 1)
             let previous = library.selectedRecording(for: edition)
-            try await library.importRecording(url, edition: edition)
+            try await library.importRecording(url, edition: edition, preserving: { player?.position ?? position })
             if let player, player.isUsingAudiobook, let previous, previous.primary.isImported,
-               let current = library.selectedRecording(for: edition), current.contains(previous.id) {
+               let current = library.selectedRecording(for: edition), current.primary.isImported {
                 player.updateRecording(from: previous, to: current,
                                        loader: library.loader(current.primary, edition: edition, api: nil))
             }

@@ -59,10 +59,16 @@ async function readHeader(file: FileHandle, book: Transcript): Promise<Recording
   return data;
 }
 
-function addCast(cast: Recording["cast"], incoming: Recording["cast"]) {
+function addCast(cast: Recording["cast"], incoming: Recording["cast"], owners: Map<string, string>) {
   if (!incoming.some(role => role.id === "narrator"))
     throw new LocalError("A recording has no narrator to match against the other chapters.");
   for (const role of incoming) {
+    for (const name of [role.id, role.name]) {
+      const key = name.normalize("NFKC").toLowerCase();
+      if (owners.has(key) && owners.get(key) !== role.id)
+        throw new LocalError("The recordings assign the same character to different roles. Choose a matching cast.");
+      owners.set(key, role.id);
+    }
     const previous = cast.find(r => r.id === role.id);
     if (!previous) cast.push(role);
     // Exports made before voice fingerprints only carry the voice description.
@@ -73,11 +79,55 @@ function addCast(cast: Recording["cast"], incoming: Recording["cast"]) {
   if (cast.length > 40) throw new LocalError("The combined cast exceeds the iPhone limit of 40 roles.");
 }
 
+type Source = { file: FileHandle; recording: Recording };
+
+// Each file connects two passage boundaries. Remember how to reach every
+// boundary, so a long excerpt cannot hide the only join to the next chapter.
+function wholeFiles(sources: Source[]) {
+  if (!sources.length) throw damaged();
+  const sorted = sources.sort((a, b) => a.recording.offset - b.recording.offset ||
+    b.recording.passageHashes.length - a.recording.passageHashes.length);
+  const start = sorted[0].recording.offset;
+  let end = start;
+  const paths = new Map<number, {
+    source: Source; cast: Recording["cast"]; owners: Map<string, string>;
+  }>();
+  let mismatch: LocalError | undefined;
+  for (const source of sorted) {
+    const { offset, passageHashes, model } = source.recording;
+    const next = offset + passageHashes.length;
+    end = Math.max(end, next);
+    const prefix = paths.get(offset);
+    // A direct file already at this endpoint wins over a sequence of excerpts.
+    if (paths.has(next) || (!prefix && offset !== start)) continue;
+    const cast = prefix?.cast.map(r => ({ ...r })) ?? [];
+    const owners = new Map(prefix?.owners);
+    try {
+      if (prefix && prefix.source.recording.model !== model)
+        throw new LocalError("Choose recordings made with the same director model.");
+      addCast(cast, source.recording.cast, owners);
+      paths.set(next, { source, cast, owners });
+    } catch (error) {
+      if (!(error instanceof LocalError)) throw error;
+      mismatch ??= error;
+    }
+  }
+  const last = paths.get(end);
+  if (!last) throw mismatch ?? new LocalError("Choose consecutive chapters without gaps or partial overlaps. Katari won’t cut through a scene.");
+  const chain: Source[] = [];
+  let step: typeof last | undefined = last;
+  while (step) {
+    chain.push(step.source);
+    step = paths.get(step.source.recording.offset);
+  }
+  return { chain: chain.reverse(), cast: last.cast };
+}
+
 // Imported files never become paid render history. In particular, a portable
 // manifest cannot establish the pronunciation, retake or backup permissions of a take.
 export async function combine(book: Transcript, paths: string[], output: string) {
   await checkDestination(output);
-  const sources: { file: FileHandle; recording: Recording }[] = [];
+  const sources: Source[] = [];
   const files: FileHandle[] = [];
   try {
     for (const path of paths) {
@@ -85,29 +135,13 @@ export async function combine(book: Transcript, paths: string[], output: string)
       files.push(file);
       sources.push({ file, recording: await readHeader(file, book) });
     }
-    // Follow whole files at exact joins. An excerpt that straddles two
-    // consecutive chapters is already covered by them.
-    const byStart = new Map<number, (typeof sources)[number]>();
-    let start = Infinity, end = 0;
-    for (const source of sources) {
-      const { offset, passageHashes } = source.recording;
-      start = Math.min(start, offset);
-      end = Math.max(end, offset + passageHashes.length);
-      const earlier = byStart.get(offset);
-      if (!earlier || earlier.recording.passageHashes.length < passageHashes.length) byStart.set(offset, source);
-    }
-    const first = byStart.get(start)?.recording;
-    if (!first) throw damaged();
+    const { chain, cast } = wholeFiles(sources);
+    const first = chain[0].recording;
     const result: Recording = { editionID: book.editionID, offset: first.offset, model: first.model,
-      passageHashes: [], parts: [], cast: [] };
+      passageHashes: [], parts: [], cast };
     const audio: FileHandle[] = [];
-    while (result.offset + result.passageHashes.length < end) {
+    for (const { file, recording } of chain) {
       const start = result.passageHashes.length;
-      const next = byStart.get(result.offset + start);
-      if (!next) throw new LocalError("Choose consecutive chapters without gaps or partial overlaps. Katari won’t cut through a scene.");
-      const { file, recording } = next;
-      if (recording.model !== result.model) throw new LocalError("Choose recordings made with the same director model.");
-      addCast(result.cast, recording.cast);
       result.passageHashes.push(...recording.passageHashes);
       for (const part of recording.parts) {
         result.parts.push({ ...part, first: start + part.first });

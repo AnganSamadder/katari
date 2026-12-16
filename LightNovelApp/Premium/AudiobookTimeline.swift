@@ -7,6 +7,7 @@ extension AudiobookLibrary {
         private(set) var segments: [Entry]
         private(set) var included = [Entry]()
         private(set) var cast: [AudiobookStatus.Role]
+        private var roleIDs = [String: String]()
         var primary: Entry { segments[0] }
         var id: String { primary.id }
         var files: [Entry] { segments + included }
@@ -31,6 +32,16 @@ extension AudiobookLibrary {
         private mutating func append(_ entry: Entry) -> Bool {
             guard range.upperBound == entry.offset, let roles = entry.status.cast,
                   cast.contains(where: { $0.id == "narrator" }), roles.contains(where: { $0.id == "narrator" }) else { return false }
+            // Use the same normalized identity check as the director. Keep
+            // earlier display names even after a character gains a new alias.
+            var owners = roleIDs
+            for role in (segments.count == 1 ? cast + roles : roles) {
+                for name in [role.id, role.name] {
+                    let key = name.precomposedStringWithCompatibilityMapping.lowercased()
+                    if let owner = owners[key], owner != role.id { return false }
+                    owners[key] = role.id
+                }
+            }
             var combined = cast
             for role in roles {
                 if let index = combined.firstIndex(where: { $0.id == role.id }) {
@@ -47,30 +58,58 @@ extension AudiobookLibrary {
             }
             guard combined.count <= 40 else { return false }
             segments.append(entry)
+            roleIDs = owners
             cast = combined
             return true
         }
 
+        // Every file connects two exact passage boundaries. Keep a path to
+        // each reachable end, since the longest opening can block a later join.
+        // At a tie a whole file beats several excerpts, then newer imports win.
+        private static func longest(in files: [Entry], startingWith first: Entry) -> Self {
+            var best = Self(first)
+            var paths = [Int: Self]()
+            var start = first.offset
+            var prefix: Self?
+            for file in files {
+                if file.offset > best.range.upperBound { break }
+                if file.offset != start {
+                    start = file.offset
+                    // All files with this start are adjacent in the sorted list.
+                    prefix = paths.removeValue(forKey: start)
+                }
+                let end = file.offset + file.status.total
+                if paths[end] != nil { continue }
+                let candidate: Self
+                if file.offset == first.offset {
+                    candidate = Self(file)
+                } else {
+                    guard var joined = prefix, joined.append(file) else { continue }
+                    candidate = joined
+                }
+                paths[end] = candidate
+                if end > best.range.upperBound { best = candidate }
+            }
+            return best
+        }
+
         static func group(_ entries: [Entry]) -> [Self] {
-            // Same starting passage? Prefer the longest export, then the most
-            // recent import. Never join two scenes by cutting into a spoken word.
-            let imports = entries.filter(\.isImported).sorted {
+            var imports = entries.filter(\.isImported).sorted {
                 $0.offset == $1.offset ? $0.status.total > $1.status.total : $0.offset < $1.offset
             }
             var groups = [Self]()
-            for file in imports {
-                let range = file.offset..<(file.offset + file.status.total)
-                if let i = groups.indices.last(where: { groups[$0].range.upperBound == file.offset }),
-                   groups[i].append(file) {
-                    // An excerpt may have straddled this join.
-                    let covered = groups.indices.filter { $0 != i && groups[i].range.contains(groups[$0].range) }
-                    for j in covered { groups[i].included += groups[j].files }
-                    for j in covered.reversed() { groups.remove(at: j) }
-                } else if let i = groups.firstIndex(where: { $0.range.contains(range) }) {
-                    groups[i].included.append(file)
-                } else {
-                    groups.append(Self(file))
+            while let first = imports.first {
+                var recording = longest(in: imports, startingWith: first)
+                let chosen = Set(recording.segments.map(\.id))
+                let end = recording.range.upperBound
+                // This also covers an excerpt that straddles a chapter join.
+                imports.removeAll { file in
+                    if chosen.contains(file.id) { return true }
+                    guard file.offset + file.status.total <= end else { return false }
+                    recording.included.append(file)
+                    return true
                 }
+                groups.append(recording)
             }
             // Leave server jobs and their individual grants, receipts and controls alone.
             var result = entries.filter { !$0.isImported }.map(Self.init)

@@ -77,6 +77,30 @@ it("combines in book order, skips nested and straddling excerpts and never promp
   expect(await readFile(output)).toEqual(data);
 });
 
+it("uses the shorter opening if only that exact join can complete the volume", async () => {
+  const head = make(0, 2), tail = make(2, 4);
+  const longer = await source("longer", make(0, 4));
+  const paths = [longer, await source("tail", tail), await source("head", head)];
+  const result = await combine(book, paths, output);
+  expect(result.parts.map(p => p.first)).toEqual([0, 2]);
+  const data = await readFile(output);
+  expect(data.subarray(17 + data.readUInt32LE(13))).toEqual(Buffer.concat([head.audio, tail.audio]));
+  const full = await source("full", make(0, 6));
+  const chosen = await combine(book, [...paths, full], join(dir, "copy.katariaudio"));
+  expect(chosen.parts).toHaveLength(1);
+});
+
+it("rejects conflicting role IDs for the same normalized name, even after a display name change", async () => {
+  const a = make(0, 2), b = make(2, 2), c = make(4, 2);
+  a.recording.cast.push({ id: "guide", name: "Ferrywoman", voice: "Quiet" });
+  b.recording.cast.push({ id: "guide", name: "Alice", voice: "Quiet" });
+  c.recording.cast.push({ id: "lead", name: "ＡＬＩＣＥ", voice: "Bright" });
+  const paths = [await source("a", a), await source("b", b), await source("c", c)];
+  await expect(combine(book, paths, output)).rejects.toThrow("role");
+  await expect(combine(book, paths.slice(1), output)).rejects.toThrow("role");
+  expect(await readdir(dir)).not.toContain("book.katariaudio");
+});
+
 it("requires complete coverage, matching text and a consistent cast even across legacy files", async () => {
   const first = await source("head", make(0, 2, sha("first")));
   const next = await source("next", make(2, 1));
