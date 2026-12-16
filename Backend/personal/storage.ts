@@ -70,24 +70,38 @@ export async function checkDestination(output: string) {
 }
 
 export async function exportRecording(directory: string, output: string, book: Transcript, clips: Clip[], cast: Cast, voices: Voice[]) {
-  let first = 0, size = 0;
+  let first = 0;
   const parts = clips.map(({ sha256, frames, starts, hashes }) => {
     if (!hashes.every((hash, i) => book.passages[first + i]?.hash === hash))
       throw new LocalError("The recording does not match the book.");
     const part = { sha256, frames, first, starts };
     first += starts.length;
-    size += 44 + frames * 2;
     return part;
   });
-  if (first !== book.passages.length || size > 3_000_000_000)
-    throw new LocalError("Export a shorter selection. The iPhone accepts up to 3 GB of offline audio.");
-  const header = Buffer.from(JSON.stringify({
+  if (first !== book.passages.length) throw new LocalError("The recording does not match the book.");
+  await writeRecording(output, {
     editionID: book.editionID, offset: book.offset, model: book.model, passageHashes: book.passages.map(p => p.hash), parts,
     cast: cast.roles.map(role => ({
       id: role.roleId, name: role.roleId === "narrator" ? "Narrator" : role.aliases[0] ?? role.roleId,
       voice: voices.find(v => v.voiceId === role.voiceId)?.style ?? role.voiceId,
+      voiceKey: sha("katari-voice-v1\n" + role.voiceId),
     })),
-  }));
+  }, i => readAudio(directory, clips[i]));
+}
+
+export interface Recording {
+  editionID: string;
+  offset: number;
+  model: Transcript["model"];
+  passageHashes: string[];
+  parts: (Pick<Clip, "sha256" | "frames" | "starts"> & { first: number })[];
+  cast: { id: string; name: string; voice: string; voiceKey?: string }[];
+}
+
+export async function writeRecording(output: string, recording: Recording, read: (i: number) => Promise<Buffer>) {
+  const size = recording.parts.reduce((sum, part) => sum + 44 + 2 * part.frames, 0);
+  if (size > 3_000_000_000) throw new LocalError("Export a shorter selection. The iPhone accepts up to 3 GB of offline audio.");
+  const header = Buffer.from(JSON.stringify(recording));
   if (header.length > 4 * 1024 * 1024) throw new LocalError("Export a shorter selection.");
   const length = Buffer.alloc(4);
   length.writeUInt32LE(header.length);
@@ -95,7 +109,7 @@ export async function exportRecording(directory: string, output: string, book: T
   const file = await open(temporary, "wx", 0o600);
   try {
     await file.writeFile(Buffer.concat([Buffer.from("KatariAudio1\n"), length, header]));
-    for (const part of clips) await file.writeFile(await readAudio(directory, part));
+    for (let i = 0; i < recording.parts.length; i++) await file.writeFile(await read(i));
     await file.sync();
     await copyFile(temporary, output, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   } finally {
