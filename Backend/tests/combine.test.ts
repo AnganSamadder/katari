@@ -8,7 +8,7 @@ import * as books from "../personal/book";
 import { run } from "../personal/cli";
 import { combine } from "../personal/combine";
 import { parseCommand } from "../personal/commands";
-import { writeRecording, type Recording } from "../personal/storage";
+import { exportRecording, writeRecording, type Recording } from "../personal/storage";
 
 const { sha } = books;
 const texts = ["Boards creaked.", "A bell rang.", "“Ready?”", "Oars dipped.", "“On we go.”", "The fog lifted."];
@@ -103,6 +103,34 @@ it("keeps alternative casts at the same endpoint until the next chapter can play
     expect(result.cast[0].voiceKey).toBe(a);
     expect(result.parts.map(p => p.first)).toEqual([0, 2, 4]);
   }
+});
+
+it("preserves secondary character and narrator names from fresh chapter exports", async () => {
+  const paths = [];
+  for (const offset of [0, 3]) {
+    const { recording, audio } = make(offset, 3);
+    const part = recording.parts[0];
+    await writeFile(join(dir, part.sha256 + ".wav"), audio);
+    const path = join(dir, "chapter-" + offset + ".katariaudio");
+    const chapter = { ...book, offset, chapters: [0], passages: book.passages.slice(offset, offset + 3),
+      texts: texts.slice(offset, offset + 3) };
+    await exportRecording(dir, path, chapter, [{
+      ...part, hashes: recording.passageHashes, cuts: part.starts, contextual: [false, false, false],
+    }], { roles: [
+      { roleId: "narrator", voiceId: "v0", aliases: ["Storyteller"], description: "Warm" },
+      offset === 0
+        ? { roleId: "guide", voiceId: "v1", aliases: ["Ferrywoman", "Alice"], description: "Quiet" }
+        : { roleId: "lead", voiceId: "v2", aliases: ["ＡＬＩＣＥ"], description: "Bright" },
+    ], pronunciations: [] }, []);
+    paths.push(path);
+  }
+  const data = await readFile(paths[0]);
+  const header = JSON.parse(data.subarray(17, 17 + data.readUInt32LE(13)).toString());
+  expect(header.cast).toMatchObject([
+    { name: "Narrator", aliases: ["Storyteller"] }, { name: "Ferrywoman", aliases: ["Alice"] },
+  ]);
+  await expect(combine(book, paths, output)).rejects.toThrow("role");
+  expect(await readdir(dir)).not.toContain("book.katariaudio");
 });
 
 it("bounds incompatible cast combinations and never publishes a partial book", async () => {

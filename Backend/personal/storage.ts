@@ -81,11 +81,16 @@ export async function exportRecording(directory: string, output: string, book: T
   if (first !== book.passages.length) throw new LocalError("The recording does not match the book.");
   await writeRecording(output, {
     editionID: book.editionID, offset: book.offset, model: book.model, passageHashes: book.passages.map(p => p.hash), parts,
-    cast: cast.roles.map(role => ({
-      id: role.roleId, name: role.roleId === "narrator" ? "Narrator" : role.aliases[0] ?? role.roleId,
-      voice: voices.find(v => v.voiceId === role.voiceId)?.style ?? role.voiceId,
-      voiceKey: sha("katari-voice-v1\n" + role.voiceId),
-    })),
+    cast: cast.roles.map(role => {
+      const name = role.roleId === "narrator" ? "Narrator" : role.aliases[0] ?? role.roleId;
+      const aliases = [...new Set(role.aliases)].filter(alias => alias !== name && alias !== role.roleId);
+      return {
+        id: role.roleId, name,
+        voice: voices.find(v => v.voiceId === role.voiceId)?.style ?? role.voiceId,
+        voiceKey: sha("katari-voice-v1\n" + role.voiceId),
+        aliases: aliases.length ? aliases : undefined,
+      };
+    }),
   }, i => readAudio(directory, clips[i]));
 }
 
