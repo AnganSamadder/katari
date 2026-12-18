@@ -5,4 +5,10 @@ DerivedData/
 *.katariaudio.*.tmp
 xcuserdata/
 Config/Local.xcconfig
+apps/ios/Config/Local.xcconfig
 .DS_Store
+node_modules/
+.env*
+.build/
+.swiftpm/
+.convex/

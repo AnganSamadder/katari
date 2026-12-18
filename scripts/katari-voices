@@ -5,12 +5,20 @@ ulimit -c 0
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # Use the same explicitly configured service as the iPhone. Read just the
 # origin, never source the settings file or load a Convex deployment key.
-if [[ -z "${KATARI_AUDIOBOOK_URL+x}" && -r "$root/Config/Local.xcconfig" ]]; then
-    KATARI_AUDIOBOOK_URL="$(sed -nE 's|^[[:space:]]*KATARI_AUDIOBOOK_URL[[:space:]]*=[[:space:]]*https:/\$\(\)/([A-Za-z0-9.:-]+)/?[[:space:]]*$|https://\1|p' "$root/Config/Local.xcconfig")"
-    export KATARI_AUDIOBOOK_URL
+if [[ -z "${KATARI_AUDIOBOOK_URL+x}" ]]; then
+    for config in "$root/apps/ios/Config/Local.xcconfig" "$root/Config/Local.xcconfig"; do
+        [[ -r "$config" ]] || continue
+        grep -Eq '^[[:space:]]*KATARI_AUDIOBOOK_URL([^[:alnum:]_]|$)' "$config" || continue
+        KATARI_AUDIOBOOK_URL="$(sed -nE 's|^[[:space:]]*KATARI_AUDIOBOOK_URL[[:space:]]*=[[:space:]]*https:/\$\(\)/([A-Za-z0-9.:-]+)/?[[:space:]]*$|https://\1|p' "$config")"
+        export KATARI_AUDIOBOOK_URL
+        break
+    done
 fi
-if [ ! -x "$root/Backend/node_modules/.bin/tsx" ]; then
-    echo 'Install dependencies first with npm ci --prefix Backend from the Katari checkout.' >&2
+backend="$root/apps/backend"
+tsx="$backend/node_modules/.bin/tsx"
+if [ ! -x "$tsx" ]; then tsx="$root/node_modules/.bin/tsx"; fi
+if [ ! -x "$tsx" ]; then
+    echo 'Run npm ci at the Katari repository root first.' >&2
     exit 1
 fi
-exec "$root/Backend/node_modules/.bin/tsx" "$root/Backend/personal/cli.ts" "$@"
+exec "$tsx" --tsconfig "$backend/tsconfig.json" "$backend/personal/cli.ts" "$@"

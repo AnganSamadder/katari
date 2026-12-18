@@ -7,10 +7,12 @@ import { existsSync, mkdirSync, rmdirSync, unlinkSync, writeFileSync } from "nod
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-const backend = fileURLToPath(new URL("../Backend/", import.meta.url));
-const cli = resolve(backend, "node_modules/.bin/convex");
+const backend = fileURLToPath(new URL("../apps/backend/", import.meta.url));
+const cli = [backend, resolve(backend, "../..")]
+  .map(dir => resolve(dir, "node_modules/.bin/convex"))
+  .find(file => existsSync(file));
 const sources = ["managed", "mac", "iphone"];
-const help = `Browse the private Katari deployment selected in Backend.
+const help = `Browse the private Katari deployment selected in apps/backend.
 
   scripts/katari-archive.mjs list [managed|mac|iphone] [cursor]
   scripts/katari-archive.mjs inspect RECORDING_ID [cursor]
@@ -22,7 +24,7 @@ Export saves every available clip in order with a manifest of positions and timi
 Save one private clip as .mp3 for iPhone or .wav for Mac and managed recordings.`;
 
 function run(name, args) {
-  if (!existsSync(cli)) throw Error("Run npm ci --prefix Backend first.");
+  if (!cli) throw Error("Run npm ci at the repository root first.");
   const data = execFileSync(cli, ["run", "archive:" + name, JSON.stringify(args)], {
     cwd: backend, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 20 * 1024 * 1024,
   });

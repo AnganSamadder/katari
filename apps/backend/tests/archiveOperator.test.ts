@@ -5,22 +5,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-test("an operator can export all pages to a fresh private directory without assembling a changing or damaged recording", () => {
+test.each([".", "apps/backend"])("the %s CLI exports all pages and rejects damaged or changing recordings", (location) => {
   const root = mkdtempSync(join(tmpdir(), "katari-operator-"));
   const operator = join(root, "scripts/katari-archive.mjs");
-  const commands = join(root, "Backend/node_modules/.bin");
+  const commands = join(root, location, "node_modules/.bin");
   const destination = join(root, "book");
   try {
     mkdirSync(join(root, "scripts"));
+    mkdirSync(join(root, "apps/backend"), { recursive: true });
     mkdirSync(commands, { recursive: true });
-    copyFileSync(new URL("../../scripts/katari-archive.mjs", import.meta.url), operator);
+    copyFileSync(new URL("../../../scripts/katari-archive.mjs", import.meta.url), operator);
     // Simulate authenticated CLI output only. No Convex project or login is required.
     writeFileSync(join(commands, "convex"), `#!/usr/bin/env node
 const { createHash } = require("node:crypto");
 const [command, name, body] = process.argv.slice(2);
 const { id, cursor } = JSON.parse(body);
 const clip = part => Buffer.from("RIFF" + part);
-if (command !== "run") process.exit(1);
+if (command !== "run" || !process.cwd().endsWith("/apps/backend")) process.exit(1);
 if (name === "archive:inspect") {
   const index = cursor === "second" ? 2 : 0;
   const part = id + index;

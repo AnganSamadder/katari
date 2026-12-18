@@ -4,4 +4,6 @@ IPHONEOS_DEPLOYMENT_TARGET = 27.1
 TARGETED_DEVICE_FAMILY = 1
 MARKETING_VERSION = 1.0
 CURRENT_PROJECT_VERSION = 1
+// Honor ignored overrides from checkouts created before the apps/ios move.
+#include? "../../../Config/Local.xcconfig"
 #include? "Local.xcconfig"

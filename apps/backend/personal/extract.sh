@@ -3,11 +3,12 @@
 set -euo pipefail
 umask 077
 ulimit -c 0
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 rev=4f8ac5b26ed781ce48deff08bd47222f3e220d06
-sources=(LightNovelApp/EPUB/*.swift LightNovelApp/Domain/Edition.swift
-         LightNovelApp/Premium/AudiobookSelection.swift Backend/personal/Extract.swift)
-hash="$( { printf '%s\n' "$rev" "$MACHTYPE"; shasum -a 256 Backend/personal/extract.sh "${sources[@]}"; } | shasum -a 256 | cut -d' ' -f1)"
+app=apps/ios/LightNovelApp
+sources=("$app"/EPUB/*.swift "$app/Domain/Edition.swift"
+         "$app/Premium/AudiobookSelection.swift" apps/backend/personal/Extract.swift)
+hash="$( { printf '%s\n' "$rev" "$MACHTYPE"; shasum -a 256 apps/backend/personal/extract.sh "${sources[@]}"; } | shasum -a 256 | cut -d' ' -f1)"
 cache=".artifacts/personal-narration/$hash"
 if [ ! -x "$cache/extract" ]; then
     repo=""

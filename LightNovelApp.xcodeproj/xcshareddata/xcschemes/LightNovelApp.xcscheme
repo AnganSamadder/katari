@@ -32,13 +32,13 @@
       <TestPlans>
          <TestPlanReference
             default = "YES"
-            reference = "container:TestPlans/Core.xctestplan">
+            reference = "container:apps/ios/TestPlans/Core.xctestplan">
          </TestPlanReference>
          <TestPlanReference
-            reference = "container:TestPlans/Duo.xctestplan">
+            reference = "container:apps/ios/TestPlans/Duo.xctestplan">
          </TestPlanReference>
          <TestPlanReference
-            reference = "container:TestPlans/Release.xctestplan">
+            reference = "container:apps/ios/TestPlans/Release.xctestplan">
          </TestPlanReference>
       </TestPlans>
       <MacroExpansion>

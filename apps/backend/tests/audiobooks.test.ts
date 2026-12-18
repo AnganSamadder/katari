@@ -1,4 +1,4 @@
-import auditions from "../../Fixtures/narration/expected-roles.json";
+import auditions from "../../../fixtures/narration/expected-roles.json";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
