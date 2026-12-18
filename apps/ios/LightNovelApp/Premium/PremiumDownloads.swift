@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -105,6 +106,14 @@ actor PremiumDownloads {
         let bytes: Int
         let indices: [PremiumNarrationClip.Timing]
         let identity: Metadata.Identity?
+        let sha256: Data?
+
+        func matches(_ audio: Data) -> Bool {
+            guard audio.count == bytes else { return false }
+            // Older downloads still undergo duration, alignment and decoder validation.
+            guard let sha256 else { return true }
+            return Data(SHA256.hash(data: audio)) == sha256
+        }
     }
 
     private var permitsPlayback: Bool {
@@ -120,7 +129,7 @@ actor PremiumDownloads {
               saved.identity?.editionID == nil || saved.identity?.editionID == editionID,
               (1...8_000_000).contains(saved.bytes),
               let audio = Self.bytes(at: folder.appending(path: "audio"), limit: saved.bytes),
-              audio.count == saved.bytes,
+              saved.matches(audio),
               let verified = PremiumStoredClip.SavedAudio(audio, duration: saved.duration, timings: saved.indices, chunk: chunk) else { return nil }
         return (verified, saved.identity == nil ? metadata : nil)
     }
@@ -330,7 +339,8 @@ actor PremiumDownloads {
             guard let file = files[key], file.requestID == key, file.editionID == quote.editionID,
                   let bytes = file.clip.verifiedBytes(for: chunk), sizes[key] == bytes.count,
                   (1...8_000_000).contains(bytes.count) else { throw PremiumReservationError.stale }
-            let metadata = SavedAlignment(duration: file.clip.duration, bytes: bytes.count, indices: file.clip.timings, identity: identity)
+            let metadata = SavedAlignment(duration: file.clip.duration, bytes: bytes.count, indices: file.clip.timings,
+                                          identity: identity, sha256: Data(SHA256.hash(data: bytes)))
             let encoded = try JSONEncoder().encode(metadata)
             guard encoded.count <= 1_000_000 else { throw PremiumReservationError.storage }
             let folder = stage.appending(path: key)

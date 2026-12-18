@@ -18,9 +18,15 @@ struct AudiobookSelection: Sendable, Equatable {
     let passages: [Fingerprint]
 
     init(edition: Edition, range: Range<Int>, model: String = "gpt-6.3-astra", narrator: String? = nil) throws {
-        let language = edition.language.replacingOccurrences(of: "_", with: "-").lowercased()
+        func serviceLanguage(_ tag: String) -> String? {
+            let code = tag.replacingOccurrences(of: "_", with: "-").lowercased()
+            guard code.range(of: #"\A[a-z]{2}(?:-[a-z0-9]{1,8})*\z"#, options: .regularExpression) != nil else { return nil }
+            return String(code.prefix(2))
+        }
+        // Orders are indexed by both work and language. Only fall back to the
+        // improved tag when the old importer could never have submitted it.
         guard range.lowerBound >= 0, range.upperBound <= edition.passages.count, !range.isEmpty,
-              language.range(of: #"\A[a-z]{2}(?:-[a-z0-9]{1,8})*\z"#, options: .regularExpression) != nil,
+              let language = serviceLanguage(edition.narrationSource.language) ?? serviceLanguage(edition.language),
               ["gpt-6.3-astra", "gpt-6.2-sol"].contains(model),
               narrator.map(AudiobookVoice.validID) ?? true else { throw AudiobookServiceError.service("invalid_input") }
         guard range.count <= 30_000 else { throw AudiobookServiceError.service("too_large") }
@@ -47,8 +53,8 @@ struct AudiobookSelection: Sendable, Equatable {
 
         work = Self.workID(edition)
         self.range = range
-        self.language = String(language.prefix(2))
-        title = edition.title
+        self.language = language
+        title = edition.narrationTitle
         self.texts = texts
         self.model = model
         self.narrator = narrator
@@ -61,7 +67,8 @@ struct AudiobookSelection: Sendable, Equatable {
         func normalized(_ value: String) -> String {
             value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased().precomposedStringWithCanonicalMapping
         }
-        return digest("katari-work-v1\n\(normalized(edition.title))\n\(normalized(edition.author))")
+        let source = edition.narrationSource
+        return digest("katari-work-v1\n\(normalized(source.title))\n\(normalized(source.author))")
     }
 
     private static let hex = Array("0123456789abcdef".utf8)
@@ -94,22 +101,18 @@ extension Edition {
     /// Keep production clips small at document boundaries, but let a listener
     /// ask for a whole chapter or seek across the publisher's page breaks.
     var audiobookChapterStarts: [Int] {
-        if let starts = contentsStarts {
-            return starts.count > 1 ? starts : []
+        let menu = listeningChapters
+        guard let contentsStarts, contentsStarts.count > 1 else { return menu.map(\.start) }
+        // Some tables of contents list every split file, others omit named
+        // subsections. Use the menu's resolved headings in the listed documents.
+        let listed = Set(contentsStarts)
+        let starts = menu.compactMap { chapter -> Int? in
+            if listed.contains(chapter.start) { return chapter.start }
+            guard let index = spokenChapterIndex(at: chapter.start),
+                  listed.contains(chapters[index].firstPassage) else { return nil }
+            return chapter.start
         }
-        // Pre-contents indexes hold the resolved titles only. In a book with
-        // numbered chapter headings, ignore running titles and section numbers.
-        let headings = chapters.filter {
-            $0.title.range(of: #"(?i)^\s*chapter\s+\d+\b"#, options: .regularExpression) != nil
-        }
-        guard headings.count >= 2 else { return [] }
-        return chapters.compactMap { chapter in
-            let label = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !label.isEmpty, !title.lowercased().hasPrefix(label.lowercased()),
-                  label.range(of: #"(?i)^(section\s+)?\d+$"#, options: .regularExpression) == nil
-            else { return nil }
-            return spokenStart(for: chapter)
-        }
+        return starts.isEmpty ? contentsStarts : starts
     }
 
     func audiobookRange(containing position: Int) -> Range<Int>? {

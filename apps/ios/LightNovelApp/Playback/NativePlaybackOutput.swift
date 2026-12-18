@@ -4,6 +4,7 @@ import AVFoundation
 final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
+    private var speechStarted: (@MainActor @Sendable () -> Void)?
     private var speechFinished: (@MainActor (PlaybackResult) -> Void)?
     private var activated = false
     private var sampleEngine: AVAudioEngine?
@@ -47,6 +48,7 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         clip = nil
         clipFinished = nil
         utterance = nil
+        speechStarted = nil
         speechFinished = nil
         synthesizer?.stopSpeaking(at: .immediate)
     }
@@ -128,15 +130,26 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
         }
     }
 
-    func speak(_ text: String, voiceID: String, rate: Double, finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
+    func speak(_ text: String, voiceID: String, rate: Double, started: (@MainActor @Sendable () -> Void)?,
+               finished: @escaping @MainActor @Sendable (PlaybackResult) -> Void) {
         guard let synthesizer, let voice = AVSpeechSynthesisVoice(identifier: voiceID) else { finished(.unavailable); return }
         let line = AVSpeechUtterance(string: text)
         line.voice = voice
         line.rate = min(AVSpeechUtteranceMaximumSpeechRate,
                         max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(rate)))
         utterance = line
+        speechStarted = started
         speechFinished = finished
         synthesizer.speak(line)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, self.utterance === utterance else { return }
+            let started = self.speechStarted
+            self.speechStarted = nil
+            started?()
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -152,6 +165,7 @@ final class NativePlaybackOutput: NSObject, PlaybackOutput, AVSpeechSynthesizerD
             guard let self, self.utterance === completed else { return }
             let finished = self.speechFinished
             self.utterance = nil
+            self.speechStarted = nil
             self.speechFinished = nil
             finished?(result)
         }

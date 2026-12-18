@@ -58,10 +58,42 @@ struct AnchorRecoveryTests {
     }
 
     private func replaceEditionIndex(_ edition: Edition) throws {
-        let db = try context(LibrarySchemaV3.self)
+        let db = try context(LibrarySchemaV4.self)
         let book = try #require(try db.fetch(FetchDescriptor<LibraryBook>()).first { $0.editionID == edition.id })
         book.editionData = try JSONEncoder().encode(edition)
         try db.save()
+    }
+
+    @Test func existingShelfOpensVersionEightJSONBeforeRefreshingMetadata() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var original = edition()
+        original.renditionVersion = 8
+        do {
+            let db = try context(LibrarySchemaV3.self)
+            let book = try LibraryBook(edition: original, directoryID: directoryID)
+            let legacy = try #require(JSONSerialization.jsonObject(with: book.editionData) as? [String: Any])
+            #expect(legacy["information"] == nil && legacy["coverResource"] == nil && legacy["storyStart"] == nil)
+            book.position = 1
+            book.displayTitle = "My Crossing"
+            book.series = "River Crossings"
+            book.voice = "ja-fixture"
+            db.insert(book)
+            db.insert(try ReaderLocations(book: book, edition: original))
+            let current = ShelfSelection()
+            current.editionID = original.id
+            db.insert(current)
+            try db.save()
+        }
+        let library = try open()
+        #expect(library.position(in: original) == 1)
+        #expect(library.currentShelfBook?.id == original.id)
+        #expect(library.title(for: original) == "My Crossing")
+        #expect(library.voice(in: original) == "ja-fixture")
+        #expect(library.series(for: original) == "River Crossings")
+        #expect(library.editions.first?.needsRenditionUpdate == true)
+        library.searchText = "River Crossings"
+        #expect(library.visibleEditions.map(\.id) == [original.id])
     }
 
     @Test func upgradingV2KeepsSavedAnchorsAndLeavesUnopenedBooksUnselected() throws {
@@ -182,12 +214,63 @@ struct AnchorRecoveryTests {
         #expect(reopened.position(in: changed) == 2)
     }
 
+    @Test(arguments: ["edition", "position", "bookmark"])
+    func damagedCurrentRowDoesNotHideOtherBooks(field: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let damaged = edition("Harbor")
+        let folder = root.appendingPathComponent("book-" + directoryID.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = EditionFiles(directory: folder).original
+        try Data("recoverable".utf8).write(to: original)
+        do {
+            let db = try context(LibrarySchemaV3.self)
+            for item in [edition(), damaged] {
+                let book = try LibraryBook(edition: item, directoryID: item == damaged ? directoryID : UUID())
+                let locations = try ReaderLocations(book: book, edition: item)
+                if item == damaged {
+                    if field == "edition" { book.editionData = Data() }
+                    if field == "position" { locations.positionData = Data() }
+                    if field == "bookmark" { locations.bookmarkData = Data() }
+                }
+                db.insert(book)
+                db.insert(locations)
+            }
+            try db.save()
+        }
+        let unlisted = root.appendingPathComponent("book-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: unlisted, withIntermediateDirectories: false)
+        let sentinel = EditionFiles(directory: unlisted).original
+        try Data("unlisted".utf8).write(to: sentinel)
+        let store = try LibraryStore(root: root) { _, stage in
+            let files = EditionFiles(directory: stage)
+            try Data("replacement".utf8).write(to: files.original)
+            try Data("replacement".utf8).write(to: files.rendition)
+            return damaged
+        }
+        #expect(store.editions == [edition()])
+        #expect(store.message != nil)
+        #expect(store.setPosition(1, in: edition()))
+        do {
+            _ = try await store.importBook(original)
+            Issue.record("Duplicate import replaced a damaged record")
+        } catch {
+            #expect(try Data(contentsOf: original) == Data("recoverable".utf8))
+        }
+        _ = try LibraryStore(root: root) { _, _ in throw CocoaError(.fileReadUnknown) }
+        #expect(try Data(contentsOf: sentinel) == Data("unlisted".utf8))
+        let db = try context(LibrarySchemaV4.self)
+        #expect(try db.fetchCount(FetchDescriptor<LibraryBook>()) == 2)
+        let saved = try #require(try db.fetch(FetchDescriptor<ReaderLocations>()).first { $0.editionID == damaged.id })
+        if field == "position" { #expect(saved.positionData.isEmpty) }
+        if field == "bookmark" { #expect(saved.bookmarkData.isEmpty) }
+    }
+
     @Test func failedBackfillPreservesAllV1RowsAndCanRetry() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeV1(position: 2, bookmarks: [1], corruptSecondBook: true)
         #expect(throws: DecodingError.self) { try open() }
         do {
-            let db = try context(LibrarySchemaV3.self)
+            let db = try context(LibrarySchemaV4.self)
             #expect(try db.fetchCount(FetchDescriptor<ReaderLocations>()) == 0)
             let books = try db.fetch(FetchDescriptor<LibraryBook>())
             #expect(books.count == 2)

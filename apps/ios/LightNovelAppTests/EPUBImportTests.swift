@@ -23,6 +23,20 @@ final class EPUBImportTests: XCTestCase {
         return directory
     }
 
+    func testEmptyMetadataDoesNotHideUsableValuesOrAddBlankAuthors() async throws {
+        let archive = try await EPUBArchive(url: fixture("LanternFerry"))
+        let path = "OEBPS/content.opf"
+        let data = try await archive.read(path)
+        let opf = String(decoding: data, as: UTF8.self).replacingOccurrences(
+            of: "<dc:title>", with: "<dc:title> </dc:title><dc:creator/><dc:language> </dc:language><dc:title>"
+        )
+        let source = try await variation([path: Data(opf.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.title, "The Lantern Ferry")
+        XCTAssertEqual(edition.author, "Aki Mori")
+        XCTAssertEqual(edition.language, "en")
+    }
+
     func testEnglishOrderRangesAndRepeatedPlate() async throws {
         let directory = try staging()
         let source = try fixture("LanternFerry")
@@ -49,6 +63,509 @@ final class EPUBImportTests: XCTestCase {
 }
 
 extension EPUBImportTests {
+    func testSharedCollectionAndSubtitleDoNotIdentifyUnrelatedTranslations() async throws {
+        let edition = try await withMetadata("""
+        <dc:title id="collection">Harbor Tales</dc:title><meta property="title-type" refines="#collection">collection</meta>
+        <dc:title id="t">At Dawn</dc:title><meta property="title-type" refines="#t">main</meta>
+        <dc:title id="s">The Archive</dc:title><meta property="title-type" refines="#s">subtitle</meta>
+        <meta property="alternate-script" refines="#s">Shared subtitle</meta>
+        <dc:date opf:event="creation" xmlns:opf="http://www.idpf.org/2007/opf">2010</dc:date>
+        <dc:date opf:event="publication" xmlns:opf="http://www.idpf.org/2007/opf">2018</dc:date>
+        <dc:language>en</dc:language>
+        """)
+        let details = try XCTUnwrap(edition.information)
+        XCTAssertTrue(details.alternateTitles.isEmpty)
+        XCTAssertEqual(details.series, "Harbor Tales")
+        XCTAssertEqual(details.published, "2018")
+        XCTAssertTrue(ShelfBook(edition).matches(ShelfQuery("Shared subtitle")))
+    }
+
+    func testDamagedOptionalJacketDoesNotInvalidateReadableSpine() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let image = try await base.read("OEBPS/Images/landing.jpg")
+        let opf = String(decoding: original, as: UTF8.self).replacingOccurrences(of: "</manifest>",
+            with: #"<item id="cover" href="Images/outside.jpg" media-type="image/jpeg" properties="cover-image"/></manifest>"#)
+        let path = "OEBPS/Images/outside.jpg"
+        let url = try await variation(["OEBPS/content.opf": Data(opf.utf8), path: image])
+        var bytes = try Data(contentsOf: url)
+        let name = try XCTUnwrap(bytes.range(of: Data(path.utf8), options: .backwards))
+        let central = name.lowerBound - 46
+        XCTAssertEqual(Array(bytes[central..<(central + 4)]), [0x50, 0x4b, 1, 2])
+        bytes[central + 16] ^= 1
+        try bytes.write(to: url)
+        let damaged = try await EPUBArchive(url: url)
+        do { _ = try await damaged.read(path); XCTFail("The cover fixture should fail checksum validation") }
+        catch EPUBImportError.malformed {}
+        let edition = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertNil(edition.coverResource)
+        XCTAssertEqual(edition.passages.first?.anchor.quote, "A folded ticket lay beneath the lantern.")
+    }
+
+    func testOffSpineCoverIsRetainedAndInteriorArtIsNotMistakenForOne() async throws {
+        let fixture = try fixture("LanternFerry")
+        let base = try await EPUBArchive(url: fixture)
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+        let originalEdition = try await EPUBImporter().prepare(source: fixture, in: staging())
+        XCTAssertNil(originalEdition.coverResource)
+        for isModern in [true, false] {
+            let property = isModern ? #" properties="cover-image""# : ""
+            let jacket = #"<item id="jacket" href="Images/outside.jpg" media-type="image/jpeg"\#(property)/>"#
+            var book = opf.replacingOccurrences(of: "</manifest>", with: jacket + "</manifest>")
+            if !isModern {
+                book = book.replacingOccurrences(of: "</metadata>", with: #"<meta name="cover" content="jacket"/></metadata>"#)
+            }
+            let image = try await base.read("OEBPS/Images/landing.jpg")
+            let url = try await variation(["OEBPS/content.opf": Data(book.utf8), "OEBPS/Images/outside.jpg": image])
+            let directory = try staging()
+            let edition = try await EPUBImporter().prepare(source: url, in: directory)
+            let path = try XCTUnwrap(edition.coverResource)
+            let file = EditionFiles(directory: directory).resources.appendingPathComponent(path)
+            XCTAssertFalse(try Data(contentsOf: file).isEmpty)
+            XCTAssertTrue(edition.artwork.allSatisfy { $0.resourcePath != path })
+        }
+    }
+
+    func testWelcomeGalleryAndBareIllustrationHaveIndependentListeningCues() async throws {
+        let opening = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Welcome</title></head><body>
+            <section epub:type="cover"><svg><image href="../Images/landing.jpg"/></svg></section>
+            <p>Begin Reading</p><p>Table of Contents</p><p>Copyright Page</p>
+            <p>The publisher respects the value of copyright. All rights reserved.</p>
+            <div class="gallery"><img src="../Images/landing.jpg" alt="Foldout"/>
+            <img src="../Images/landing.jpg" alt=""/></div><div class="logo"><img src="../Images/landing.jpg"/></div>
+            </body></html>
+            """
+        let story = """
+            <html><body><p>One bright day.</p><img alt="" src="../Images/landing.jpg"/>
+            <p>At the river.</p><img aria-hidden="true" src="../Images/landing.jpg"/><p>At home.</p></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data(opening.utf8), "OEBPS/Text/ch2.xhtml": Data(story.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        let start = try XCTUnwrap(edition.storyStart)
+        XCTAssertEqual(edition.passages[start].anchor.quote, "One bright day.")
+        XCTAssertEqual(edition.passages.first?.anchor.quote, "Begin Reading")
+        XCTAssertEqual(edition.coverResource, edition.artwork.first?.resourcePath)
+        XCTAssertEqual(edition.artwork.map(\.listeningAt), [0, start, start, nil, start + 1, nil])
+        XCTAssertTrue(ReachedArtwork(edition: edition, position: start).plates.isEmpty)
+    }
+
+    func testListeningSkipsTitleAndCreditSubtreesWithoutMovingReaderArt() async throws {
+        let mixed = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Title Page</title></head><body>
+            <section epub:type="frontmatter">
+              <section epub:type="titlepage"><svg><image href="../Images/landing.jpg"/></svg></section>
+              <div class="gallery"><img src="../Images/landing.jpg" alt="Foldout"/></div>
+              <div class="character-sheet"><img src="../Images/landing.jpg" alt="Cast"/></div>
+              <section epub:type="halftitlepage"><img src="../Images/landing.jpg"/></section>
+              <div role="doc-credits"><img src="../Images/landing.jpg"/></div>
+              <img src="../Images/landing.jpg" alt="Title Page"/>
+            </section>
+            <section epub:type="prologue"><p id="arrival">The ferry arrived.</p>
+              <figure class="imprint"><img src="../Images/landing.jpg" alt="Publisher"/></figure>
+              <figure><img src="../Images/landing.jpg" alt="Landing"/></figure>
+              <p id="departure">The ferry departed.</p></section>
+            </body></html>
+            """
+        let next = "<html><body><p>At dawn.</p></body></html>"
+        let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(mixed.utf8), "OEBPS/Text/ch2.xhtml": Data(next.utf8)])
+        let edition = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertEqual(edition.passages.prefix(2).map(\.anchor.selector), ["#arrival", "#departure"])
+        XCTAssertEqual(edition.artwork.map(\.listeningAt), [nil, 0, 0, nil, nil, nil, nil, 1])
+        XCTAssertEqual(edition.artwork.map(\.reachedAt), [nil, nil, nil, nil, nil, nil, 1, 1])
+        XCTAssertEqual(ReachedArtwork(edition: edition, position: 1).plates.map(\.alt), ["Publisher", "Landing"])
+    }
+
+    func testStandaloneListeningPlateUsesDocumentTitleFilenameAndLocalSemantics() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self)
+        let image = #"<img src="../Images/landing.jpg" alt=""/>"#
+        let story = "<html><body><p>The ferry departed.</p></body></html>"
+        for (stem, title, body, included) in [
+            ("ch1", "Title Page", image, false),
+            ("ch1", "Title Page", "<h1>Title Page</h1>\(image)", false),
+            ("half-title", "The Lantern Ferry", image, false),
+            ("title", "The Lantern Ferry", image, false),
+            ("ch1", "奥付", image, false),
+            ("ch1", "Title Page", "<section role=\"doc-chapter\">\(image)</section>", true),
+            ("ch1", "The Title Page Mystery", image, true),
+        ] {
+            let page = "<html><head><title>\(title)</title></head><body>\(body)</body></html>"
+            let package = opf.replacingOccurrences(of: "Text/ch1.xhtml", with: "Text/\(stem).xhtml")
+            let url = try await variation(["OEBPS/content.opf": Data(package.utf8),
+                                           "OEBPS/Text/\(stem).xhtml": Data(page.utf8),
+                                           "OEBPS/Text/ch2.xhtml": Data(story.utf8)])
+            let edition = try await EPUBImporter().prepare(source: url, in: staging())
+            XCTAssertEqual(edition.artwork.map(\.listeningAt), [included ? 0 : nil], "\(stem) \(title)")
+            let start = body.hasPrefix("<h1>") ? 1 : 0
+            XCTAssertEqual(edition.storyStart ?? 0, start, "\(stem) \(title)")
+            XCTAssertEqual(edition.listeningChapters.first?.start, start)
+            XCTAssertEqual(edition.passages[start].anchor.quote, "The ferry departed.")
+            if start == 1 { XCTAssertEqual(edition.passages.first?.anchor.quote, "Title Page") }
+        }
+    }
+
+    func testListeningRecognizesAnUnlabelledTitlePlateByGuideOrLandmarkOnly() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let package = String(decoding: try await base.read("OEBPS/content.opf"), as: UTF8.self)
+            .replacingOccurrences(of: "Text/ch1.xhtml", with: "Text/page01.xhtml")
+        let picture = #"<img src="../Images/landing.jpg" alt=""/>"#
+        for (guide, marker, included) in [("title-page", "frontmatter", false), ("front-matter", "titlepage", false),
+                                         ("copyright-page", "frontmatter", false), ("front-matter", "credits", false),
+                                         ("front-matter", "frontmatter", true)] {
+            let reference = #"<guide><reference type="\#(guide)" href="Text/page01.xhtml"/></guide>"#
+            let opf = package.replacingOccurrences(of: "</package>", with: reference + "</package>")
+            let navigation = """
+                <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol>
+                <li><a epub:type="\(marker)" href="page01.xhtml">Page one</a></li></ol></nav></body></html>
+                """
+            let page = "<html><head><title>Page one</title></head><body>\(picture)</body></html>"
+            let gallery = "<html><body><div class=\"gallery\">\(picture)</div><p>The ferry departed.</p></body></html>"
+            let source = try await variation(["OEBPS/content.opf": Data(opf.utf8), "OEBPS/Text/nav.xhtml": Data(navigation.utf8),
+                                              "OEBPS/Text/page01.xhtml": Data(page.utf8), "OEBPS/Text/ch2.xhtml": Data(gallery.utf8)])
+            let book = try await EPUBImporter().prepare(source: source, in: staging())
+            XCTAssertEqual(book.artwork.map(\.listeningAt), [included ? 0 : nil, 0], "\(guide), \(marker)")
+            XCTAssertEqual(book.passages.map(\.anchor.quote), ["The ferry departed."])
+        }
+    }
+
+    func testListeningExcludesOnlyTheLandmarkFragmentEvenInAnSVG() async throws {
+        let navigation = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol>
+            <li><a epub:type="titlepage" href="ch1.xhtml#plate">Printed title</a></li>
+            <li><a epub:type="imprint" href="ch1.xhtml#publication">Printed credits</a></li>
+            <li><a epub:type="titlepage" href="ch1.xhtml#inner">Title insert</a></li>
+            <li><a epub:type="credits" href="ch1.xhtml#anchor">Credits figure</a></li>
+            </ol></nav></body></html>
+            """
+        let page = """
+            <html><body>
+            <section id="plate"><img src="../Images/landing.jpg" alt="Page 1"/></section>
+            <div class="gallery"><img src="../Images/landing.jpg" alt="Cast"/></div>
+            <svg><image id="publication" href="../Images/landing.jpg"/></svg>
+            <svg aria-label="Part one"><image id="inner" href="../Images/landing.jpg"/></svg>
+            <figure><a id="anchor"></a><img src="../Images/landing.jpg" alt="Page 2"/></figure>
+            <p id="first">The ship sailed.</p>
+            <figure><img src="../Images/landing.jpg" alt="Wake"/></figure>
+            <p id="last">Dawn broke.</p></body></html>
+            """
+        let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(page.utf8), "OEBPS/Text/nav.xhtml": Data(navigation.utf8)])
+        let book = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertNil(book.coverResource)
+        XCTAssertEqual(book.artwork.prefix(6).map(\.listeningAt), [nil, 0, nil, nil, nil, 1])
+        XCTAssertEqual(book.artwork.prefix(6).map(\.reachedAt), [nil, nil, nil, nil, nil, 1])
+        XCTAssertEqual(book.passages.prefix(2).map(\.anchor.selector), ["#first", "#last"])
+    }
+
+    func testCoverLandmarkDoesNotDisplaceAnEarlierGuideJacketInTheSameDocument() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let guide = #"<guide><reference type="cover" href="Text/ch1.xhtml#jacket-art"/></guide>"#
+        let package = String(decoding: try await base.read("OEBPS/content.opf"), as: UTF8.self)
+            .replacingOccurrences(of: "</package>", with: guide + "</package>")
+        let navigation = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol>
+            <li><a epub:type="cover" href="ch1.xhtml#poster">Poster</a></li></ol></nav></body></html>
+            """
+        let page = """
+            <html><body>
+            <svg><image id="jacket-art" href="../Images/landing.jpg"/></svg>
+            <figure><a id="poster"></a><img src="../Images/landing.jpg" alt="Poster"/></figure>
+            <p>The ferry departed.</p></body></html>
+            """
+        let url = try await variation(["OEBPS/content.opf": Data(package.utf8), "OEBPS/Text/nav.xhtml": Data(navigation.utf8),
+                                       "OEBPS/Text/ch1.xhtml": Data(page.utf8)])
+        let book = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertEqual(try XCTUnwrap(book.coverResource), book.artwork.first?.resourcePath)
+    }
+
+    func testDocumentTitleAloneCannotSuppressAnIllustrationWithinProse() async throws {
+        let mixed = """
+            <html><head><title>Title Page</title></head><body>
+            <p>We arrived.</p><figure><img src="../Images/landing.jpg" alt="Landing"/></figure>
+            <p>At dawn.</p></body></html>
+            """
+        let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(mixed.utf8)])
+        let book = try await EPUBImporter().prepare(source: url, in: staging())
+        let image = try XCTUnwrap(book.artwork.first)
+        XCTAssertEqual(image.reachedAt, 1)
+        XCTAssertEqual(image.listeningAt, 1)
+        XCTAssertEqual(book.storyStart ?? 0, 0)
+    }
+
+    func testOpeningDetectionRetainsProloguesAndNeverSkipsEveryPassage() async throws {
+        let story = "<html><body><p>All rights reserved, she said. He held the copyright.</p></body></html>"
+        let copyright = #"<html xmlns:epub="http://www.idpf.org/2007/ops"><body epub:type="copyright-page"><p>© 2020</p></body></html>"#
+        for (first, second, expected) in [(story, copyright, nil), (copyright, copyright, nil), (copyright, story, 1)] as [(String, String, Int?)] {
+            let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(first.utf8), "OEBPS/Text/ch2.xhtml": Data(second.utf8)])
+            let edition = try await EPUBImporter().prepare(source: url, in: staging())
+            XCTAssertEqual(edition.storyStart, expected)
+        }
+    }
+
+    func testCreditAndStoryCanShareOneSpineDocumentWithoutLosingThePrologue() async throws {
+        let mixed = """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <section epub:type="copyright-page"><p>Copyright © 2026.</p><p>All rights reserved.</p></section>
+            <section epub:type="prologue"><p>The lantern went out.</p></section>
+            </body></html>
+            """
+        let footer = "<html><body><p>The lantern went out.</p><footer>Copyright © 2026.</footer></body></html>"
+        for (page, expected) in [(mixed, 2), (footer, 0)] {
+            let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(page.utf8)])
+            let edition = try await EPUBImporter().prepare(source: url, in: staging())
+            XCTAssertEqual(edition.storyStart ?? 0, expected)
+            XCTAssertEqual(edition.passages[edition.storyStart ?? 0].anchor.quote, "The lantern went out.")
+        }
+    }
+
+    func testUntaggedCopyrightOnlySkipsTheLeadingNotice() async throws {
+        let notice = "<p>Copyright © 2026.</p><p>All rights reserved.</p>"
+        let next = "<html><body><p>Chapter two begins.</p></body></html>"
+        for (opening, expected) in [
+            (notice + "<h2>Prologue</h2><p>The lantern went out.</p>", "Prologue"),
+            (notice + "<p>The lantern went out.</p>", "The lantern went out."),
+            (notice + "<p>All rights reserved, she said.</p>", "All rights reserved, she said."),
+            (notice + "<p>The boat left without permission.</p>", "The boat left without permission."),
+            ("<p>All rights reserved, she said.</p><p>Copyright © 2026.</p>", "All rights reserved, she said."),
+            (notice, "Chapter two begins."),
+        ] {
+            let page = "<html><body>\(opening)</body></html>"
+            let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(page.utf8), "OEBPS/Text/ch2.xhtml": Data(next.utf8)])
+            let book = try await EPUBImporter().prepare(source: url, in: staging())
+            XCTAssertEqual(book.passages[book.storyStart ?? 0].anchor.quote, expected)
+        }
+    }
+
+    func testWelcomeLinksAndMultiParagraphNoticeStopBeforeTheStory() async throws {
+        let menu = """
+            <html><head><title>Welcome</title></head><body>
+            <p><a href="ch2.xhtml">Begin Reading</a></p>
+            <p><a href="ch2.xhtml">Color plates</a></p>
+            <p><a href="ch2.xhtml">Table of Contents</a></p>
+            <p><a href="ch2.xhtml">River Newsletter</a></p>
+            <p><a href="ch2.xhtml">Copyright Page</a></p>
+            <p>River Press believes in the value of copyright. The purpose of copyright is to support creators.</p>
+            <p>Copying this work without permission is prohibited. For licenses, contact the publisher.</p>
+            """
+        let next = "<html><body><p>The boat returned.</p></body></html>"
+        for (tail, first) in [("", "The boat returned."), ("<p>The ferry left.</p>", "The ferry left.")] {
+            let page = menu + tail + "</body></html>"
+            let url = try await variation(["OEBPS/Text/ch1.xhtml": Data(page.utf8), "OEBPS/Text/ch2.xhtml": Data(next.utf8)])
+            let book = try await EPUBImporter().prepare(source: url, in: staging())
+            XCTAssertEqual(book.passages[book.storyStart ?? 0].anchor.quote, first)
+        }
+    }
+
+    func testLastPlateWaitsForBookCompletionAndAdvertisingCannotReturnAsLegacyArt() async throws {
+        let end = """
+            <html><body><p>By the water.</p>
+            <figure class="advertisement"><img src="../Images/landing.jpg" alt="Ad"/></figure>
+            <p>The last trip.</p><figure><img src="../Images/landing.jpg" alt="Last plate"/></figure></body></html>
+            """
+        let source = try await variation(["OEBPS/Text/ch1.xhtml": Data("<html><body><p>First trip.</p></body></html>".utf8),
+                                          "OEBPS/Text/ch2.xhtml": Data(end.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.artwork.last?.listeningAt, edition.passages.count)
+        XCTAssertNil(edition.artwork.last?.reachedAt)
+        var queue = ListeningSequence(edition: edition)
+        queue.update(position: edition.passages.count - 1, playing: true, now: .now) { _ in .seconds(1) }
+        XCTAssertNil(queue.current)
+        queue.update(position: edition.passages.count, playing: true, now: .now) { _ in .seconds(1) }
+        XCTAssertEqual(queue.current?.label, "Last plate")
+    }
+
+    private func withMetadata(_ metadata: String, name: String = "LanternFerry") async throws -> Edition {
+        let base = try await EPUBArchive(url: fixture(name))
+        let original = try await base.read("OEBPS/content.opf")
+        var opf = String(decoding: original, as: UTF8.self)
+        let start = try XCTUnwrap(opf.range(of: "<dc:title>")?.lowerBound)
+        let end = try XCTUnwrap(opf.range(of: "</metadata>")?.lowerBound)
+        opf.replaceSubrange(start..<end, with: metadata)
+        let url = try await variation(["OEBPS/content.opf": Data(opf.utf8)], demo: name)
+        return try await EPUBImporter().prepare(source: url, in: staging())
+    }
+
+    func testPublisherSeriesVolumeCreditsAndSearchableFacts() async throws {
+        let edition = try await withMetadata("""
+        <dc:title id="t">The Lantern Ferry</dc:title><meta refines="#t" property="alternate-script">灯の渡し舟</meta>
+        <dc:title id="s">At Dawn</dc:title><meta property="title-type" refines="#s">subtitle</meta>
+        <dc:creator>Aki Mori</dc:creator><dc:language>en-GB</dc:language>
+        <dc:creator id="i">Lin Lake</dc:creator><meta refines="#i" property="role">ill</meta>
+        <dc:contributor id="tr">M. Rain</dc:contributor><meta refines="#tr" property="role">trl</meta>
+        <dc:publisher>North Press</dc:publisher><dc:date>2021-05-06</dc:date>
+        <dc:identifier>urn:isbn:978-0-306-40615-7</dc:identifier>
+        <dc:description>&lt;p&gt;On a quiet &lt;i&gt;river&lt;/i&gt;.&lt;/p&gt;</dc:description>
+        <dc:subject>Travel</dc:subject><dc:subject>travel</dc:subject><dc:subject>Fiction</dc:subject>
+        <dc:rights>© North Press</dc:rights>
+        <meta property="belongs-to-collection" id="box">A seasonal bundle</meta>
+        <meta refines="#box" property="collection-type">set</meta>
+        <meta property="belongs-to-collection" id="series">The Crossings</meta>
+        <meta refines="#series" property="collection-type">series</meta>
+        <meta refines="#series" property="group-position">02.50</meta>
+        """)
+        let info = try XCTUnwrap(edition.information)
+        XCTAssertEqual(edition.author, "Aki Mori")
+        XCTAssertEqual(info.series, "The Crossings")
+        XCTAssertEqual(info.volume, "2.5")
+        XCTAssertEqual(info.subtitle, "At Dawn")
+        XCTAssertEqual(info.illustrators, "Lin Lake")
+        XCTAssertEqual(info.translators, "M. Rain")
+        XCTAssertEqual(info.published, "2021-05-06")
+        XCTAssertEqual(info.publisher, "North Press")
+        XCTAssertEqual(info.isbn, "9780306406157")
+        XCTAssertEqual(info.subjects, ["Travel", "Fiction"])
+        XCTAssertEqual(info.alternateTitles, ["灯の渡し舟"])
+        XCTAssertEqual(info.summary, "On a quiet river.")
+        XCTAssertEqual(info.rights, "© North Press")
+    }
+
+    func testCalibreSeriesAndCombinedCreatorCredits() async throws {
+        let edition = try await withMetadata("""
+        <dc:title>Ferry, Vol. 7</dc:title><dc:language>en</dc:language>
+        <dc:creator>Aki Mori and Lin Lake</dc:creator><dc:creator>Lin Lake</dc:creator>
+        <meta name="calibre:series" content="Crossings"/><meta name="calibre:series_index" content="7.0"/>
+        <dc:identifier>urn:isbn:9780000000000</dc:identifier>
+        """)
+        XCTAssertEqual(edition.author, "Aki Mori and Lin Lake")
+        XCTAssertEqual(edition.information?.series, "Crossings")
+        XCTAssertEqual(edition.information?.volume, "7")
+        XCTAssertEqual(edition.information?.isbn, "")
+    }
+
+    func testChapterLanguageAndPublisherSortNamesFillMissingCatalogFields() async throws {
+        let edition = try await withMetadata("""
+        <dc:title id="main">The Ferry</dc:title>
+        <meta refines="#main" property="file-as">Ferry, The</meta>
+        <dc:creator id="author">Aki Mori</dc:creator>
+        <meta refines="#author" property="file-as">Mori, Aki</meta>
+        <dc:type>Light novel</dc:type><dc:source>River Journal</dc:source>
+        """, name: "LanternFerryJA")
+        XCTAssertEqual(edition.title, "The Ferry")
+        XCTAssertEqual(edition.author, "Aki Mori")
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(edition.narrationSource.language, "und")
+        XCTAssertEqual(try AudiobookSelection(edition: edition, range: 0..<1).language, "ja")
+        let book = ShelfBook(edition)
+        for query in ["Ferry, The", "Mori, Aki", "Light novel", "River Journal"] {
+            XCTAssertTrue(book.matches(ShelfQuery(query)), query)
+        }
+    }
+
+    func testInfersNumberedTitlesWithoutInventingVolumesForYearsOrUnrelatedNumbers() async throws {
+        let examples = [
+            ("The Lantern Ferry, Vol. 01 (light novel)", "The Lantern Ferry", "1"),
+            ("High Tide Volume 2.5: The Return", "High Tide", "2.5"),
+            ("灯の渡し舟　第１２巻", "灯の渡し舟", "12"),
+            ("灯の渡し舟（３）", "灯の渡し舟", "3"),
+            ("灯の渡し舟４", "灯の渡し舟", "4"),
+            ("白い風 第十二巻", "白い風", "12"),
+            ("1984", "", ""), ("Tokyo 2026", "", ""), ("The 7 Seas", "", "")
+        ]
+        for (name, series, volume) in examples {
+            let edition = try await withMetadata("<dc:title>\(name)</dc:title><dc:language>ja</dc:language>")
+            XCTAssertEqual(edition.information?.series, series, name)
+            XCTAssertEqual(edition.information?.volume, volume, name)
+        }
+    }
+
+    func testFallsBackToTheOriginalFilenameIfNoTitleIsDeclared() async throws {
+        let base = try await EPUBArchive(url: fixture("LanternFerry"))
+        let original = try await base.read("OEBPS/content.opf")
+        let opf = String(decoding: original, as: UTF8.self).replacingOccurrences(of: "<dc:title>The Lantern Ferry</dc:title>", with: "")
+        let variant = try await variation(["OEBPS/content.opf": Data(opf.utf8)])
+        let url = try staging().appendingPathComponent("Ferry_Tales_Vol._02.epub")
+        try FileManager.default.copyItem(at: variant, to: url)
+        let edition = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertEqual(edition.title, "Ferry Tales Vol. 02")
+        XCTAssertEqual(edition.information?.series, "Ferry Tales")
+        XCTAssertEqual(edition.information?.volume, "2")
+        var previous = edition
+        previous.narrationIdentity = nil
+        previous.information?.publisherTitle = nil
+        for copy in [edition, previous] {
+            let selection = try AudiobookSelection(edition: copy, range: 0..<1)
+            XCTAssertEqual(selection.title, "Untitled")
+            let quote = try await PremiumChapterQuote.estimate(edition: copy, position: 0, voice: "V", model: .flash)
+            XCTAssertEqual(quote.bookTitle, "Untitled")
+        }
+    }
+
+    func testFilenameCanSupplyMissingVolumeOnlyWhenItMatchesTheWork() async throws {
+        for (file, series, number) in [
+            ("The_Lantern_Ferry_v03.epub", "The Lantern Ferry", "3"),
+            ("Another_Book_Vol._1.epub", "", ""), ("The Lantern Ferry (1).epub", "", "")
+        ] {
+            let source = try staging().appendingPathComponent(file)
+            try FileManager.default.copyItem(at: fixture("LanternFerry"), to: source)
+            let edition = try await EPUBImporter().prepare(source: source, in: staging())
+            XCTAssertEqual(edition.title, "The Lantern Ferry")
+            XCTAssertEqual(edition.information?.series, series, file)
+            XCTAssertEqual(edition.information?.volume, number, file)
+        }
+    }
+
+    func testLanguageCodesAndBookNumbersAreNormalizedWithoutLosingRegionOrSubtitles() async throws {
+        let english = try await withMetadata("""
+        <dc:title id="m">River Almanac</dc:title><meta refines="#m" property="title-type">main</meta>
+        <dc:title id="s">Volume 8: Dawn</dc:title><meta refines="#s" property="title-type">subtitle</meta>
+        <dc:language>eng-GB</dc:language>
+        """)
+        XCTAssertEqual(english.language, "en-GB")
+        XCTAssertEqual(english.information?.series, "River Almanac")
+        XCTAssertEqual(english.information?.volume, "8")
+        XCTAssertEqual(english.information?.subtitle, "Volume 8: Dawn")
+        let japanese = try await withMetadata("<dc:title>月 第八巻</dc:title><dc:language>jpn</dc:language>")
+        XCTAssertEqual(japanese.language, "ja")
+        XCTAssertEqual(japanese.information?.volume, "8")
+    }
+
+    func testShelfUsesMainTitleAndDoesNotRepeatAnAuthorOrCreditAnIllustratorAsAuthor() async throws {
+        let archive = try await EPUBArchive(url: fixture("LanternFerry"))
+        let opf = try await archive.read("OEBPS/content.opf")
+        let metadata = """
+            <dc:title id="subtitle">Crossings</dc:title><meta refines="#subtitle" property="title-type">subtitle</meta>
+            <dc:title id="main">The Lantern   Ferry, Vol. 1</dc:title><meta property="title-type" refines="#main">main</meta>
+            <dc:creator id="writer">Aki Mori</dc:creator><meta property="role" refines="#writer">aut</meta>
+            <dc:creator>Aki Mori</dc:creator>
+            <dc:creator id="artist">River Lee</dc:creator><meta refines="#artist" property="role">ill</meta>
+            """
+        let edited = String(decoding: opf, as: UTF8.self).replacingOccurrences(
+            of: "<dc:title>The Lantern Ferry</dc:title><dc:creator>Aki Mori</dc:creator>", with: metadata)
+        let url = try await variation(["OEBPS/content.opf": Data(edited.utf8)])
+        let edition = try await EPUBImporter().prepare(source: url, in: staging())
+        XCTAssertEqual(edition.title, "The Lantern Ferry, Vol. 1")
+        XCTAssertEqual(edition.author, "Aki Mori")
+        let selection = try AudiobookSelection(edition: edition, range: 0..<1)
+        XCTAssertEqual(selection.title, edition.title)
+        // v1 work hash for "Crossings" and all three original creator nodes, in order.
+        XCTAssertEqual(selection.work, "cd3000a93a716a526085e241a212df21c388a4cd1bac162effdb39e5ab4b70f3")
+    }
+
+    func testNormalizedLanguageKeepsEarlierAttemptsAndDownloadsAcrossRelaunch() async throws {
+        let imported = try await withMetadata("<dc:title>River</dc:title><dc:language>jpn</dc:language>", name: "LanternFerryJA")
+        let edition = try JSONDecoder().decode(Edition.self, from: JSONEncoder().encode(imported))
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(try AudiobookSelection(edition: edition, range: 0..<1).language, "ja")
+
+        var old = edition
+        old.narrationIdentity = nil
+        old.language = "jpn"
+        let legacy = try await PremiumChapterQuote.estimate(edition: old, position: 0, voice: "V", model: .flash)
+        let history = PremiumAttemptHistory(attempts: Set(legacy.requestIDs))
+        let pending = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V",
+                                                             model: .flash, history: history)
+        XCTAssertTrue(pending.hasRecordedAttempt)
+        XCTAssertEqual(pending.requestIDs, legacy.requestIDs)
+        let saved = Dictionary(uniqueKeysWithValues: legacy.requestIDs.map { ($0, 512) })
+        let cached = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash,
+                                                            history: history, cachedBytesByRequest: saved)
+        XCTAssertTrue(cached.missingIndices.isEmpty)
+        XCTAssertEqual(cached.microdollars, 0)
+        XCTAssertFalse(cached.hasRecordedAttempt)
+    }
+
     /// Make a book from the bundled edition and small publisher-level changes.
     private func variation(_ replacements: [String: Data], demo: String = "LanternFerry") async throws -> URL {
         let source = try await EPUBArchive(url: fixture(demo))
@@ -62,6 +579,88 @@ extension EPUBImportTests {
             try await output.writeEPUBMember(path, data, compress: path != "mimetype")
         }
         return url
+    }
+
+    func testSplitPublisherSpineOffersOnlyStoryJumpsAndShowsArtWhenReached() async throws {
+        let pages = [
+            ("Welcome", "<p>Begin Reading</p><p>Table of Contents</p><p>Copyright Page</p>"),
+            ("Prologue: Low tide", "<p>Before the crossing.</p>"),
+            ("Chapter 1: Departure", "<p>At the pier.</p>"),
+            ("4", "<p>By the lanterns.</p>"),
+            ("5", "<p>Under the bridge.</p>"),
+            ("8", "<p>In the harbor.</p>"),
+            ("Chapter 2: Shore", "<h1>Chapter 2: Shore</h1>"),
+            ("Harbor Clock", #"<p>Past the bridge.</p><figure><img src="../Images/landing.jpg" alt="Jetty"/></figure><p>The jetty appeared.</p>"#),
+            ("Harbor Clock", "<p>They arrived.</p>"),
+            ("Harbor Clock", "<p>The journey ended.</p>"),
+            ("Chapter 3: Home", "<h1>Chapter 3: Home</h1>"),
+            ("Section 12", #"<figure><img src="../Images/landing.jpg" alt="Doorway"/></figure>"#),
+            ("Harbor Clock", "<p>At the doorway.</p>")
+        ]
+        var files: [String: Data] = [:]
+        var manifest = "", spine = "", links = ""
+        for (index, page) in pages.enumerated() {
+            let id = "page\(index)"
+            manifest += #"<item id="\#(id)" href="Text/\#(id).xhtml" media-type="application/xhtml+xml"/>"#
+            spine += #"<itemref idref="\#(id)"/>"#
+            links += #"<li><a href="\#(id).xhtml">\#(page.0)</a></li>"#
+            files["OEBPS/Text/\(id).xhtml"] = Data("<html><head><title>\(page.0)</title></head><body>\(page.1)</body></html>".utf8)
+        }
+        files["OEBPS/content.opf"] = Data("""
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:clock</dc:identifier>
+            <dc:title>Harbor Clock, Volume 1</dc:title><dc:language>en</dc:language></metadata>
+            <manifest>\(manifest)<item id="nav" href="Text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+            <item id="plate" href="Images/landing.jpg" media-type="image/jpeg"/></manifest><spine>\(spine)</spine></package>
+            """.utf8)
+        files["OEBPS/Text/nav.xhtml"] = Data("""
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>\(links)</ol></nav></body></html>
+            """.utf8)
+        let url = try await variation(files)
+        let book = try await EPUBImporter().prepare(source: url, in: staging())
+        let stops = book.listeningChapters
+        XCTAssertEqual(book.chapters.count, pages.count)
+        XCTAssertEqual(stops.map(\.title), ["Prologue", "Chapter 1: Departure", "Chapter 2: Shore", "Chapter 3: Home"])
+        XCTAssertEqual(stops.map { book.passages[$0.start].anchor.quote },
+                       ["Before the crossing.", "At the pier.", "Past the bridge.", "At the doorway."])
+        let shore = try XCTUnwrap(stops.dropFirst(2).first)
+        let departure = try XCTUnwrap(stops.dropFirst().first)
+        XCTAssertTrue(try XCTUnwrap(book.contentsStarts).contains(departure.start + 1))
+        for passage in departure.start..<shore.start {
+            XCTAssertEqual(book.audiobookRange(containing: passage), departure.start..<shore.start)
+        }
+        XCTAssertEqual(book.passages[shore.start].anchor.href, book.chapters[7].href)
+        XCTAssertNil(book.spokenStart(for: book.chapters[6]))
+        var sequence = ListeningSequence(edition: book)
+        sequence.update(position: shore.start, playing: false, now: .now) { _ in .seconds(8) }
+        XCTAssertNil(sequence.current)
+        sequence.update(position: shore.start + 1, playing: true, now: .now) { _ in .seconds(8) }
+        XCTAssertEqual(sequence.current?.label, "Jetty")
+        let home = try XCTUnwrap(stops.dropFirst(3).first)
+        XCTAssertNil(book.spokenStart(for: book.chapters[11]))
+        XCTAssertEqual(book.passages[home.start].anchor.href, book.chapters[12].href)
+        sequence.update(position: home.start, playing: false, now: .now) { _ in .seconds(8) }
+        XCTAssertEqual(sequence.current?.label, "Doorway")
+        XCTAssertEqual(stops.current(at: book.passages.count - 1), home)
+    }
+
+    func testChapterTitlesUsePublisherNavigationLabels() async throws {
+        let nav = """
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:ops="http://www.idpf.org/2007/ops">
+        <head><title>Contents</title></head><body>
+        <nav ops:type="landmarks"><ol><li><a href="ch1.xhtml">Start</a></li></ol></nav>
+        <nav ops:type="toc"><ol>
+          <li><a href="ch1.xhtml">Across   <em>the gallery</em></a></li>
+          <li><a href="ch2.xhtml"><img src="../Images/landing.jpg" alt="Homeward"/></a></li>
+        </ol></nav></body></html>
+        """
+        let source = try await variation(["OEBPS/Text/nav.xhtml": Data(nav.utf8)])
+        let edition = try await EPUBImporter().prepare(source: source, in: staging())
+        XCTAssertEqual(edition.chapters.map(\.title), ["Across the gallery", "Homeward"])
+        let original = try await EPUBImporter().prepare(source: fixture("LanternFerry"), in: staging())
+        XCTAssertEqual(edition.passages.map(\.spokenText), original.passages.map(\.spokenText))
+        XCTAssertEqual(edition.artwork.map(\.narrative), original.artwork.map(\.narrative))
+        XCTAssertEqual(edition.artwork.map(\.reachedAt), original.artwork.map(\.reachedAt))
     }
 
     func testJapaneseReadingAndVerticalRendition() async throws {

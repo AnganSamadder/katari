@@ -57,6 +57,27 @@ final class PremiumRequestReservationTests: XCTestCase {
         } catch PremiumReservationError.previousAttempt {}
     }
 
+    func testReimportWithInferredLanguageCannotDispatchAnOlderPaidRequestAgain() async throws {
+        let file = try file()
+        var old = edition()
+        old.language = "und"
+        let approved = try await quote(old)
+        let service = PremiumRequestReservations.shared
+        _ = try await service.submit(approved: approved, edition: old, ledger: file, checkAuthorization: {}) { _ in
+            Task { "first take" }
+        }
+        var updated = old
+        updated.narrationIdentity = old.narrationSource
+        updated.language = "en"
+        let repeatQuote = try await quote(updated)
+        do {
+            _ = try await service.submit(approved: repeatQuote, edition: updated, ledger: file, checkAuthorization: {}) { _ in
+                Self.unexpectedDispatch("Inferred language allowed a second paid request")
+            }
+            XCTFail("The earlier request should still be reserved")
+        } catch PremiumReservationError.previousAttempt {}
+    }
+
     func testRejectedSecondRequestReleasesOnlyItsReservationAndPreservesLegacyFields() async throws {
         let file = try file(), book = edition([String(repeating: "a", count: 1_200), "Two"])
         try Data(#"{"spent":80,"attempts":["old"],"retain":true,"consent":true,"extra":{"keep":7}}"#.utf8).write(to: file)

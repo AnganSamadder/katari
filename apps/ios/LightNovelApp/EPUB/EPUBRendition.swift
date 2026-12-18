@@ -15,6 +15,7 @@ final class EPUBRendition {
     let package: EPUBPackage
     let links: [String: String]
     var images: [String: RenditionAsset] = [:]
+    private(set) var largeImages: Set<String> = []
     var fonts: [String: String] = [:]
     var assets: [RenditionAsset] = []
     private var missingImages: Set<String> = []
@@ -54,11 +55,18 @@ final class EPUBRendition {
         }
     }
 
-    func image(at path: String) async throws -> RenditionAsset? {
+    func image(at path: String, optionalJacket: Bool = false) async throws -> RenditionAsset? {
         if let image = images[path] { return image }
         guard !missingImages.contains(path), let item = package.items[path], item.mediaType.hasPrefix("image/"),
               item.mediaType != "image/svg+xml", archive.entries[path] != nil else { return nil }
-        let data = try await archive.read(path, limit: 32 * 1024 * 1024)
+        let data: Data
+        do {
+            data = try await archive.read(path, limit: 32 * 1024 * 1024)
+        } catch where optionalJacket && !(error is CancellationError) {
+            try Task.checkCancellation()
+            missingImages.insert(path)
+            return nil
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(source) as String?, ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp"].contains(type),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -80,7 +88,30 @@ final class EPUBRendition {
         try await writeAsset(asset, data: encoded as Data)
         try (encoded as Data).write(to: files.resources.appendingPathComponent(asset.filename))
         images[path] = asset
+        if min(w, h) >= 160, max(w, h) >= 280, max(w, h) <= min(w, h) * 4 {
+            largeImages.insert(asset.filename)
+        }
         return asset
+    }
+
+    /// Consult only the publication's local resources, never a random interior illustration.
+    func jacket(marked: String?) async throws -> String? {
+        let named = package.items.values.filter { item in
+            guard item.mediaType.hasPrefix("image/") else { return false }
+            let stem = ((item.path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+            return ["cover", "frontcover", "cover-image", "表紙"].contains(stem) || item.id.lowercased() == "cover"
+        }.map(\.path).sorted()
+        for candidates in [package.coverCandidates, named] {
+            for path in candidates.prefix(4) {
+                try Task.checkCancellation()
+                if let image = images[path] { return image.filename }
+                // An optional, off-spine asset may be absent or corrupt.
+                guard let entry = archive.entries[path], entry.uncompressedSize <= 32 * 1024 * 1024 else { continue }
+                if let asset = try await image(at: path, optionalJacket: true) { return asset.filename }
+            }
+            if let marked { return marked }
+        }
+        return nil
     }
 
     func styles(for root: EPUBElement, at path: String) async throws -> String {
@@ -118,6 +149,11 @@ final class EPUBRendition {
             if !safe.isEmpty { attrs["style"] = safe }
         }
         let ariaHidden = ariaHiddenAncestor || node.attributes["aria-hidden"]?.lowercased() == "true"
+        let noticeIDs = package.notices.fragments[path]
+        func marksNotice(_ element: EPUBElement) -> Bool {
+            guard let id = element.attributes["id"] else { return false }
+            return noticeIDs?.contains(id) == true
+        }
         if node.name == "img" || node.name == "svg" {
             let ref = node.name == "img" ? node.attributes["src"] : node.descendants("image").first.flatMap { $0.attributes["href"] ?? $0.attributes["xlink:href"] }
             let alt: String
@@ -151,25 +187,37 @@ final class EPUBRendition {
                 replacement.children = [.text(alt)]
                 return replacement
             }
+            var notice = marksNotice(node)
             if node.name == "svg" {
-                // Keep cover semantics when replacing the publisher's SVG subtree with a raster.
-                let excludedIDs = package.frontMatterFragments[path] ?? []
-                func marksCover(_ element: EPUBElement) -> Bool {
-                    element.roles.contains("doc-cover") || element.epubTypes.contains("cover")
-                        || element.attributes["id"].map(excludedIDs.contains) == true
-                        || element.elements.contains(where: marksCover)
+                // Keep the exact target role when a nested SVG reference becomes one raster.
+                let coverIDs = package.coverDocuments.fragments[path]
+                let frontIDs = package.frontMatter.fragments[path]
+                var types = node.epubTypes
+                func collectRoles(_ element: EPUBElement) {
+                    if element.roles.contains("doc-cover") || element.epubTypes.contains("cover") {
+                        types.insert("cover")
+                    }
+                    if let id = element.attributes["id"], frontIDs?.contains(id) == true {
+                        types.insert(coverIDs?.contains(id) == true ? "cover" : "frontmatter")
+                    }
+                    if marksNotice(element) { notice = true }
+                    for child in element.elements { collectRoles(child) }
                 }
-                if marksCover(node) { attrs["epub:type"] = node.epubTypes.union(["cover"]).sorted().joined(separator: " ") }
+                collectRoles(node)
+                if types != node.epubTypes { attrs["epub:type"] = types.sorted().joined(separator: " ") }
             }
             attrs["src"] = "../Assets/" + image.filename
             attrs["alt"] = alt
-            return EPUBElement("img", attrs)
+            let imageNode = EPUBElement("img", attrs)
+            imageNode.isNoticeTarget = notice
+            return imageNode
         }
         if node.name == "a", let ref = node.attributes["href"], let local = resolveEPUBPath(ref, from: path),
            let target = links[local], let components = URLComponents(string: ref) {
             attrs["href"] = String(target.dropFirst("Text/".count)) + (components.percentEncodedFragment.map { "#" + $0 } ?? "")
         }
         let clean = EPUBElement(Self.allowed.contains(node.name) ? node.name : "span", attrs)
+        clean.isNoticeTarget = marksNotice(node)
         for child in node.children {
             switch child {
             case let .text(text): clean.children.append(.text(text))

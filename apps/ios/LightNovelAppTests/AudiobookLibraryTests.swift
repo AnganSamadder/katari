@@ -85,6 +85,10 @@ import XCTest
         XCTAssertEqual(reopened.entries(for: edition).map(\.id), ["second", "first"])
 
         let service = Service(status("first"), audio: audio)
+        let timing = reopened.timing(for: first)
+        XCTAssertNil(timing(0))
+        XCTAssertEqual(timing(1), 0.0..<1.0)
+        XCTAssertNil(timing(2))
         let loader = reopened.loader(first, edition: edition, api: AudiobookAPI(service: service))
         let outside = try await loader(0)
         XCTAssertNil(outside)
@@ -92,6 +96,8 @@ import XCTest
         XCTAssertEqual(known?.clips.first?.timings.first?.passage, 1)
         let next = try await loader(2)
         XCTAssertEqual(next?.clips.first?.timings.first?.passage, 2)
+        XCTAssertEqual(timing(2), 0.0..<1.0)
+        XCTAssertNil(timing(3))
         let calls = await service.calls
         XCTAssertEqual(calls, ["audio", "status", "audio"])
         XCTAssertEqual(reopened.selected(for: edition)?.status.completed, 2)

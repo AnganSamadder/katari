@@ -185,19 +185,32 @@ final class PlaybackPanelTests: XCTestCase {
         listen.tap()
         XCTAssertTrue(app.staticTexts[missingVoice].waitForExistence(timeout: 10))
         let next = app.buttons["Next passage"]
-        for _ in 0..<7 {
-            if app.staticTexts[target].exists { break }
+        let current = app.buttons["player.currentPassage"]
+        // The transcript loads rows lazily. A line can briefly disappear as
+        // the long paragraph scrolls past, so advance only on a confirmed step.
+        func assertPassage(_ number: Int) {
+            let label = NSPredicate(format: "label BEGINSWITH %@", "Passage \(number) of ")
+            XCTAssertTrue(app.staticTexts.matching(label).firstMatch.waitForExistence(timeout: 5))
+        }
+        assertPassage(1)
+        // Three sentences in the first chapter and two before the target in the second.
+        for number in 2...6 {
             XCTAssertTrue(next.isEnabled)
             next.tap()
+            assertPassage(number)
         }
-        XCTAssertTrue(app.staticTexts[target].exists)
-        app.buttons["Continue reading"].tap()
+        XCTAssertTrue(current.wait(for: \.label, toEqual: target, timeout: 6))
+        XCTAssertTrue(current.isSelected)
+        let fallback = app.buttons["Continue reading"]
+        XCTAssertTrue(fallback.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThanOrEqual(fallback.frame.height, 43.5)
+        fallback.tap()
         XCTAssertTrue(paragraph.wait(for: \.isHittable, toEqual: true, timeout: 20))
         XCTAssertTrue(app.buttons["reader.readHere"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         app.buttons["Done"].tap()
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
         listen.tap()
-        XCTAssertTrue(app.staticTexts[target].waitForExistence(timeout: 10))
+        XCTAssertTrue(current.wait(for: \.label, toEqual: target, timeout: 10))
         app.buttons["Device voice"].tap()
         XCTAssertTrue(app.staticTexts["No compatible voices are installed for qaa."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Apply"].exists)
@@ -301,10 +314,10 @@ final class PlaybackPanelTests: XCTestCase {
             if !previous.isEnabled { break }
             previous.tap()
         }
-        let first = app.staticTexts["A folded ticket lay beneath the lantern."]
-        XCTAssertTrue(first.exists)
+        let current = app.buttons["player.currentPassage"]
+        XCTAssertEqual(current.label, "A folded ticket lay beneath the lantern.")
         next.tap()
-        XCTAssertTrue(app.staticTexts["From the far bank came the sound of a bell."].exists)
+        XCTAssertEqual(current.label, "From the far bank came the sound of a bell.")
         XCTAssertEqual(toggle.label, "Play")
         app.buttons["Done"].tap()
         XCTAssertTrue(listen.waitForExistence(timeout: 8))
@@ -314,7 +327,7 @@ final class PlaybackPanelTests: XCTestCase {
         app.launch()
         XCTAssertTrue(listen.waitForExistence(timeout: 10))
         listen.tap()
-        XCTAssertTrue(app.staticTexts["From the far bank came the sound of a bell."].waitForExistence(timeout: 5))
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "From the far bank came the sound of a bell.", timeout: 5))
         XCTAssertEqual(toggle.label, "Pause")
         app.buttons["Done"].tap()
         XCTAssertTrue(listen.waitForExistence(timeout: 8))

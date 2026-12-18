@@ -20,7 +20,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
         scripts: [WKUserScript],
-        animatedLoad: Bool
+        animatedLoad: Bool,
+        spareRenderer: WebView?
     ) {
         super.init(
             viewModel: viewModel,
@@ -28,7 +29,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             scripts: [
                 WKUserScript(source: Self.reflowableScript, injectionTime: .atDocumentStart, forMainFrameOnly: false),
             ],
-            animatedLoad: animatedLoad
+            animatedLoad: animatedLoad,
+            spareRenderer: spareRenderer
         )
     }
 
@@ -155,7 +157,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // 0.2 seconds seems like a good value for it to work on an iPhone 5s.
         try? await Task.sleep(seconds: 0.2)
 
-        let location = pendingLocation
+        guard !Task.isCancelled, let location = pendingLocation else { return }
+        pendingLocation = nil
         await go(to: location.location, animated: location.animated)
 
         // The rendering is sometimes very slow. So in case we don't show the first page of the resource, we add
@@ -223,11 +226,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     /// Location to scroll to in the resource once the page is loaded.
-    private var pendingLocation: PendingLocation = .init(location: .start, animated: false)
+    private var pendingLocation: PendingLocation? = .init(location: .start, animated: false)
 
     override func go(to location: PageLocation, animated: Bool) async {
-        guard isSpreadLoaded else {
-            // Delays moving to the location until the document is loaded.
+        // JavaScript reports loaded before pagination settles. Keep the newest jump
+        // queued until the initial placement is consumed, including during that delay.
+        if pendingLocation != nil {
             pendingLocation = PendingLocation(location: location, animated: animated)
 
             await waitGoToCompletion()

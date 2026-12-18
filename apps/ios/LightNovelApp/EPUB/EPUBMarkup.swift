@@ -10,6 +10,8 @@ final class EPUBElement {
     let name: String
     var attributes: [String: String]
     let declaredEPUBType: String?
+    /// Package references apply to one occurrence, never to every copy of an image asset.
+    var isNoticeTarget = false
     var children: [EPUBContent] = []
     init(_ name: String, _ attributes: [String: String] = [:], declaredEPUBType: String? = nil) {
         self.name = name

@@ -154,15 +154,15 @@ struct MacRecordingImportTests {
     private func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     private func writeRecording(offset: Int = 1, starts: [Int] = [0, 6_000], model: String = "gpt-6.2-sol",
-                                wrongRate: Bool = false) throws {
+                                wrongRate: Bool = false, firstFrames: Int = 24_000) throws {
         func wave(_ frames: Int) -> Data {
             var data = NarrationFixtureAudio.wave(samples: frames)
             if !wrongRate { data.replaceSubrange(24..<32, with: [0xc0, 0x5d, 0, 0, 0x80, 0xbb, 0, 0]) }
             return data
         }
-        let first = wave(24_000), second = wave(12_000)
+        let first = wave(firstFrames), second = wave(12_000)
         let parts: [[String: Any]] = [
-            ["sha256": digest(first), "frames": 24_000, "first": 0, "starts": starts],
+            ["sha256": digest(first), "frames": firstFrames, "first": 0, "starts": starts],
             ["sha256": digest(second), "frames": 12_000, "first": 2, "starts": [0]]
         ]
         let manifest: [String: Any] = [
@@ -261,6 +261,133 @@ struct MacRecordingImportTests {
         #expect(saved == [2, 3])
         #expect(output.spoken.isEmpty)
     }
+
+    private var illustratedBook: Edition {
+        var book = edition
+        book.artwork = ["dock", "ferry", "moon"].map {
+            ArtOccurrence(id: $0, editionID: book.id, reachedAt: nil, resourcePath: $0,
+                          alt: "", narrative: false, listeningAt: 1)
+        }
+        return book
+    }
+
+    private func picture(_ player: PlaybackCoordinator) -> String? {
+        var sequence = ListeningSequence(edition: player.edition)
+        player.synchronize(&sequence, timing: .init(minimum: 10), skipOpening: true)
+        return sequence.current?.resource
+    }
+
+    private func laterPart(output: PlaybackTests.Output) -> PlaybackCoordinator {
+        let player = PlaybackCoordinator(edition: illustratedBook, position: 3, output: output,
+                                         selectVoice: { "voice" }, savePosition: { _ in true })
+        player.restoreAudiobook(timing: { $0 == 2 ? 0.0..<18.0 : nil }, loader: { _ in nil })
+        return player
+    }
+
+    @Test func shorterSelectionIgnoresUnplayedPartsOfThePreviousRecording() {
+        let visible = laterPart(output: PlaybackTests.Output())
+        let hidden = laterPart(output: PlaybackTests.Output())
+        defer { visible.close(); hidden.close() }
+        #expect(picture(visible) == "ferry")
+        for player in [visible, hidden] {
+            player.restoreAudiobook(timing: { $0 == 3 ? 0.0..<3.0 : nil }, loader: { _ in nil })
+            #expect(picture(player) == "dock")
+        }
+    }
+
+    @Test func deviceVoiceMustStartBeforeReplacingThePausedAudiobookClock() throws {
+        let output = PlaybackTests.Output()
+        let player = laterPart(output: output)
+        defer { player.close() }
+        player.useDeviceNarration()
+        #expect(picture(player) == "ferry")
+        output.rejectSpeech = true
+        player.play()
+        #expect(player.isPlaying == false)
+        #expect(picture(player) == "ferry")
+        output.rejectSpeech = false
+        player.play()
+        let stale = try #require(output.speechStarted)
+        player.pause()
+        stale()
+        #expect(picture(player) == "ferry")
+        player.play()
+        #expect(picture(player) == "ferry")
+        let started = try #require(output.speechStarted)
+        started()
+        #expect(picture(player) == "dock")
+
+        let fallback = PlaybackTests.Output()
+        let short = laterPart(output: fallback)
+        defer { short.close() }
+        short.useDeviceNarration()
+        short.play()
+        let finish = try #require(fallback.finished)
+        finish(.completed)
+        #expect(short.position == 4)
+        #expect(picture(short) == "dock")
+    }
+
+    @Test func openingALaterPartShowsTheSamePictureAsPlayingThrough() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = illustratedBook
+        try writeRecording(firstFrames: 18 * 24_000)
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await library.importRecording(source, edition: book)
+        let entry = try #require(library.entries(for: book).first)
+        try #require(entry.offset == 1)
+        let timing = library.timing(for: entry)
+        #expect(timing(0) == nil)
+        #expect(timing(1) == 0.0..<0.25)
+        #expect(timing(2) == 0.25..<18.0)
+        #expect(timing(3) == 0.0..<0.5)
+        #expect(timing(4) == nil)
+
+        func makePlayer(at passage: Int, output: PlaybackTests.Output) -> PlaybackCoordinator {
+            let player = PlaybackCoordinator(edition: book, position: passage, output: output,
+                                             selectVoice: { nil }, savePosition: { _ in true })
+            player.restoreAudiobook(timing: library.timing(for: entry),
+                                    loader: library.loader(entry, edition: book, api: nil))
+            return player
+        }
+        func waitForClip(_ player: PlaybackCoordinator) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(player.currentClip != nil)
+        }
+
+        let output = PlaybackTests.Output()
+        let through = makePlayer(at: 1, output: output)
+        defer { through.close() }
+        through.play()
+        try await waitForClip(through)
+        output.clipFinished?(true)
+        try await waitForClip(through)
+        try #require(through.position == 3)
+        #expect(picture(through) == "ferry")
+
+        let freshOutput = PlaybackTests.Output()
+        let fresh = makePlayer(at: 3, output: freshOutput)
+        defer { fresh.close() }
+        #expect(picture(fresh) == picture(through))
+        #expect(fresh.seek(to: 2))
+        #expect(picture(fresh) == "dock")
+        #expect(fresh.seek(to: 3))
+        #expect(picture(fresh) == "ferry")
+        #expect(freshOutput.clipStarts.isEmpty)
+        fresh.play()
+        try await waitForClip(fresh)
+        #expect(picture(fresh) == picture(through))
+        fresh.setRate(2)
+        #expect(picture(fresh) == "dock")
+        fresh.setRate(1)
+        fresh.pause()
+        #expect(picture(fresh) == "ferry")
+        fresh.useDeviceNarration()
+        #expect(fresh.isPlaying == false)
+        #expect(picture(fresh) == "ferry")
+    }
+
 
     private func add(_ range: Range<Int>, to library: AudiobookLibrary, book: Edition,
                      voice: String = "Warm", extraRole: Bool = false, voiceKey: String? = nil) async throws {
@@ -407,6 +534,54 @@ struct MacRecordingImportTests {
         #expect(reopened.recordings(for: edition).map(\.range) == [1..<4])
         #expect(await reopened.downloaded(preview))
         #expect(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test(arguments: [[], [0, 1, 2, 3], [0, 3]])
+    func importedChapterSleepAndScrubbingFollowTheMenuAcrossSplitDocuments(contents: [Int]) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = edition
+        book.title = "Moon River, Volume 1"
+        book.contentsStarts = contents
+        let subsection = contents == [0, 3] ? "A named subsection" : "4"
+        let labels = ["Chapter 1: Departure", subsection, book.title, "Chapter 2: Return"]
+        book.chapters = labels.enumerated().map { i, title in
+            BookChapter(href: "\(i).xhtml", title: title, firstPassage: i)
+        }
+        for i in book.passages.indices {
+            let document = min(i, 3)
+            book.passages[i].anchor.href = book.chapters[document].href
+            book.passages[i].anchor.spineIndex = document
+        }
+        #expect(book.listeningChapters.map(\.start) == (contents == [0, 3] ? [0, 1, 3] : [0, 3]))
+        #expect(AudiobookScope.chapter.range(book, at: 1) == 0..<3)
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<5, to: library, book: book)
+        let entry = try #require(library.entries(for: book).first)
+        try #require(library.select(entry, edition: book))
+        let recording = try #require(library.selectedRecording(for: book))
+        let clock = try #require(AudiobookTimeline(recording, edition: book))
+        #expect(clock.bounds(.chapter, at: 1) == 0..<36_000)
+        let player = PlaybackCoordinator(edition: book, position: 0, output: PlaybackTests.Output(),
+                                         selectVoice: { nil }, savePosition: { _ in true })
+        defer { player.close() }
+        player.restoreAudiobook(timeline: clock, loader: library.loader(entry, edition: book, api: AudiobookAPI(service: Offline())))
+        player.sleepAtChapterEnd()
+        #expect(player.sleepTimer == .chapterEnd(3))
+        player.seekAudiobook(toFrame: 24_000, in: clock.id)
+        #expect(player.sleepTimer == .chapterEnd(3))
+        player.seekAudiobook(toFrame: 36_000, in: clock.id)
+        #expect(player.sleepTimer == nil)
+        // A loaded clip takes the in-place seek path rather than loading a new part.
+        try #require(player.seekAudiobook(toFrame: 0, in: clock.id))
+        player.play()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(player.currentClip != nil)
+        player.sleepAtChapterEnd()
+        try #require(player.seekAudiobook(toFrame: 12_000, in: clock.id))
+        #expect(player.sleepTimer == .chapterEnd(3))
+        try #require(player.seekAudiobook(toFrame: 36_000, in: clock.id))
+        #expect(player.sleepTimer == nil)
     }
 
     @Test func joiningAdjacentFilesPreservesBoundariesAndSeeksAcrossPartsWithoutPlayingWhilePaused() async throws {

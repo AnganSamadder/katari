@@ -7,7 +7,7 @@ final class EPUBTimeline {
     let editionID: String
     private(set) var passages: [Passage] = []
     private(set) var artwork: [ArtOccurrence] = []
-    private var pendingArt: [(index: Int, sourceOffset: Int)] = []
+    private var pendingArt: [(index: Int, sourceOffset: Int, listen: Bool)] = []
     private var nextPendingArt = 0
     private var indexedLength = 0
 
@@ -16,6 +16,7 @@ final class EPUBTimeline {
     private struct Block {
         var selector: String
         var start: Int
+        var kind: EPUBOpening.Kind?
     }
     private struct Reading {
         var range: NSRange
@@ -115,7 +116,9 @@ final class EPUBTimeline {
     private static let blocks = Set(blockNames.split(separator: " ").map(String.init))
 
     func index(_ body: EPUBElement, href: String, spineIndex: Int, title: String, language: String,
-               front: Bool, coverFiles: Set<String>, excludedIDs: Set<String> = []) throws {
+               front: Bool, coverFiles: Set<String>, excludedIDs: Set<String> = [], largeImages: Set<String> = [],
+               boilerplate: Bool = false) throws -> EPUBOpening {
+        var opening = EPUBOpening()
         var ids: [String: Int] = [:]
         var excludedFigures: Set<ObjectIdentifier> = []
         func indexIDs(_ node: EPUBElement, enclosingFigure: EPUBElement?) {
@@ -123,6 +126,10 @@ final class EPUBTimeline {
             if let id = node.attributes["id"] {
                 ids[id, default: 0] += 1
                 if excludedIDs.contains(id), let figure { excludedFigures.insert(ObjectIdentifier(figure)) }
+                // Some landmark links point to an empty anchor beside the image.
+                if node.isNoticeTarget, node.name == "a", node.children.isEmpty {
+                    figure?.isNoticeTarget = true
+                }
             }
             for child in node.elements { indexIDs(child, enclosingFigure: figure) }
         }
@@ -178,11 +185,14 @@ final class EPUBTimeline {
                 spoken += source.substring(with: NSRange(location: cursor, length: NSMaxRange(display) - cursor))
                 let sentenceStart = chapterStart + runStart + display.location
                 while nextPendingArt < pendingArt.count, pendingArt[nextPendingArt].sourceOffset <= sentenceStart {
-                    artwork[pendingArt[nextPendingArt].index].reachedAt = passages.count
+                    let pending = pendingArt[nextPendingArt]
+                    if artwork[pending.index].narrative { artwork[pending.index].reachedAt = passages.count }
+                    if pending.listen { artwork[pending.index].listeningAt = passages.count }
                     nextPendingArt += 1
                 }
                 let anchor = BookAnchor(editionID: editionID, href: href, spineIndex: spineIndex, selector: block.selector,
                                         offset: runStart - block.start + display.location, length: display.length, quote: quote)
+                opening.record(block.kind, at: passages.count)
                 passages.append(Passage(anchor: anchor, spokenText: spoken))
                 guard passages.count <= 200_000 else { throw EPUBImportError.oversized }
             }
@@ -210,19 +220,25 @@ final class EPUBTimeline {
         }
 
         func visit(_ node: EPUBElement, selector path: String, block parent: Block,
-                   speak: Bool, figure: Bool, excluded: Bool) throws {
+                   speak: Bool, figure: Bool, excluded: Bool, decorative: Bool = false, boilerplate: Bool) throws {
             if ["rt","rtc","rp"].contains(node.name) { return }
             let selector: String
             if let id = node.attributes["id"], ids[id] == 1, id.utf8.count <= 128,
                id.range(of: #"^[A-Za-z_][A-Za-z0-9_-]*$"#, options: .regularExpression) != nil {
                 selector = "#" + id
             } else { selector = path }
-            let block = Self.blocks.contains(node.name) ? Block(selector: selector, start: position) : parent
+            let block = Self.blocks.contains(node.name)
+                ? Block(selector: selector, start: position, kind: EPUBOpening.kind(of: node) ?? parent.kind) : parent
             let isTitle = ["h1","h2"].contains(node.name) && node.trimmedText == title
             let visible = speak && !isTitle && node.attributes["aria-hidden"]?.lowercased() != "true"
             let types = node.epubTypes
             let classes = Set((node.attributes["class"] ?? "").lowercased().split { !$0.isLetter })
             let isFigure = figure || node.startsFigure
+            let boilerplate = EPUBOpening.listeningBoilerplate(node, inherited: boilerplate)
+            let decoration = decorative || !visible || node.name == "nav"
+                || !classes.isDisjoint(with: ["ornament", "decoration", "icon", "logo", "banner", "advertisement"])
+                || !types.isDisjoint(with: ["toc", "loi", "copyright-page", "backmatter", "advertisement"])
+                || ["presentation", "none"].contains(node.roles.first)
             let omitArt = excluded || excludedFigures.contains(ObjectIdentifier(node)) || node.attributes["id"].map(excludedIDs.contains) == true
                 || !classes.isDisjoint(with: ["cover", "gallery", "ornament", "decoration", "icon", "logo"])
                 || !types.isDisjoint(with: ["cover","frontmatter","titlepage","toc","loi","backmatter","copyright-page"])
@@ -237,7 +253,8 @@ final class EPUBTimeline {
                 if narrative { node.attributes["data-katari-artwork"] = id }
                 artwork.append(ArtOccurrence(id: id, editionID: editionID, reachedAt: nil, resourcePath: filename,
                                              alt: alt, narrative: narrative, figureHref: narrative ? href : nil))
-                if narrative { pendingArt.append((artwork.count - 1, chapterStart + position)) }
+                let listen = !decoration && !boilerplate && (narrative || largeImages.contains(filename))
+                if narrative || listen { pendingArt.append((artwork.count - 1, chapterStart + position, listen)) }
                 return
             }
             if block.selector != parent.selector || !visible || node.name == "br" { try flush() }
@@ -263,7 +280,8 @@ final class EPUBTimeline {
                     }
                     names[element.name, default: 0] += 1
                     try visit(element, selector: "\(selector) > \(element.name):nth-of-type(\(names[element.name]!))",
-                              block: block, speak: visible, figure: isFigure, excluded: omitArt)
+                              block: block, speak: visible, figure: isFigure, excluded: omitArt,
+                              decorative: decoration, boilerplate: boilerplate)
                     if node.name == "ruby", element.name == "rb" || position > start {
                         ruby.addBase(NSRange(location: start, length: position - start), explicit: element.name == "rb")
                     }
@@ -272,7 +290,17 @@ final class EPUBTimeline {
             if block.selector != parent.selector || !visible { try flush() }
         }
 
-        try visit(body, selector: "body", block: Block(selector: "body", start: 0), speak: true, figure: false, excluded: front)
+        try visit(body, selector: "body", block: Block(selector: "body", start: 0), speak: true, figure: false,
+                  excluded: front, boilerplate: boilerplate)
         try flush()
+        return opening
+    }
+
+    /// Plates after the last sentence become available on natural completion.
+    /// The reader's reached-at anchor is deliberately left untouched.
+    func finishListening() {
+        for pending in pendingArt.dropFirst(nextPendingArt) where pending.listen {
+            artwork[pending.index].listeningAt = passages.count
+        }
     }
 }

@@ -11,7 +11,8 @@ struct ReadingPreferences: DynamicProperty {
 
     static func resetReadingAndAudio(in defaults: UserDefaults = .standard) {
         for key in ["reading.theme", "reading.scale", "reading.leading", "reading.margin",
-                    "reading.publisherFont", "reading.follow", "reading.layout", "audio.rate", "audio.private"] {
+                    "reading.publisherFont", "reading.follow", "reading.layout", "audio.rate", "audio.private",
+                    "audio.illustrations", "audio.minimum", "audio.maximum", "audio.serif", "audio.skipOpening"] {
             defaults.removeObject(forKey: key)
         }
     }

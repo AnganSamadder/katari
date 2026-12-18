@@ -57,9 +57,9 @@ struct PremiumChapterQuote: Equatable, Sendable {
         return requestIDs.enumerated().compactMap { cachedBytesByRequest[$0.element] != nil ? nil : $0.offset }
     }
     var characters: Int { missingIndices.reduce(0) { $0 + chunks[$1].characters } }
-    var requestIDs: [String] {
-        chunks.map { $0.requestID(editionID: editionID, language: language, voice: voice, model: model) }
-    }
+    // Bind the exact UTF-8 payloads once, after resolving historical chunk boundaries.
+    private let resolvedRequestIDs: [String]
+    var requestIDs: [String] { resolvedRequestIDs }
     var microdollars: Int { characters * model.microdollarsPerCharacter }
 
     static func isValidVoice(_ voice: String) -> Bool {
@@ -78,13 +78,16 @@ struct PremiumChapterQuote: Equatable, Sendable {
             throw PremiumQuoteError.unavailable
         }
 
+        let language = edition.narrationSource.language
         func key(_ chunk: Chunk) -> String {
-            chunk.requestID(editionID: edition.id, language: edition.language, voice: voice, model: model)
+            chunk.requestID(editionID: edition.id, language: language, voice: voice, model: model)
         }
         let excerptKeys = history.attempts.intersection(history.excerptAttempts)
         let regular = try makeChunks(in: range, edition: edition)
         var chunks = try recoveringExcerpts(in: range, edition: edition, regular: regular, excerptKeys: excerptKeys, key: key)
-        var possibleAttempts = Set((regular + chunks).map(key))
+        var requestIDs = chunks.map(key)
+        var possibleAttempts = Set(requestIDs)
+        if !excerptKeys.isEmpty { possibleAttempts.formUnion(regular.map(key)) }
         // A trailing empty spine item used to separate the chapter's final spoken passage.
         if !history.attempts.isEmpty, let chapter, chapter + 1 < edition.chapters.count,
            range.upperBound == edition.passages.count, range.count > 1 {
@@ -94,16 +97,19 @@ struct PremiumChapterQuote: Equatable, Sendable {
                 possibleAttempts.formUnion(original.map(key))
                 split += try recoveringExcerpts(in: bounds, edition: edition, regular: original, excerptKeys: excerptKeys, key: key)
             }
-            let splitKeys = Set(split.map(key))
+            let splitIDs = split.map(key)
+            let splitKeys = Set(splitIDs)
             possibleAttempts.formUnion(splitKeys)
-            if !history.attempts.isDisjoint(with: splitKeys.subtracting(chunks.map(key))) {
+            if !history.attempts.isDisjoint(with: splitKeys.subtracting(requestIDs)) {
                 chunks = split
+                requestIDs = splitIDs
             }
         }
         guard chunks.count <= 12 else { throw PremiumQuoteError.chapterLimit }
         let attempted = !history.attempts.subtracting(cachedBytesByRequest.keys).isDisjoint(with: possibleAttempts)
-        let quote = Self(editionID: edition.id, bookTitle: edition.title, language: edition.language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
-                    passages: range, chunks: chunks, voice: voice, model: model, cachedBytesByRequest: cachedBytesByRequest)
+        let quote = Self(editionID: edition.id, bookTitle: edition.narrationTitle, language: language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
+                    passages: range, chunks: chunks, voice: voice, model: model, cachedBytesByRequest: cachedBytesByRequest,
+                    resolvedRequestIDs: requestIDs)
         guard quote.cachedRequestIDs.isSubset(of: quote.requestIDs) else { throw PremiumReservationError.stale }
         return quote
     }

@@ -39,11 +39,9 @@ final class ShellSmokeTests: XCTestCase {
 
     @MainActor func testLaunchIntoShelf() {
         let app = XCUIApplication()
+        app.launchArguments = ["--qa-library"]
         app.launch()
         XCTAssertTrue(app.navigationBars["Shelf"].waitForExistence(timeout: 12))
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Shelf on launch"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        XCTAssertTrue(app.buttons["shelf.settings"].waitForExistence(timeout: 5))
     }
 }

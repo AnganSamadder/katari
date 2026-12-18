@@ -2,6 +2,13 @@ import ReadiumZIPFoundation
 import XCTest
 
 final class EPUBReaderTests: XCTestCase {
+    @MainActor private func keepReaderScreen(_ name: String) {
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = name
+        screen.lifetime = .keepAlways
+        add(screen)
+    }
+
     #if READER_QA && targetEnvironment(simulator)
     @MainActor func testRecoveringBookmarkOpensChosenChapterAndRestoresItAfterRelaunch() {
         continueAfterFailure = false
@@ -124,12 +131,12 @@ final class EPUBReaderTests: XCTestCase {
     }
 
     @MainActor func testReadAndBrowseWithoutMovingNarration() {
-        checkReader(demo: "shelf.demo", opening: "A folded ticket lay beneath the lantern.",
+        checkReader(demo: "shelf.demo", firstChapter: "The last crossing", opening: "A folded ticket lay beneath the lantern.",
                     chapter: "The morning ticket", passage: "In the morning, Mira unfolded the ticket.")
     }
 
     @MainActor func testReadJapaneseEdition() {
-        checkReader(demo: "shelf.demo.japanese", opening: "折り畳んだ切符があった",
+        checkReader(demo: "shelf.demo.japanese", firstChapter: "最後の渡し", opening: "折り畳んだ切符があった",
                     chapter: "朝の切符", passage: "翌朝、ミラは切符の裏を見た")
     }
 
@@ -214,6 +221,8 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
         let sentence = try XCTUnwrap(toggle.value as? String)
         let position = try XCTUnwrap(caption.value as? String)
+        XCTAssertEqual(caption.label, sentence)
+        keepReaderScreen("Reader following a long sentence")
         page.swipeUp()
         page.swipeUp()
         let browsed = try visibleMarkers(in: app)
@@ -229,8 +238,58 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, sentence)
         XCTAssertEqual(caption.value as? String, position)
         XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
+        keepReaderScreen("Reader browsing away from narration")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["shelf.read"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testReaderNarrationControlsKeepTheSamePassageOnInkAfterRotation() async throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let app = try await openMarkerReader(longFirstMarker: true, automaticFollow: true,
+                                             launchArguments: ["-reading.theme", "ink", "-reading.layout", "single"])
+        let listen = app.buttons["reader.listenHere"]
+        let read = app.buttons["reader.readHere"]
+        let toggle = app.buttons["reader.toggle"]
+        let follow = app.buttons["reader.follow"]
+        let passage = app.staticTexts["reader.narrationPassage"]
+        XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        listen.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
+        let quote = try XCTUnwrap(toggle.value as? String)
+        let position = try XCTUnwrap(passage.value as? String)
+        let window = app.windows.containing(.button, identifier: "reader.toggle").firstMatch
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .portrait] {
+            device.orientation = orientation
+            let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let bounds = window.frame
+                return !bounds.isEmpty && (bounds.width > bounds.height) == orientation.isLandscape
+            }, object: nil)
+            await fulfillment(of: [laidOut], timeout: 10)
+            XCTAssertTrue(listen.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            for control in [read, toggle, listen, follow] {
+                XCTAssertTrue(control.isHittable)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 43.5)
+                XCTAssertGreaterThanOrEqual(control.frame.width, 43.5)
+                XCTAssertTrue(window.frame.contains(control.frame))
+            }
+            XCTAssertFalse(read.frame.intersects(toggle.frame))
+            XCTAssertFalse(listen.frame.intersects(toggle.frame))
+            XCTAssertEqual(read.label, "Read Here")
+            XCTAssertEqual(listen.label, "Listen Here")
+            XCTAssertEqual(passage.label, quote)
+            XCTAssertEqual(passage.value as? String, position)
+            XCTAssertEqual(toggle.label, "Resume")
+            XCTAssertGreaterThan(app.webViews.firstMatch.frame.height, 80)
+            keepReaderScreen(orientation.isLandscape ? "Reader on Ink in landscape" : "Reader on Ink in portrait")
+        }
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 6))
+        toggle.tap()
     }
 
     @MainActor func testHideAndShowControlsKeepsDeepVerticalPassageVisible() async throws {
@@ -272,6 +331,7 @@ final class EPUBReaderTests: XCTestCase {
         theme.tap()
         app.buttons["Paper"].tap()
         XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        keepReaderScreen("Reader on Paper")
         app.webViews.firstMatch.swipeUp()
         app.webViews.firstMatch.swipeUp()
         let markers = try visibleMarkers(in: app)
@@ -282,6 +342,7 @@ final class EPUBReaderTests: XCTestCase {
         theme.tap()
         app.buttons["Sepia"].tap()
         XCTAssertTrue(try visibleMarkers(in: app).contains(middle))
+        keepReaderScreen("Reader on Sepia")
 
         app.terminate()
         app.launch()
@@ -464,8 +525,9 @@ final class EPUBReaderTests: XCTestCase {
         app.terminate()
         app.launch()
         app.buttons["shelf.listen"].tap()
-        let spoken = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker ")).firstMatch
+        let spoken = app.buttons["player.currentPassage"]
         XCTAssertTrue(spoken.waitForExistence(timeout: 10))
+        XCTAssertTrue(spoken.isSelected)
         XCTAssertTrue(visible.contains(spoken.label), "Playback opened on \(spoken.label); visible before saving: \(visible)")
     }
 
@@ -546,20 +608,30 @@ final class EPUBReaderTests: XCTestCase {
                                                                     "In the morning, Mira unfolded the ticket.")).firstMatch
         XCTAssertTrue(morning.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(back.exists)
+        XCTAssertNotEqual(read.value as? String, "Saved")
+        let saved = app.buttons.matching(identifier: "reader.readHere").matching(NSPredicate(format: "value == %@", "Saved")).firstMatch
         read.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertEqual(read.label, "Read Here")
+        keepReaderScreen("Read Here confirms a saved position")
         XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(saved.waitForNonExistence(timeout: 6))
         read.tap() // Selecting the same sentence keeps the previous return point.
-        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.isEnabled)
         back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        XCTAssertNotEqual(read.value as? String, "Saved")
         XCTAssertTrue(try visibleMarkers(in: app).contains { $0.hasPrefix("Marker 1 ") })
         XCTAssertFalse(app.buttons["reader.toggle"].exists)
         app.buttons["Done"].tap()
         app.terminate()
         app.launch()
         app.buttons["shelf.listen"].tap()
-        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 ")).firstMatch
+        let first = app.buttons["player.currentPassage"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(first.label.hasPrefix("Marker 1 "))
     }
 
     @MainActor func testJumpBackAfterListenHereReplacesThePreviousReturnPoint() async throws {
@@ -688,36 +760,44 @@ final class EPUBReaderTests: XCTestCase {
         let toggle = app.buttons["player.toggle"]
         let chapters = app.buttons["player.chapters"]
         let timer = app.buttons["player.sleep"]
-        let secondOpening = app.staticTexts.matching(NSPredicate(format: "label == %@", opening)).firstMatch
+        let current = app.buttons["player.currentPassage"]
+        let sheet = app.navigationBars["Chapters"]
+        func chooseChapter(_ title: String) {
+            XCTAssertTrue(chapters.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            chapters.tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+            app.buttons[title].tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(chapters.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            XCTAssertEqual(chapters.value as? String, title)
+        }
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
         toggle.tap()
-        XCTAssertTrue(chapters.isHittable)
-        chapters.tap()
-        app.buttons["The morning ticket"].tap()
-        XCTAssertTrue(secondOpening.exists)
+        chooseChapter("The morning ticket")
+        XCTAssertTrue(current.wait(for: \.label, toEqual: opening, timeout: 6))
+        XCTAssertTrue(current.isSelected)
+        keepReaderScreen("Chapter selection with paused narration")
         XCTAssertEqual(toggle.label, "Play")
         timer.tap()
         app.buttons["15 minutes"].tap()
         toggle.tap()
-        chapters.tap()
-        app.buttons["The last crossing"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 stands")).firstMatch.exists)
+        chooseChapter("The last crossing")
+        XCTAssertTrue(current.label.hasPrefix("Marker 1 stands"))
         XCTAssertEqual(toggle.label, "Pause")
         XCTAssertEqual(timer.label, "Sleep timer · 15 min")
         toggle.tap()
 
         timer.tap()
         app.buttons["End of chapter"].tap()
-        chapters.tap()
-        app.buttons["The morning ticket"].tap()
-        XCTAssertTrue(secondOpening.exists)
+        chooseChapter("The morning ticket")
+        XCTAssertTrue(current.wait(for: \.label, toEqual: opening, timeout: 6))
         XCTAssertEqual(toggle.label, "Play")
         XCTAssertEqual(timer.label, "Sleep timer")
         app.buttons["Done"].tap()
         app.terminate()
         app.launch()
         app.buttons["shelf.listen"].tap()
-        XCTAssertTrue(secondOpening.waitForExistence(timeout: 10))
+        XCTAssertTrue(current.wait(for: \.label, toEqual: opening, timeout: 10))
         XCTAssertEqual(toggle.label, "Pause")
     }
 
@@ -920,17 +1000,22 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.listenHere"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Done"].tap()
         app.buttons["shelf.listen"].tap()
-        let toggle = app.buttons["player.toggle"]
-        let timer = app.buttons["player.sleep"]
-        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
-        timer.tap()
+        let playerToggle = app.buttons["player.toggle"]
+        let playerTimer = app.buttons["player.sleep"]
+        let chapters = app.buttons["player.chapters"]
+        XCTAssertTrue(playerToggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        playerTimer.tap()
         app.buttons["15 minutes"].tap()
         app.buttons["Nightstand"].tap()
-        let exit = app.buttons["Exit nightstand"]
+        let screen = app.scrollViews["nightstand.scroll"]
+        let toggle = screen.buttons["player.toggle"]
+        let timer = screen.buttons["player.sleep"]
+        let exit = screen.buttons["Exit nightstand"]
         XCTAssertTrue(exit.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["player.chapters"].isHittable)
-        app.swipeDown()
+        XCTAssertFalse(chapters.isHittable)
+        screen.swipeDown()
         XCTAssertTrue(exit.isHittable)
+        XCTAssertEqual(screen.buttons.matching(identifier: "player.toggle").count, 1)
         XCTAssertEqual(toggle.label, "Pause")
         toggle.tap()
         XCTAssertEqual(toggle.label, "Play")
@@ -944,7 +1029,7 @@ final class EPUBReaderTests: XCTestCase {
             await fulfillment(of: [expected], timeout: 8)
         }
         func revealBelow(_ element: XCUIElement) {
-            for _ in 0..<4 where !element.isHittable { app.scrollViews["nightstand.scroll"].swipeUp() }
+            for _ in 0..<4 where !element.isHittable { screen.swipeUp() }
             XCTAssertTrue(element.isHittable)
         }
 
@@ -954,28 +1039,33 @@ final class EPUBReaderTests: XCTestCase {
         await rotate(to: .landscapeLeft)
         revealBelow(timer)
         timer.tap()
-        let fiveMinutes = app.buttons["5 minutes"]
+        let fiveMinutes = screen.buttons["5 minutes"]
         revealBelow(fiveMinutes)
         fiveMinutes.tap()
         XCTAssertNotNil(try XCTUnwrap(timer.value as? String).range(of: #"\b[45] minutes?\b"#, options: .regularExpression))
         XCTAssertFalse(fiveMinutes.exists)
         timer.tap()
-        let off = app.buttons["Turn off timer"]
+        let off = screen.buttons["Turn off timer"]
         revealBelow(off)
         off.tap()
         XCTAssertEqual(timer.label, "Sleep timer")
         XCTAssertTrue((timer.value as? String ?? "").isEmpty)
         timer.tap()
-        let chapterEnd = app.buttons["End of chapter"]
+        let chapterEnd = screen.buttons["End of chapter"]
         revealBelow(chapterEnd)
         chapterEnd.tap()
         revealBelow(exit)
         exit.tap()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
         await rotate(to: .portrait)
-        XCTAssertTrue(app.buttons["player.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertEqual(timer.label, "Sleep at chapter end")
-        XCTAssertEqual(toggle.label, "Play")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 1 stands")).firstMatch.exists)
+        XCTAssertTrue(chapters.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "player.toggle").count, 1)
+        XCTAssertEqual(playerTimer.label, "Sleep at chapter end")
+        XCTAssertEqual(playerToggle.label, "Play")
+        let current = app.buttons["player.currentPassage"]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertTrue(current.isSelected)
+        XCTAssertTrue(current.label.hasPrefix("Marker 1 stands"))
     }
 
     @MainActor func testSleepTimerInListenPanelAndReader() async throws {
@@ -1367,16 +1457,26 @@ final class EPUBReaderTests: XCTestCase {
         let read = app.buttons["reader.readHere"]
         let listen = app.buttons["reader.listenHere"]
         let toggle = app.buttons["reader.toggle"]
-        func contents() {
+        func contents(chapter: String?) {
             XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+            let label = chapter.map { "Reader options, current chapter: \($0)" } ?? "Reader options"
+            XCTAssertTrue(options.wait(for: \.label, toEqual: label, timeout: 5), options.label)
             options.tap()
             app.buttons["Contents"].tap()
             XCTAssertTrue(app.navigationBars["Contents"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["Morning"].waitForExistence(timeout: 5))
+            let current = app.staticTexts["reader.contents.chapter"]
+            if let chapter {
+                XCTAssertTrue(current.wait(for: \.label, toEqual: "Current chapter: \(chapter)", timeout: 5))
+            } else {
+                XCTAssertFalse(current.exists, "A document with several destinations cannot identify the active fragment.")
+            }
         }
-        func selectPier() {
-            contents()
+        func selectPier(from chapter: String?) {
+            contents(chapter: chapter)
             app.buttons["Expand Morning"].tap()
             app.buttons["Expand Harbor"].tap()
+            XCTAssertTrue(app.buttons["Bank"].exists)
             app.buttons["Pier"].tap()
         }
 
@@ -1387,14 +1487,15 @@ final class EPUBReaderTests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Resume", timeout: 10))
         let paused = try XCTUnwrap(toggle.value as? String)
         let pier = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marker 70 stands")).firstMatch
-        selectPier()
+        selectPier(from: nil)
         XCTAssertTrue(pier.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(app.buttons["reader.follow"].isEnabled)
-        contents()
+        contents(chapter: nil)
+        keepReaderScreen("Contents separates browsing from saving")
         app.buttons["Morning"].tap()
         let chart = app.webViews.images.matching(NSPredicate(format: "label CONTAINS %@", "Harbor chart")).firstMatch
         XCTAssertTrue(chart.wait(for: \.isHittable, toEqual: true, timeout: 15))
-        selectPier()
+        selectPier(from: "Morning")
         XCTAssertTrue(pier.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertTrue(read.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertEqual(toggle.label, "Resume")
@@ -2180,12 +2281,13 @@ final class EPUBReaderTests: XCTestCase {
             try await replaceEntry(path, with: html)
         }
         let second = twoSentences ? " A boat returns from the other side with the last passengers of the afternoon." : ""
+        let anchors = [1: "bank", 70: "桟橋"]
         let lines = (1...markerCount).map { index in
             if vertical {
                 return "<p>Marker \(index) " + String(repeating: "船が岸辺に戻るのを待つ", count: 12) + "。</p>"
             }
             let extra = longFirstMarker && index == 1 ? String(repeating: " and watch the tide", count: 35) : ""
-            let id = nestedContents && index == 70 ? " id=\"桟橋\"" : ""
+            let id = nestedContents ? anchors[index].map { " id=\"\($0)\"" } ?? "" : ""
             return "<p\(id)>Marker \(index) stands on the bank where the passengers wait for the returning ferry\(extra).\(second)</p>"
         }
         try await replaceChapter("OEBPS/Text/ch1.xhtml", paragraphs: firstChapter ?? lines.joined())
@@ -2195,6 +2297,7 @@ final class EPUBReaderTests: XCTestCase {
             try await replaceChapter("OEBPS/Text/nav.xhtml", paragraphs: """
                 <nav xmlns:ops="http://www.idpf.org/2007/ops" ops:type="toc"><ol>
                 <li><a href="ch2.xhtml#plate">Morning</a><ol><li><span>Harbor</span><ol>
+                <li><a href="ch1.xhtml#bank">Bank</a></li>
                 <li><a href="ch1.xhtml#%E6%A1%9F%E6%A9%8B">Pier</a></li></ol></li></ol></li></ol></nav>
                 """)
         }
@@ -2223,7 +2326,8 @@ final class EPUBReaderTests: XCTestCase {
         return visibleMarkers(snapshot)
     }
 
-    @MainActor private func checkReader(demo: String, opening: String, chapter: String, passage: String) {
+    @MainActor private func checkReader(demo: String, firstChapter: String, opening: String,
+                                       chapter: String, passage: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--qa-reset-library"]
@@ -2236,17 +2340,32 @@ final class EPUBReaderTests: XCTestCase {
         done.tap()
         let read = app.buttons["shelf.read"]
         read.tap()
+        XCTAssertFalse(app.buttons["Try Again"].exists)
         func passageElement(_ text: String) -> XCUIElement {
             app.webViews.descendants(matching: .staticText).matching(
                 NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         }
+        let options = app.buttons["reader.chapters"]
+        func checkChapter(_ title: String) {
+            XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            XCTAssertTrue(options.wait(for: \.label, toEqual: "Reader options, current chapter: \(title)", timeout: 5),
+                          options.label)
+        }
         XCTAssertTrue(passageElement(opening).wait(for: \.isHittable, toEqual: true, timeout: 20))
-        app.buttons["reader.chapters"].tap()
+        checkChapter(firstChapter)
+        options.tap()
         app.tapReaderOption(chapter)
         XCTAssertTrue(passageElement(passage).wait(for: \.isHittable, toEqual: true, timeout: 20))
+        checkChapter(chapter)
+        options.tap()
+        app.revealReaderOption(app.buttons[chapter])
+        keepReaderScreen("Current browsed chapter")
+        app.buttons[chapter].tap()
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         app.buttons["Done"].tap()
         read.tap()
         XCTAssertTrue(passageElement(opening).wait(for: \.isHittable, toEqual: true, timeout: 20))
+        checkChapter(firstChapter)
     }
 }
 

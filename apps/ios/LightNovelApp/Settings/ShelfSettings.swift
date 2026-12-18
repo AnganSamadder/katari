@@ -25,6 +25,7 @@ struct ShelfSettings: View {
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.speech-rate")
+                    NavigationLink("Listening display") { ListeningSettings() }
                     NavigationLink("Premium voice") { PremiumConnectionSettings() }
                 }
                 Section("Library") {
@@ -39,6 +40,7 @@ struct ShelfSettings: View {
                         List {
                             Section("Your library") {
                                 Text("Your imported books, bookmarks, collections and reading positions are stored on this device.")
+                                Text("Katari reads book details and covers from your EPUBs offline. If you choose Find missing details, only the search fields you submit go to Open Library. Previewing a cover requests that image from Open Library.")
                             }
                             Section("Device voices") {
                                 Text("Device narration reads passages aloud using a voice installed on this device.")
@@ -87,6 +89,7 @@ private struct ReaderHelp: View {
         List {
             Section("Import a book") {
                 Text("On the Shelf, tap Import EPUB and choose one or more files. Choose reflowable, DRM-free EPUBs. Fixed-layout books are unsupported.")
+                Text("Tap a title to edit its details or find a match in Open Library. Use Other editions to group translations or keep books separate. Each edition keeps its own reading position and bookmarks.")
             }
             Section("Read and listen") {
                 Text("On the Shelf, tap Listen to hear the book from your saved place. To start from the page instead, tap Read on the Shelf, then tap Listen Here to hear a sentence near the center of the page. Open Reader options for Find in book and Bookmarks.")

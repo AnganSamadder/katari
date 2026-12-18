@@ -6,12 +6,9 @@ struct PlateImage: View {
     let detail: Bool
     @Binding var zoom: CGFloat
     @Binding var center: UnitPoint
-    @State private var scrollPosition = ScrollPosition()
-    @State private var panning = false
     @Environment(\.displayScale) private var displayScale
     @State private var decoded: CGImage?
     @State private var failed = false
-    @GestureState private var magnification: CGFloat = 1
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,7 +46,8 @@ struct PlateImage: View {
             ZStack {
                 if let decoded {
                     if detail {
-                        zoomableImage(decoded, in: size)
+                        ZoomablePlate(image: decoded, size: size, zoom: $zoom, center: $center)
+                            .accessibilityIdentifier("artwork.canvas")
                     } else {
                         Image(decorative: decoded, scale: 1).resizable().scaledToFit()
                     }
@@ -104,8 +102,33 @@ struct PlateImage: View {
         let target = max(size.width, size.height) * displayScale * (detail ? 2 : 1)
         return Int(min(ceil(max(1, target) / 256) * 256, detail ? 3072 : 1536))
     }
+}
 
-    private func zoomableImage(_ image: CGImage, in size: CGSize) -> some View {
+struct ZoomablePlate: View {
+    let image: CGImage
+    let size: CGSize
+    @Binding var zoom: CGFloat
+    @Binding var center: UnitPoint
+    var onTap: (() -> Void)?
+    @State private var scrollPosition = ScrollPosition()
+    @State private var panning = false
+    @GestureState private var magnification: CGFloat = 1
+
+    var body: some View {
+        let magnify = MagnifyGesture()
+            .updating($magnification) { value, factor, _ in factor = value.magnification }
+            .onEnded { value in
+                zoom = min(4, max(1, zoom * value.magnification))
+                if zoom == 1 { center = .center }
+            }
+        if let onTap {
+            canvas.simultaneousGesture(magnify.exclusively(before: TapGesture().onEnded { onTap() }))
+        } else {
+            canvas.simultaneousGesture(magnify)
+        }
+    }
+
+    private var canvas: some View {
         let scale = min(size.width / CGFloat(image.width), size.height / CGFloat(image.height))
         let factor = min(4, max(1, zoom * magnification))
         let extent = CGSize(width: max(size.width, CGFloat(image.width) * scale * factor),
@@ -114,11 +137,11 @@ struct PlateImage: View {
         return ScrollView([.horizontal, .vertical]) {
             Image(decorative: image, scale: 1)
                 .resizable()
+                .interpolation(.high)
                 .frame(width: CGFloat(image.width) * scale * factor,
                        height: CGFloat(image.height) * scale * factor)
                 .frame(minWidth: size.width, minHeight: size.height)
         }
-        .accessibilityIdentifier("artwork.canvas")
         .scrollPosition($scrollPosition)
         .onChange(of: viewport, initial: true) {
             scrollPosition.scrollTo(point: viewport.offset(for: center))
@@ -129,9 +152,6 @@ struct PlateImage: View {
         .onScrollGeometryChange(for: CGPoint.self, of: { $0.contentOffset }) { _, offset in
             if panning { center = viewport.center(at: offset, preserving: center) }
         }
-        .simultaneousGesture(MagnifyGesture()
-            .updating($magnification) { value, factor, _ in factor = value.magnification }
-            .onEnded { value in zoom = min(4, max(1, zoom * value.magnification)) })
     }
 }
 

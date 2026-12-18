@@ -44,8 +44,8 @@ struct FindInBook: View {
                             let anchor = edition.passages[index].anchor
                             Button { select(index, .read) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    if let chapter = edition.chapters.first(where: { $0.href == anchor.href }) {
-                                        Text("\(chapter.title) · Passage \(index + 1)").font(.caption)
+                                    if let title = edition.chapterTitle(at: index) {
+                                        Text("\(title) · Passage \(index + 1)").font(.caption)
                                             .foregroundStyle(.secondary)
                                     } else {
                                         Text("Passage \(index + 1)").font(.caption).foregroundStyle(.secondary)

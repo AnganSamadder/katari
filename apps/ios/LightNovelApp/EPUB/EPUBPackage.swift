@@ -38,11 +38,15 @@ struct EPUBContents {
         return label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? node.attributes["title"] ?? label : label
     }
 
+    static func navigationTitle(_ label: EPUBElement) -> String {
+        labelText(label).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     static func navEntries(_ list: EPUBElement) -> [EPUBContentsEntry] {
         list.elements.filter { $0.name == "li" }.flatMap { item in
             let children = item.elements.filter { $0.name == "ol" }.flatMap(navEntries)
             guard let label = item.elements.first(where: { ["a", "span"].contains($0.name) }) else { return children }
-            let title = labelText(label).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let title = navigationTitle(label)
             return [EPUBContentsEntry(title: title, reference: label.attributes["href"], children: children)]
         }
     }
@@ -101,16 +105,33 @@ struct EPUBPackage {
     let title: String
     let author: String
     let language: String
+    let narrationIdentity: Edition.NarrationIdentity
+    let information: BookInformation
     let progression: String
     let spine: [PublicationItem]
     let auxiliaryDocuments: [PublicationItem]
     var documents: [PublicationItem] { spine + auxiliaryDocuments }
     let items: [String: PublicationItem]
     let contents: EPUBContents?
-    let titles: [String: String]
-    let frontMatterFragments: [String: Set<String>]
-    let frontMatter: Set<String>
+    let navigationTitles: [String: String]
+    let indexingTitles: [String: String]
+    struct Targets {
+        var documents: Set<String> = []
+        var fragments: [String: Set<String>] = [:]
+
+        mutating func record(_ path: String, fragment: String?) {
+            if let fragment, !fragment.isEmpty {
+                fragments[path, default: []].insert(fragment)
+            } else {
+                documents.insert(path)
+            }
+        }
+    }
+    let frontMatter: Targets
+    let notices: Targets
     let coverImages: Set<String>
+    let coverCandidates: [String]
+    let coverDocuments: Targets
     let obfuscated: Set<String>
 
     init(_ archive: EPUBArchive) async throws {
@@ -130,9 +151,17 @@ struct EPUBPackage {
             || ($0.attributes["name"] == "fixed-layout" && $0.attributes["content"] == "true") }) else {
             throw EPUBImportError.unsupported
         }
-        title = metadata.descendants("title").first?.trimmedText ?? "Untitled"
-        author = metadata.descendants("creator").map(\.trimmedText).joined(separator: ", ")
-        language = metadata.descendants("language").first?.trimmedText ?? "und"
+        // Keep the v1 hash inputs byte-for-byte, including empty fields and repeated credits.
+        narrationIdentity = Edition.NarrationIdentity(
+            title: metadata.descendants("title").first?.trimmedText ?? "Untitled",
+            author: metadata.descendants("creator").map(\.trimmedText).joined(separator: ", "),
+            language: metadata.descendants("language").first?.trimmedText ?? "und"
+        )
+        let credits = EPUBMetadata(metadata)
+        title = credits.title
+        author = credits.author
+        language = credits.language
+        information = credits.information
         progression = order.attributes["page-progression-direction"] == "rtl" ? "rtl" : "ltr"
 
         var byID: [String: PublicationItem] = [:]
@@ -165,25 +194,36 @@ struct EPUBPackage {
         guard !linear.isEmpty else { throw EPUBImportError.malformed }
         spine = linear
         auxiliaryDocuments = auxiliary
-        var cover = Set(byPath.values.filter { $0.properties.contains("cover-image") }.map(\.path))
+        var cover = byPath.values.filter { $0.properties.contains("cover-image") }.map(\.path).sorted()
         if let id = meta.first(where: { $0.attributes["name"] == "cover" })?.attributes["content"], let item = byID[id] {
-            cover.insert(item.path)
+            cover.append(item.path)
         }
-        coverImages = cover
-        var excluded: Set<String> = []
-        var excludedFragments: [String: Set<String>] = [:]
-        func exclude(_ ref: String, from document: String) {
-            guard let local = resolveEPUBPath(ref, from: document) else { return }
-            if let fragment = URLComponents(string: ref)?.fragment, !fragment.isEmpty {
-                excludedFragments[local, default: []].insert(fragment)
+        coverImages = Set(cover)
+        var jackets = Targets()
+        func recordCover(_ local: String, fragment: String?) {
+            if byPath[local]?.mediaType.hasPrefix("image/") == true {
+                cover.append(local)
             } else {
-                excluded.insert(local)
+                jackets.record(local, fragment: fragment)
             }
         }
-        for ref in package.descendants("reference") where ["cover","title-page","toc","loi","front-matter"].contains(ref.attributes["type"]) {
-            if let link = ref.attributes["href"] { exclude(link, from: path) }
+        // Opening galleries are front matter for the reader but can be valid listening art.
+        var excluded = Targets()
+        var notices = Targets()
+        for ref in package.descendants("reference") {
+            guard let type = ref.attributes["type"], let link = ref.attributes["href"],
+                  let local = resolveEPUBPath(link, from: path) else { continue }
+            let fragment = URLComponents(string: link)?.fragment
+            if ["cover","title-page","toc","loi","front-matter"].contains(type) {
+                excluded.record(local, fragment: fragment)
+            }
+            if type == "title-page" || EPUBOpening.noticeTypes.contains(type[...]) {
+                notices.record(local, fragment: fragment)
+            }
+            if type == "cover" { recordCover(local, fragment: fragment) }
         }
         var labels: [String: String] = [:]
+        var displayLabels: [String: String] = [:]
         var contents: EPUBContents?
         let nav = byPath.values.first { $0.properties.contains("nav") }
         if let nav {
@@ -192,15 +232,26 @@ struct EPUBPackage {
                 contents = EPUBContents(document: nav.path, entries: EPUBContents.navEntries(list))
             }
             for section in document.descendants("nav") {
+                let isContents = section.epubTypes.contains("toc")
                 for link in section.descendants("a") {
                     guard let ref = link.attributes["href"], let local = resolveEPUBPath(ref, from: nav.path) else { continue }
+                    // Keep the original heading and artwork rules for previously imported books.
                     if section.attributes["epub:type"] == "toc", labels[local] == nil { labels[local] = link.trimmedText }
-                    if !link.epubTypes.isDisjoint(with: ["cover","titlepage","toc","loi","frontmatter"]) {
-                        exclude(ref, from: nav.path)
+                    if isContents, displayLabels[local] == nil {
+                        let title = EPUBContents.navigationTitle(link)
+                        if !title.isEmpty { displayLabels[local] = title }
                     }
+                    let types = link.epubTypes
+                    if !types.isDisjoint(with: ["cover","titlepage","toc","loi","frontmatter"]) {
+                        excluded.record(local, fragment: URLComponents(string: ref)?.fragment)
+                    }
+                    if !types.isDisjoint(with: EPUBOpening.noticeTypes) {
+                        notices.record(local, fragment: URLComponents(string: ref)?.fragment)
+                    }
+                    if types.contains("cover") { recordCover(local, fragment: URLComponents(string: ref)?.fragment) }
                 }
             }
-            excluded.insert(nav.path)
+            excluded.documents.insert(nav.path)
         }
         let declaredNCX = order.attributes["toc"].flatMap { byID[$0] }
         let ncxType = "application/x-dtbncx+xml"
@@ -223,9 +274,12 @@ struct EPUBPackage {
             }
         }
         self.contents = contents
-        titles = labels
-        frontMatterFragments = excludedFragments
+        indexingTitles = labels
+        navigationTitles = displayLabels
         frontMatter = excluded
+        self.notices = notices
+        coverDocuments = jackets
+        coverCandidates = cover
         var fonts: Set<String> = []
         if archive.entries["META-INF/encryption.xml"] != nil {
             let encryption = try await parseEPUBXML(archive.read("META-INF/encryption.xml"))

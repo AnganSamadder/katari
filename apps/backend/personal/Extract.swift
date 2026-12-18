@@ -54,8 +54,11 @@ private struct Transcript: Encodable {
                     printed[i + 1] = passage.anchor.quote
                 }
             }
-            let transcript = Transcript(editionID: edition.id, offset: range.lowerBound, title: selection.title,
-                author: edition.author, series: series,
+            // The companion's series-v1 directory depends on the original title and creator list.
+            // Shelf labels may be reformatted or contain a private filename.
+            let source = edition.narrationSource
+            let transcript = Transcript(editionID: edition.id, offset: range.lowerBound, title: source.title,
+                author: source.author, series: series,
                 work: selection.work, language: selection.language, model: selection.model, passages: selection.passages,
                 chapters: selection.chapters, edges: edges, texts: selection.texts, printed: printed)
             try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(transcript))
