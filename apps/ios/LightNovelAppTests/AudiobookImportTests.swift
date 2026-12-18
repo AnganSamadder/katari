@@ -536,11 +536,12 @@ struct MacRecordingImportTests {
         #expect(FileManager.default.fileExists(atPath: source.path))
     }
 
-    @Test func importedChapterSleepAndScrubbingFollowTheMenuAcrossSplitDocuments() async throws {
+    @Test(arguments: [[], [0, 1, 2, 3]])
+    func importedChapterSleepAndScrubbingFollowTheMenuAcrossSplitDocuments(contents: [Int]) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var book = edition
         book.title = "Moon River, Volume 1"
-        book.contentsStarts = []
+        book.contentsStarts = contents
         let labels = ["Chapter 1: Departure", "4", book.title, "Chapter 2: Return"]
         book.chapters = labels.enumerated().map { i, title in
             BookChapter(href: "\(i).xhtml", title: title, firstPassage: i)

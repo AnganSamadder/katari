@@ -624,6 +624,11 @@ extension EPUBImportTests {
         XCTAssertEqual(stops.map { book.passages[$0.start].anchor.quote },
                        ["Before the crossing.", "At the pier.", "Past the bridge.", "At the doorway."])
         let shore = try XCTUnwrap(stops.dropFirst(2).first)
+        let departure = try XCTUnwrap(stops.dropFirst().first)
+        XCTAssertTrue(try XCTUnwrap(book.contentsStarts).contains(departure.start + 1))
+        for passage in departure.start..<shore.start {
+            XCTAssertEqual(book.audiobookRange(containing: passage), departure.start..<shore.start)
+        }
         XCTAssertEqual(book.passages[shore.start].anchor.href, book.chapters[7].href)
         XCTAssertNil(book.spokenStart(for: book.chapters[6]))
         var sequence = ListeningSequence(edition: book)

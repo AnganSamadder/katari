@@ -101,26 +101,18 @@ extension Edition {
     /// Keep production clips small at document boundaries, but let a listener
     /// ask for a whole chapter or seek across the publisher's page breaks.
     var audiobookChapterStarts: [Int] {
-        if let starts = contentsStarts {
-            if starts.count > 1 { return starts }
-            // Without a useful contents list, the chapter menu may still recover
-            // numbered headings across several otherwise anonymous documents.
-            let recovered = listeningChapters.map(\.start)
-            return recovered.count > 1 ? recovered : []
+        let menu = listeningChapters
+        guard let contentsStarts, contentsStarts.count > 1 else { return menu.map(\.start) }
+        // Some tables of contents list every split file, others omit named
+        // subsections. Use the menu's resolved headings in the listed documents.
+        let listed = Set(contentsStarts)
+        let starts = menu.compactMap { chapter -> Int? in
+            if listed.contains(chapter.start) { return chapter.start }
+            guard let index = spokenChapterIndex(at: chapter.start),
+                  listed.contains(chapters[index].firstPassage) else { return nil }
+            return chapter.start
         }
-        // Pre-contents indexes hold the resolved titles only. In a book with
-        // numbered chapter headings, ignore running titles and section numbers.
-        let headings = chapters.filter {
-            $0.title.range(of: #"(?i)^\s*chapter\s+\d+\b"#, options: .regularExpression) != nil
-        }
-        guard headings.count >= 2 else { return [] }
-        return chapters.compactMap { chapter in
-            let label = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !label.isEmpty, !title.lowercased().hasPrefix(label.lowercased()),
-                  label.range(of: #"(?i)^(section\s+)?\d+$"#, options: .regularExpression) == nil
-            else { return nil }
-            return spokenStart(for: chapter)
-        }
+        return starts.isEmpty ? contentsStarts : starts
     }
 
     func audiobookRange(containing position: Int) -> Range<Int>? {
