@@ -18,7 +18,7 @@ The first time an iPhone build connects to a service, Katari moves a local libra
 
 ## Configure a development deployment
 
-Install dependencies with `npm ci --prefix Backend`. From `Backend`, use the Convex CLI to select a dedicated development deployment. Check the team, project and deployment in the selection output before writing. For an existing deployment, replace the placeholders below.
+Run `npm ci` at the repository root. From `apps/backend`, use the Convex CLI to select a dedicated development deployment. Check the team, project and deployment in the selection output before writing. For an existing deployment, replace the placeholders below.
 
 ```sh
 npx convex deployment select TEAM:PROJECT:dev/NAME
@@ -28,7 +28,7 @@ npx convex env set KATARI_ARCHIVE_DAILY_BYTES 536870912
 
 The example allows 512 MiB of new local uploads per UTC day across all accounts. A separate limit allows 10,000 new clips per day. These limits do not control cumulative storage, downloads or AI provider charges. Monitor usage in the dashboard. An unset or invalid allowance blocks new local uploads. Existing backups remain readable and deletable. Managed narration uses [separate provider settings and limits](audiobooks.md#enable-a-bounded-pilot).
 
-Use the HTTP actions origin in the ignored `Config/Local.xcconfig` for Release and the Mac launcher.
+Use the HTTP actions origin in the ignored `apps/ios/Config/Local.xcconfig` for Release and the Mac launcher.
 
 ```xcconfig
 KATARI_AUDIOBOOK_URL = https:/$()/YOUR-DEPLOYMENT.convex.site

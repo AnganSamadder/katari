@@ -1,4 +1,4 @@
-import auditions from "../../Fixtures/narration/expected-roles.json";
+import auditions from "../../../fixtures/narration/expected-roles.json";
 import { afterEach, expect, it, vi } from "vitest";
 import { directBook, directScene, directorModel, splitPassages } from "../convex/director";
 

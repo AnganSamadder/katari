@@ -9,7 +9,7 @@ For recurring characters, invented vocabulary and short listening comparisons, u
 On a Mac with Node.js 24, npm and Xcode, open the project in Xcode once and resolve its Swift packages. The Mac importer builds from the same EPUB code as the iPhone app and uses its pinned Readium ZIPFoundation revision. In Terminal, run these commands from the repository root. Replace the example path with your own unencrypted, reflowable EPUB.
 
 ```bash
-npm ci --prefix Backend
+npm ci
 book="$HOME/Downloads/Example.epub"
 scripts/katari-voices estimate "$book"
 scripts/katari-voices estimate "$book" --scope book
@@ -37,7 +37,7 @@ Plan use shares [ChatGPT limits](https://help.openai.com/en/articles/20001542-us
 
 ## Record and listen
 
-Check which service will store the backup. Set `KATARI_AUDIOBOOK_URL` to the HTTPS origin of the [configured archive](private-archive.md#configure-a-development-deployment). The launcher also reads this setting from `Config/Local.xcconfig` when the environment variable is absent. Run `scripts/katari-voices archive-list` to check the connection without using either provider.
+Check which service will store the backup. Set `KATARI_AUDIOBOOK_URL` to the HTTPS origin of the [configured archive](private-archive.md#configure-a-development-deployment). If the environment variable is absent, the launcher looks in `apps/ios/Config/Local.xcconfig` and then in the older `Config/Local.xcconfig`. An empty app setting disables the fallback. Run `scripts/katari-voices archive-list` to check the connection without using either provider.
 
 Once ready to use credits, create a separate restricted ElevenLabs key for **Voices → Read**, **Text to Speech** and the User permission needed to read the subscription. Review the scope before granting it if the dashboard groups User permissions under **Access**. Recording always checks the balance. Set a small key limit and check the workspace’s payment settings. For a one-time top-up, check **Edit → Disable auto top-up** before confirming. Start with a preview.
 

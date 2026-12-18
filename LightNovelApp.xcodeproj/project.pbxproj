@@ -266,7 +266,7 @@
 		F6BC9BB40003930ADDE986E1 /* AudiobookTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookTransport.swift; sourceTree = "<group>"; };
 		FC1B927C5D57E756C973EA92 /* AnchorRecoverySchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorRecoverySchema.swift; sourceTree = "<group>"; };
 		FDB882636313CF82BD263A7F /* AudiobookFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookFixture.swift; sourceTree = "<group>"; };
-		FFF429982858D0F6A7D24E36 /* KatariEPUBNavigator */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KatariEPUBNavigator; path = Packages/KatariEPUBNavigator; sourceTree = SOURCE_ROOT; };
+		FFF429982858D0F6A7D24E36 /* KatariEPUBNavigator */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KatariEPUBNavigator; path = packages/KatariEPUBNavigator; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -334,7 +334,8 @@
 				AFDDE24EC8CB46A1DD087E14 /* ReadingSearchTests.swift */,
 				3A8AF94CAAA1CCD8E553C52C /* Resources */,
 			);
-			path = LightNovelAppTests;
+			name = LightNovelAppTests;
+			path = apps/ios/LightNovelAppTests;
 			sourceTree = "<group>";
 		};
 		11BA6457A1F20EB012CFDE86 /* Reader */ = {
@@ -383,7 +384,8 @@
 				E08C5A457FB0C79F46384649 /* ShelfImportTests.swift */,
 				486D8CF96A056E06F16010B7 /* ShellSmokeTests.swift */,
 			);
-			path = LightNovelAppUITests;
+			name = LightNovelAppUITests;
+			path = apps/ios/LightNovelAppUITests;
 			sourceTree = "<group>";
 		};
 		35D229D1131E5ADADB75C81C /* Config */ = {
@@ -392,7 +394,8 @@
 				DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */,
 				D9CF525E9E153688A7C2BA36 /* Release.xcconfig */,
 			);
-			path = Config;
+			name = Config;
+			path = apps/ios/Config;
 			sourceTree = "<group>";
 		};
 		3A8AF94CAAA1CCD8E553C52C /* Resources */ = {
@@ -408,7 +411,8 @@
 			children = (
 				9AC07802C85E391BCD88E6CD /* ReaderPerformanceTests.swift */,
 			);
-			path = ReaderPerformanceTests;
+			name = ReaderPerformanceTests;
+			path = apps/ios/ReaderPerformanceTests;
 			sourceTree = "<group>";
 		};
 		5035392E4DD674F7B5B12F1E /* narration */ = {
@@ -421,7 +425,7 @@
 				BBA5CCEA508D0863A8BCFEA2 /* PaperFerry-ja.epub */,
 			);
 			name = narration;
-			path = Fixtures/narration;
+			path = fixtures/narration;
 			sourceTree = "<group>";
 		};
 		50CAB33B529D7869E25EE30B /* Premium */ = {
@@ -496,7 +500,8 @@
 			children = (
 				E72612D28C510D87A0F39FDF /* ReaderPerformanceUITests.swift */,
 			);
-			path = ReaderPerformanceUITests;
+			name = ReaderPerformanceUITests;
+			path = apps/ios/ReaderPerformanceUITests;
 			sourceTree = "<group>";
 		};
 		AC19CDE1A562E8B4634C536F /* Settings */ = {
@@ -525,7 +530,8 @@
 				6AEE237A4806BECFC708A19C /* Resources */,
 				AC19CDE1A562E8B4634C536F /* Settings */,
 			);
-			path = LightNovelApp;
+			name = LightNovelApp;
+			path = apps/ios/LightNovelApp;
 			sourceTree = "<group>";
 		};
 		C03DFDE7D0FEBEB72FEA13C3 /* Packages */ = {
@@ -717,7 +723,7 @@
 			packageReferences = (
 				2782026CD9C10B945D4844DF /* XCRemoteSwiftPackageReference "swift-toolkit" */,
 				D637FC20BEED8F3593B3E4ED /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
-				ECC6DD8109E09B7FB449BA25 /* XCLocalSwiftPackageReference "Packages/KatariEPUBNavigator" */,
+				5408657DE5AAAC3D21465881 /* XCLocalSwiftPackageReference "packages/KatariEPUBNavigator" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 26C3F29A965AC2E64EDE3345 /* Products */;
@@ -768,7 +774,7 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/Fixtures/performance/make_epub.py",
+				"$(SRCROOT)/fixtures/performance/make_epub.py",
 			);
 			name = "Generate illustrated performance EPUB";
 			outputFileListPaths = (
@@ -788,7 +794,7 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/Fixtures/performance/make_epub.py",
+				"$(SRCROOT)/fixtures/performance/make_epub.py",
 			);
 			name = "Generate illustrated performance EPUB";
 			outputFileListPaths = (
@@ -808,8 +814,8 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/Fixtures/books/build.py",
-				"$(SRCROOT)/Fixtures/books/lantern-landing.jpg",
+				"$(SRCROOT)/fixtures/books/build.py",
+				"$(SRCROOT)/fixtures/books/lantern-landing.jpg",
 			);
 			name = "Bundle original demo books";
 			outputFileListPaths = (
@@ -820,7 +826,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/usr/bin/python3 \"$SRCROOT/Fixtures/books/build.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+			shellScript = "/usr/bin/python3 \"$SRCROOT/fixtures/books/build.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
 		};
 		D08FCCFB2CC1A89AC95FEFB4 /* Bundle original demo books */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -830,8 +836,8 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/Fixtures/books/build.py",
-				"$(SRCROOT)/Fixtures/books/lantern-landing.jpg",
+				"$(SRCROOT)/fixtures/books/build.py",
+				"$(SRCROOT)/fixtures/books/lantern-landing.jpg",
 			);
 			name = "Bundle original demo books";
 			outputFileListPaths = (
@@ -842,7 +848,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/usr/bin/python3 \"$SRCROOT/Fixtures/books/build.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+			shellScript = "/usr/bin/python3 \"$SRCROOT/fixtures/books/build.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1044,7 +1050,7 @@
 			baseConfigurationReference = D9CF525E9E153688A7C2BA36 /* Release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1249,7 +1255,7 @@
 			baseConfigurationReference = D9CF525E9E153688A7C2BA36 /* Release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1280,7 +1286,7 @@
 			baseConfigurationReference = DEDDABA9A8E84CB9A8BC8086 /* Debug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1497,9 +1503,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		ECC6DD8109E09B7FB449BA25 /* XCLocalSwiftPackageReference "Packages/KatariEPUBNavigator" */ = {
+		5408657DE5AAAC3D21465881 /* XCLocalSwiftPackageReference "packages/KatariEPUBNavigator" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/KatariEPUBNavigator;
+			relativePath = packages/KatariEPUBNavigator;
 		};
 /* End XCLocalSwiftPackageReference section */
 

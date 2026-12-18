@@ -9,7 +9,7 @@ configs:
   ReleaseQA: release
 packages:
   KatariEPUBNavigator:
-    path: Packages/KatariEPUBNavigator
+    path: packages/KatariEPUBNavigator
   Readium:
     url: https://github.com/readium/swift-toolkit.git
     exactVersion: 3.11.1
@@ -30,23 +30,23 @@ targets:
   LightNovelApp:
     type: application
     platform: iOS
-    sources: [LightNovelApp]
+    sources: [apps/ios/LightNovelApp]
     postBuildScripts: &bundleDemoBooks
       - name: Bundle original demo books
         script: |
-          /usr/bin/python3 "$SRCROOT/Fixtures/books/build.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          /usr/bin/python3 "$SRCROOT/fixtures/books/build.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
         inputFiles:
-          - $(SRCROOT)/Fixtures/books/build.py
-          - $(SRCROOT)/Fixtures/books/lantern-landing.jpg
+          - $(SRCROOT)/fixtures/books/build.py
+          - $(SRCROOT)/fixtures/books/lantern-landing.jpg
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerry.epub
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LanternFerryJA.epub
     configFiles:
-      Debug: Config/Debug.xcconfig
-      Release: Config/Release.xcconfig
-      ReleaseQA: Config/Release.xcconfig
+      Debug: apps/ios/Config/Debug.xcconfig
+      Release: apps/ios/Config/Release.xcconfig
+      ReleaseQA: apps/ios/Config/Release.xcconfig
     info:
-      path: Config/Info.plist
+      path: apps/ios/Config/Info.plist
       properties:
         CFBundleDisplayName: $(APP_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -77,8 +77,8 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - LightNovelAppTests
-      - path: Fixtures/narration
+      - apps/ios/LightNovelAppTests
+      - path: fixtures/narration
         excludes: [README.md]
         buildPhase: resources
     settings:
@@ -90,7 +90,7 @@ targets:
   LightNovelAppUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [LightNovelAppUITests]
+    sources: [apps/ios/LightNovelAppUITests]
     postBuildScripts: *bundleDemoBooks
     settings:
       base:
@@ -103,13 +103,13 @@ targets:
   ReaderPerformanceTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [ReaderPerformanceTests]
+    sources: [apps/ios/ReaderPerformanceTests]
     postBuildScripts: &bundlePerformanceBook
       - name: Generate illustrated performance EPUB
         script: |
           /usr/bin/python3 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
         inputFiles:
-          - $(SRCROOT)/Fixtures/performance/make_epub.py
+          - $(SRCROOT)/fixtures/performance/make_epub.py
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HarborPerformance.epub
     settings:
@@ -121,7 +121,7 @@ targets:
   ReaderPerformanceUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [ReaderPerformanceUITests]
+    sources: [apps/ios/ReaderPerformanceUITests]
     postBuildScripts: *bundlePerformanceBook
     settings:
       base:
@@ -137,10 +137,10 @@ schemes:
     test:
       targets: [LightNovelAppTests, LightNovelAppUITests]
       testPlans:
-        - path: TestPlans/Core.xctestplan
+        - path: apps/ios/TestPlans/Core.xctestplan
           defaultPlan: true
-        - path: TestPlans/Duo.xctestplan
-        - path: TestPlans/Release.xctestplan
+        - path: apps/ios/TestPlans/Duo.xctestplan
+        - path: apps/ios/TestPlans/Release.xctestplan
   ReaderPerformance:
     build:
       targets:

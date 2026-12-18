@@ -8,6 +8,20 @@ The generated project and package lock are tracked. If you edit `project.yml`, r
 
 On the Shelf, **Import EPUB** opens the Files picker. An empty Shelf also offers an English and a Japanese demo. Tap **Done** on the import results, then **Read** to open the book. **Reader options** includes **Find in book**, **Bookmarks** and the publisher’s **Contents** when available. **Listen** on a book with spoken passages starts device narration. Local reading and device voices work without an account. To send book text for Premium narration, connect a provider key in Shelf Settings, enable **Allow cloud text submission** and approve the chapter estimate.
 
+## Run the test plans
+
+Run these commands at the repository root. Use dedicated simulators for QA. Some cases reset their test library and play narration. Check each simulator's audio output first.
+
+```sh
+scripts/preflight.sh
+export STANDARD_UDID="your-iphone-simulator-udid"
+export DUO_UDID="your-duo-simulator-udid"
+export RUN_ID="reader-01"
+scripts/test.sh
+```
+
+The script runs the Core and Duo plans in Debug, then the Release plan in ReleaseQA. Each plan writes its own result bundle under `.artifacts/$RUN_ID`. Use a fresh run ID each time. The plans live in `apps/ios/TestPlans` and refer to the root Xcode project.
+
 ## Verify a Release package
 
 From a clean checkout, choose an iPhone simulator ID from the preflight output and a new run name. The following commands build with signing disabled and verify the retained executable. Replace the example ID before running them.
@@ -23,6 +37,8 @@ The verified bundle is `.artifacts/$RUN_ID/LightNovelApp.app`. The same director
 
 ## Update an existing installation
 
-Keep the same bundle identifier when installing an update over an existing copy. The default is `dev.local.lightnovel.reader` in `Config/Base.xcconfig`. If a checkout already uses a different `PRODUCT_BUNDLE_IDENTIFIER` in the ignored `Config/Local.xcconfig`, set `EXPECTED_BUNDLE_ID` to that identifier before running the Release check. This tells the verifier which identity to expect. The display name and icon are configured separately in `Config/Brand.xcconfig`.
+Keep the same bundle identifier when installing an update over an existing copy. The default is `dev.local.lightnovel.reader` in `apps/ios/Config/Base.xcconfig`. If you override `PRODUCT_BUNDLE_IDENTIFIER`, set `EXPECTED_BUNDLE_ID` to that identifier before running the Release check. The display name and icon are configured separately in `apps/ios/Config/Brand.xcconfig`.
+
+Local settings are ignored by Git. The build reads an existing `Config/Local.xcconfig` at the repository root first, then `apps/ios/Config/Local.xcconfig`. When both set the same value, the app-specific file takes precedence. Check the resolved bundle identifier and audiobook service origin before upgrading an existing installation.
 
 For an authorized production update on a physical iPhone, use the installation’s agreed signing team and bundle identity. In your local Xcode scheme, choose **Edit Scheme > Run > Info** and set **Build Configuration** to **Release** before running on the device. Keep the existing app and its library container in place. Before downgrading, preserve the container and original EPUBs and confirm the older version can read the library schema.

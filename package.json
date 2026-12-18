@@ -1,0 +1,19 @@
+{
+  "name": "katari",
+  "private": true,
+  "packageManager": "npm@11.17.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "npm run check --workspaces",
+    "test": "npm run test --workspaces",
+    "ci": "npm run check && npm test",
+    "dev:backend": "npm run dev --workspace apps/backend",
+    "ios:generate": "xcodegen generate",
+    "ios:preflight": "scripts/preflight.sh",
+    "ios:test": "scripts/test.sh",
+    "ios:release-check": "scripts/release-check.sh"
+  }
+}

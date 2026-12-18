@@ -105,7 +105,7 @@ chmod 600 "$edits"
 "$voice" estimate "$book" --scope book
 ```
 
-Add `roleId` to narrow a rule to one speaker, and `voiceId` for a workaround specific to that voice. A correction changes the speech input only. The original text and reader positions stay intact. Estimates include neighboring passages when a clean cut is impossible. Changes to phrasing notes alone leave the saved performance intact. Change a delivery cue or audition a different take to hear a change. For advanced edits, see the [edit fields](../../Backend/personal/edit.ts) and [guide schema](../../Backend/personal/series.ts). A dictionary entry pins both the ElevenLabs dictionary ID and its version. Use one only when it applies to every speaker in that production.
+Add `roleId` to narrow a rule to one speaker, and `voiceId` for a workaround specific to that voice. A correction changes the speech input only. The original text and reader positions stay intact. Estimates include neighboring passages when a clean cut is impossible. Changes to phrasing notes alone leave the saved performance intact. Change a delivery cue or audition a different take to hear a change. For advanced edits, see the [edit fields](../../apps/backend/personal/edit.ts) and [guide schema](../../apps/backend/personal/series.ts). A dictionary entry pins both the ElevenLabs dictionary ID and its version. Use one only when it applies to every speaker in that production.
 
 ## Try a draft with automatic listening
 
