@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { infinityVoice } from "../retirements";
 import { z } from "zod";
-import { characterCount, delivery, dialogueRequest, renderScene, wav } from "../convex/synthesis";
+import { characterCount, delivery, dialogueRequest, renderScene, SynthesisError, wav } from "../convex/synthesis";
 import { sha, type Transcript } from "./book";
 import { requireVoiceBalance } from "./commands";
 import { reviewPoints } from "./direction";
@@ -49,7 +50,13 @@ export const sampleIndex = z.strictObject({
 function sample(parts: Part[], score: Score, solo?: string) {
   if (solo) parts = parts.filter((p) => p.roleId === solo);
   const tuning = score.tuning.filter((t) => parts.some((s) => s.roleId === t.roleId));
-  const request = dialogueRequest(parts, score.language, "", "", true);
+  let request;
+  try {
+    request = dialogueRequest(parts, score.language, "", "", true);
+  } catch (err) {
+    if (!(err instanceof SynthesisError)) throw err;
+    check(false, "Choose a shorter exchange, up to 2,000 characters including cues and at most ten voices.");
+  }
   const hash = sha(JSON.stringify(["audition-v1", request, parts.map((p) => p.roleId), tuning, score.dictionaries]));
   return { hash, parts, tuning, characters: characterCount(request) };
 }
@@ -64,7 +71,7 @@ export function auditionVoice(book: Transcript, score: Score, { voice, role }: {
     score.voices.find((v) => v.voiceId === voice) ?? {
       voiceId: voice,
       language: book.language,
-      style: "Auditioned voice",
+      style: infinityVoice(voice)?.style ?? "Auditioned voice",
     },
   );
   return project(book, candidate);
@@ -84,18 +91,45 @@ function windows(book: Transcript, score: Score, cmd: Command) {
         !matches.some((r) => r !== word && r.at === word.at && r.roleId === word.roleId && r.occurrence),
       "This line has multiple meanings. Choose --role, --passage and --occurrence from the guide.",
     );
+    const rule = { ...word.rule, occurrence: word.localOccurrence };
+    if (cmd.alternative) {
+      check(
+        (rule.mode === "suggest" || rule.mode === "check") &&
+          rule.alternative &&
+          rule.alternative !== rule.form &&
+          rule.alternative !== rule.spoken,
+        "This word has no second unconfirmed reading in that voice.",
+      );
+      rule.spoken = rule.alternative;
+      delete rule.alternative;
+    }
     choices.push({
       first: (cmd.passage ?? word.at) - 1,
       count: 1,
-      rule: { ...word.rule, occurrence: word.localOccurrence },
+      rule,
       role: word.roleId,
     });
   } else if (cmd.passage) {
-    check(
-      original[cmd.passage - 1]?.some((s) => !cmd.role || s.roleId === cmd.role),
-      "No such speaking turn.",
-    );
-    choices.push({ first: cmd.passage - 1, count: 1 });
+    if (cmd.through) {
+      const count = cmd.through - cmd.passage + 1;
+      const first = cmd.passage - 1;
+      check(cmd.through <= rows.length && count <= 32, "Choose a range of up to 32 passages in this book.");
+      check(!book.chapters.some((c) => c > first && c < first + count), "Keep the exchange inside one chapter.");
+      const turns = rows.slice(first, first + count);
+      check(
+        turns.every((row) => row.length),
+        "Keep the exchange on one side of a silent break.",
+      );
+      choices.push({ first, count });
+    } else {
+      for (const at of cmd.contrast ? [cmd.passage, cmd.contrast] : [cmd.passage]) {
+        check(
+          original[at - 1]?.some((s) => !cmd.role || s.roleId === cmd.role),
+          "No such speaking turn.",
+        );
+        choices.push({ first: at - 1, count: 1 });
+      }
+    }
   } else if (cmd.role) {
     const options = original
       .flatMap((spans, first) => {
@@ -160,6 +194,10 @@ function windows(book: Transcript, score: Score, cmd: Command) {
         sample(replacement.scene(first, count), replacement.score, cmd.replacementOnly ? cmd.role : undefined),
       );
     } else if (cmd.delivery) {
+      check(
+        parts.some((p) => p.roleId === cmd.role && p.delivery !== cmd.delivery),
+        "Choose a different delivery for each selected passage.",
+      );
       samples.push(
         sample(
           parts.map((p) => (p.roleId === cmd.role ? { ...p, delivery: cmd.delivery! } : p)),
@@ -307,7 +345,10 @@ export async function audition(cmd: Command, book: Transcript, series: Series, a
     console.log(balance);
     console.log(
       "Passages",
-      selections.map((s) => s.passage).join(", "),
+      scenes
+        .filter((s) => s.samples.some((id) => !ready.has(id)))
+        .map(({ passage, count }) => (count === 1 ? passage : `${passage}–${passage + count - 1}`))
+        .join(", "),
       "·",
       todo.length,
       "v4 requests ·",
@@ -431,7 +472,7 @@ export async function pick(cmd: Command, book: Transcript, series: Series, acces
     const replacement = score.voices.find((v) => v.voiceId === voice) ?? {
       voiceId: voice,
       language: book.language,
-      style: "Auditioned voice",
+      style: infinityVoice(voice)?.style ?? "Auditioned voice",
     };
     edits.recast = [{ roleId: actor, voice: replacement }];
   } else if (manifest.delivery && selected) {

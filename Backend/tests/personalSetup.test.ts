@@ -171,6 +171,9 @@ it("can check an explicitly auditioned Infinity voice on a paid plan while exclu
   const infinity = "6WwXjDDEMyNmFG95zycZ";
   const roster = [{ voiceId: infinity, language: "en", style: "Audition" }];
   let tier = "starter",
+    category = "professional",
+    legacy = false,
+    status = "enabled",
     available: number | null = null;
   vi.stubEnv("KATARI_VOICES", undefined);
   vi.stubGlobal(
@@ -183,19 +186,89 @@ it("can check an explicitly auditioned Infinity voice on a paid plan while exclu
             voices: [infinity, "other"].map((voice_id) => ({
               ...example,
               voice_id,
-              category: "professional",
-              sharing: { disable_at_unix: available },
+              category,
+              is_legacy: legacy,
+              sharing: { status, disable_at_unix: available },
             })),
           }),
     ),
   );
   const check = () => checkRoster("key", "en", { saved: roster, assigned: [infinity] });
   expect((await check()).voices).toEqual(roster);
-  await expect(checkRoster("key", "en", { series: true, skipQuota: true })).rejects.toThrow(/No suitable/);
+  expect((await checkRoster("key", "en")).voices.map((v) => v.voiceId)).toEqual([infinity]);
+  const preview = await checkRoster("key", "en", { series: true, skipQuota: true });
+  expect(preview.voices.map((v) => v.voiceId)).toEqual([infinity]);
+  expect(() => requireVoiceBalance(preview.remaining)).toThrow(/balance/);
   expect((await checkRoster("key", "en", { series: true })).voices.map((v) => v.voiceId)).toEqual([infinity]);
   tier = "free";
   await expect(check()).rejects.toThrow(/paid|free/i);
   tier = "starter";
+  legacy = true;
+  await expect(check()).rejects.toThrow(/missing.*Eldrin/);
+  legacy = false;
+  category = "cloned";
+  await expect(checkVoices("key", "en", roster)).rejects.toThrow(/missing.*Eldrin/);
+  category = "professional";
+  status = "disabled";
+  await expect(check()).rejects.toThrow(/missing.*Eldrin/);
+  status = "enabled";
   available = 1000;
   await expect(check()).rejects.toThrow(/missing|unavailable/i);
+});
+
+it("stops a pinned retiring ID before contacting ElevenLabs and refuses scheduled removals", async () => {
+  const expiring = "JBFqnCBsd6RMkjVDRZzb";
+  const current = "6WwXjDDEMyNmFG95zycZ";
+  const call = vi.fn<typeof fetch>(async (url) =>
+    String(url).includes("subscription")
+      ? Response.json({ tier: "starter", character_limit: 1, character_count: 0 })
+      : Response.json({
+          has_more: false,
+          voices: [expiring, current].map((voice_id) => ({
+            ...example,
+            voice_id,
+            sharing: { disable_at_unix: 4102444800 },
+          })),
+        }),
+  );
+  vi.stubGlobal("fetch", call);
+  const check = (voiceId: string) => checkVoices("key", "en", [{ voiceId, language: "en", style: "Low" }]);
+  await expect(check(expiring)).rejects.toThrow(/retir.*Infinity/i);
+  expect(call).not.toHaveBeenCalled();
+  await expect(check(current)).rejects.toThrow(/missing|unavailable/);
+});
+
+it("keeps old requests readable offline but never submits an expiring voice for new speech", async () => {
+  const { voicesFor } = await import("../convex/config");
+  const { dialogueRequest, renderScene } = await import("../convex/synthesis");
+  const old = "TX3LPaxmHKxFdv7VOQHJ",
+    keep = "ktkP7Nsj67dw2zcplQYt";
+  const span = { text: "The tide is turning.", passageIndex: 0, voiceId: old };
+  const call = vi.fn();
+  vi.stubGlobal("fetch", call);
+  vi.stubEnv(
+    "KATARI_VOICES",
+    JSON.stringify([old, keep].map((voiceId) => ({ voiceId, language: "en", style: "Bright" }))),
+  );
+  expect(voicesFor("en").map((v) => v.voiceId)).toEqual([keep]);
+  expect(dialogueRequest([span], "en").inputs[0].voice_id).toBe(old);
+  await expect(renderScene("key", [span], "en")).rejects.toMatchObject({ rejected: true });
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("allows verified additional languages for known Infinity voices without widening the automatic roster", async () => {
+  vi.stubEnv("KATARI_VOICES", undefined);
+  const known = "6WwXjDDEMyNmFG95zycZ";
+  const voices = [known, "new", "unknown"].map((voice_id) => ({
+    ...example,
+    voice_id,
+    verified_languages: [{ language: "ja", locale: "ja-JP" }],
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ voices, has_more: false })),
+  );
+  const search = (lang: string) => checkRoster("key", lang, { series: true, skipQuota: true });
+  expect((await search("ja")).voices.map((v) => v.voiceId)).toEqual([known]);
+  await expect(search("it")).rejects.toThrow(/suitable/);
 });

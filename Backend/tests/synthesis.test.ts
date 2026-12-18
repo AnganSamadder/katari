@@ -276,3 +276,53 @@ it("finishes precisely one omitted silent v4 punctuation frame and rejects missi
   await expect(sample("h")).rejects.toThrow();
   await expect(sample(".", true)).rejects.toThrow();
 });
+
+it("pads an incomplete final pause only after the last word and a verified quiet tail", async () => {
+  const line = { passageIndex: 0, text: "Go.", voiceId: "a", pause: "long" };
+  const characters = [...dialogueRequest([line], "en").inputs[0].text];
+  const take = (pauseAt: number, soundUntil = 2400, end = 0.48, bracketAt = 0.36, gap = 0) => {
+    const pcm = new Int16Array(9600);
+    pcm.fill(2500, 0, soundUntil);
+    const pause = characters.slice(3).map((_, i) => pauseAt + (bracketAt - pauseAt) * i / (characters.length - 4));
+    const times = [0, 0.05, 0.09, ...pause, end];
+    const alignment = {
+      characters, character_start_times_seconds: times.slice(0, -1), character_end_times_seconds: times.slice(1),
+    };
+    alignment.character_start_times_seconds[3] += gap;
+    stub(Response.json({
+      audio_base64: btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))),
+      alignment, normalized_alignment: alignment,
+      voice_segments: [{ voice_id: "a", dialogue_input_index: 0, character_start_index: 0,
+        character_end_index: characters.length, start_time_seconds: 0, end_time_seconds: end }],
+    }));
+    return renderScene("key", [line], "en");
+  };
+  const result = await take(0.194);
+  expect(result.frames).toBe(11520);
+  expect(result.pcm.subarray(0, 4800)).toEqual(new Uint8Array(new Int16Array(2400).fill(2500).buffer));
+  expect(result.pcm.subarray(9600 * 2).every(byte => byte === 0)).toBe(true);
+  await expect(take(0.107, 3300)).resolves.toMatchObject({ frames: 11520 });
+  await expect(take(0.4, 2400, 0.48, 0.45)).resolves.toMatchObject({ frames: 11520 });
+  // Exactly aligned is safe only with a contiguous, already quiet ending.
+  await expect(take(0.194, 2400, 0.48, 0.4)).resolves.toMatchObject({ frames: 11520 });
+  await expect(take(0.194, 8401, 0.48, 0.4)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 2400, 0.48, 9601 / 24000)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.401, 2400, 0.48, 0.45)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 8500)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 7300, 0.48, 0.30)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 2400, 0.48, 0.41)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 2400, 0.48, 0.36, 0.005)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.194, 2400, 0.56)).rejects.toMatchObject({ rejected: false });
+});
+
+it("directs changes of mind with bounded cues while leaving the printed tag literal", () => {
+  const text = "“[proud] まだ?”";
+  for (const delivery of ["confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]) {
+    const row = { passageIndex: 0, voiceId: "a", text, delivery };
+    const order = dialogueRequest([row], "ja", "", "", true);
+    expect(order.inputs).toEqual([{ voice_id: "a", text: "[" + delivery + "] “［proud］ まだ?”" }]);
+    expect(characterCount(order)).toBe([...text].length + delivery.length + 3);
+    expect(() => dialogueRequest([{ ...row, text: "a".repeat(1996) }], "ja", "", "", true)).toThrow(SynthesisError);
+    expect(() => dialogueRequest([{ ...row, delivery: delivery + "] [laughs" }], "ja")).toThrow(SynthesisError);
+  }
+});

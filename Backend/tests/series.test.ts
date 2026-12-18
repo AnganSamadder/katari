@@ -16,7 +16,7 @@ import { save } from "../personal/storage";
 import * as imported from "../personal/book";
 import { vocabulary } from "../personal/vocabulary";
 import { choose } from "../personal/review";
-import { inherit, revise } from "../personal/edit";
+import { infinityDraft, inherit, revise } from "../personal/edit";
 import { session } from "../personal/progress";
 import { checkVoices } from "../personal/voices";
 import { playbackStarts } from "../personal/mix";
@@ -254,6 +254,9 @@ it("directs the whole book once, finds lowercase and inflected terms, and cites 
   const send = vi.fn(async (request: DirectorRequest) => {
     const { spans } = JSON.parse(request.input);
     if (!spans) return result({ roles: [members[0]], pronunciations: [] });
+    expect(request.instructions).toMatch(/pitch order/);
+    expect(request.instructions).toMatch(/name in one phrase/);
+    expect(request.instructions).toMatch(/commercial|announcer/);
     expect(spans.map((s: any) => s.text)).toEqual(book.texts);
     return result({
       roles: [],
@@ -485,29 +488,28 @@ it("keeps older playback fixed until an explicit refresh, then uses new voices w
   expect(older.score!.tuning).toHaveLength(0);
 });
 
-it("gives future series a larger slate of ongoing voices without changing a saved retired assignment", async () => {
-  const old = "JBFqnCBsd6RMkjVDRZzb";
-  const listed = [old, ...Array.from({ length: 16 }, (_, i) => "new" + i)];
+it("offers only verified Infinity IDs to a new series, even with a large workspace", async () => {
+  const ready = ["6WwXjDDEMyNmFG95zycZ", "OZ0L6eISlOejga3XjDFt"];
+  const unknown = Array.from({ length: 34 }, (_, i) => "new" + i);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      Response.json({
-        has_more: false,
-        voices: listed.map((voice_id) => ({
+    vi.fn(async (url) => {
+      if (String(url).includes("subscription"))
+        return Response.json({ tier: "starter", character_limit: 10, character_count: 0 });
+      const next = String(url).includes("next_page_token=");
+      return Response.json({
+        has_more: !next,
+        next_page_token: next ? null : "more",
+        voices: (next ? ready : unknown).map((voice_id) => ({
           voice_id,
-          category: "premade",
+          category: next ? "professional" : "premade",
           labels: { language: "en", description: "Steady" },
         })),
-      }),
-    ),
+      });
+    }),
   );
-  const fresh = await checkVoices("example", "en", undefined, undefined, { skipQuota: true, series: true });
-  expect(fresh.voices).toHaveLength(16);
-  expect(fresh.voices.some((v) => v.voiceId === old)).toBe(false);
-  const locked = await checkVoices("example", "en", [{ voiceId: old, style: "Selected", language: "en" }], [old], {
-    skipQuota: true,
-  });
-  expect(locked.voices[0].voiceId).toBe(old);
+  const fresh = await checkVoices("example", "en", undefined, undefined, { series: true });
+  expect(fresh.voices.map((v) => v.voiceId)).toEqual(ready);
 });
 
 it("starts a late tap in measured quiet without changing audio or inventing an edit point", () => {
@@ -547,7 +549,7 @@ it("prices a fixed reading separately from its performance tags", async () => {
   expect(await measure(p, voices)).toMatchObject({ spoken: 6, tagged: 18, maxTagged: 18, directorCalls: 0 });
 });
 
-it("will offer a warned default when the free account has no eligible alternative before it retires", async () => {
+it("won't cast an expiring voice even if it's the sole option before the cutoff", async () => {
   const old = "JBFqnCBsd6RMkjVDRZzb";
   vi.stubGlobal(
     "fetch",
@@ -562,7 +564,7 @@ it("will offer a warned default when the free account has no eligible alternativ
   try {
     vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
     const roster = () => checkVoices("test", "en", undefined, undefined, { skipQuota: true, series: true });
-    expect((await roster()).voices[0].voiceId).toBe(old);
+    await expect(roster()).rejects.toThrow(/Infinity/);
     vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
     await expect(roster()).rejects.toThrow(/No suitable/);
   } finally {
@@ -1002,4 +1004,299 @@ it("retains a local actor's tuning, audition and readings when an alias and the 
   expect(sequel.prior.tuning).toEqual(draft.tuning);
   expect(sequel.prior.samples).toEqual(draft.samples);
   expect(sequel.prior.rules).toEqual(draft.rules);
+});
+
+it("recasts a whole edition offline into a separate draft and retests the old speaker's spelling", async () => {
+  const b = volume(["Aya brought a nindle.", "“I’m Aya!”"]);
+  const dir = join(root, "account-personal");
+  const from = await openSeries(dir, b);
+  const source = seedScore(b, seed(b));
+  const old = ["JBFqnCBsd6RMkjVDRZzb", "EXAVITQu4vr4xnSDxMaL", "FrS6cKLB1wg4WYgPa9GW"];
+  source.cast.roles.forEach((r, i) => {
+    r.voiceId = source.voices[i].voiceId = old[i];
+  });
+  source.passages[1].cues[0].delivery = "awed";
+  source.rules.push({
+    form: "Aya",
+    spoken: "Ah-ya",
+    mode: "say",
+    scope: "series",
+    basis: "audition",
+    voiceId: old[1],
+    roleId: "aya",
+  });
+  source.portrayals.push({
+    roleId: "aya",
+    register: "Bright",
+    pace: "Lively",
+    phrasing: "Delay the answer",
+    pressure: "Slow down",
+  });
+  for (const i of [1, 2]) {
+    const roleId = source.cast.roles[i].roleId;
+    source.tuning.push({ roleId, pitch: 1.1, pace: 1, gain: 0 });
+    source.samples.push({ roleId, editionID: b.editionID, voiceId: old[i], digest: sha("approved") });
+  }
+  await from.save(source);
+  await from.approve();
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const prompt = vi.fn(async () => "");
+  const args = ["recast", "book.epub", "--series", "Later"];
+  await run(args, root, prompt);
+  const fork = await openSeries(dir, b, "Later");
+  expect(fork.approved).toBe(false);
+  const score = fork.score!;
+  expect(score.cast.roles.map((r) => r.voiceId)).toEqual(["6WwXjDDEMyNmFG95zycZ", "OZ0L6eISlOejga3XjDFt", old[2]]);
+  expect(score.voices.map((v) => v.voiceId)).toEqual(score.cast.roles.map((r) => r.voiceId));
+  expect(score.passages).toEqual(source.passages);
+  expect(score.regulars).toEqual(source.regulars);
+  expect(score.portrayals).toEqual(source.portrayals);
+  expect(score.cast.roles[1].description).toBe("Bright");
+  expect(score.rules).toContainEqual(source.rules[0]);
+  expect(score.rules).toContainEqual({
+    ...source.rules[1],
+    mode: "check",
+    basis: "recast",
+    voiceId: score.voices[1].voiceId,
+  });
+  expect(score.samples).toEqual([source.samples[1]]);
+  expect(score.tuning).toEqual([source.tuning[1]]);
+  expect(project(b, score).rows[1][0].text).toContain("Aya");
+  await run(
+    ["audition", "book.epub", "--series", "Later", "--characters", "180", "--role", "aya", "--term", "Aya", "--json"],
+    root,
+    prompt,
+  );
+  const plan = JSON.parse(log.mock.calls.at(-1)![0]);
+  expect(plan).toMatchObject({ requests: 2, required: [score.voices[1].voiceId] });
+  expect(prompt).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(run(args, root, prompt)).rejects.toThrow(/new production/);
+  const approve = ["approve", "book.epub", "--series", "Later"];
+  await run(approve, root, prompt);
+  expect(prompt).toHaveBeenCalledWith(expect.stringContaining("HEARD 2 APPROVE"));
+  expect((await openSeries(dir, b, "Later")).approved).toBe(false);
+  await run(approve, root, async (label) => label.match(/^Type (.+?) to /)?.[1] ?? "");
+  expect((await openSeries(dir, b, "Later")).approved).toBe(true);
+  const sequel = await openSeries(dir, volume(["Aya returned."], 2), "Later");
+  expect(sequel.prior.roles.map((r) => r.voiceId)).toEqual(score.voices.slice(0, 2).map((v) => v.voiceId));
+  expect(sequel.prior.rules.some((r) => r.basis === "recast")).toBe(false);
+  const unchanged = await openSeries(dir, b);
+  expect(unchanged.approved).toBe(true);
+  expect(unchanged.hash).toBe(from.hash);
+  expect(unchanged.score).toEqual(source);
+});
+
+it("requires a distinct destination and an exact replacement for every role", async () => {
+  const b = volume();
+  const dir = join(root, "account-personal");
+  await (await openSeries(dir, b, "First")).save(seedScore(b, seed(b)));
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  const recast = (...args: string[]) =>
+    run(["recast", "book.epub", "--from-series", "First", ...args], root, async () => "");
+  await expect(recast()).rejects.toThrow();
+  await expect(recast("--series", "first")).rejects.toThrow(/new production/);
+  await expect(recast("--series", "Next")).rejects.toThrow(/no verified/i);
+  expect((await openSeries(dir, b, "Next")).score).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("stops a retiring returning speaker before spending a sequel's direction allowance", async () => {
+  const b = volume();
+  const original = await openSeries(root, b);
+  const score = seedScore(b, seed(b));
+  score.voices[0].voiceId = score.cast.roles[0].voiceId = "JBFqnCBsd6RMkjVDRZzb";
+  await original.save(score);
+  await original.approve();
+  const next = volume(["Another winter."], 2);
+  const send = vi.fn(async () => {
+    throw Error("Unexpected provider");
+  });
+  await expect(directVolume(await openSeries(root, next), next, voices, send)).rejects.toThrow(/recast/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("surfaces the old voice's full name before generic hints without using it in a new take", () => {
+  const b = volume(["Aya runs.", "“I’m Aya Ryn!”"]);
+  const original = seedScore(b, seed(b));
+  original.rules.push(
+    { form: "Aya", spoken: "Ah-ya", mode: "suggest", scope: "book", basis: "inferred" },
+    { form: "Ryn", spoken: "Rin", mode: "suggest", scope: "book", basis: "inferred" },
+    {
+      form: "Aya Ryn",
+      spoken: "Eye-ah Reen",
+      mode: "say",
+      scope: "series",
+      basis: "audition",
+      roleId: "aya",
+      voiceId: "a",
+    },
+  );
+  expect(project(b, original).rows[1][0].text).toContain("Eye-ah Reen");
+  const { next } = revise(b, original, { recast: [{ roleId: "aya", voice: voices[2] }] });
+  expect(project(b, next).rows[1][0].text).toBe(b.texts[1]);
+  expect(reviewPoints(b, next).map((p) => [p.at, p.rule.form, p.rule.spoken, p.rule.mode])).toEqual([
+    [1, "Aya", "Ah-ya", "suggest"],
+    [2, "Aya Ryn", "Eye-ah Reen", "check"],
+  ]);
+  const confirmed = revise(b, next, {
+    rules: [
+      {
+        form: "Aya Ryn",
+        spoken: "Aya Ryn",
+        mode: "keep",
+        basis: "audition",
+        voiceId: "x",
+        roleId: "aya",
+        scope: "book",
+      },
+    ],
+  });
+  expect(reviewPoints(b, confirmed.next, 2)[0].rule.mode).toBe("keep");
+});
+
+it("prices a connected exchange and a handpicked acting contrast without reassigning the reader's words", async () => {
+  const b = volume(["“Go now.”", "It seemed easy.", "“Really?”", "“Not yet!”"]);
+  b.chapters.push(3);
+  const score = seedScore(b, seed(b));
+  score.passages[0].cues[0].delivery = "firmly";
+  score.passages[0].cues[0].pause = "none";
+  score.passages[2].cues[0].delivery = "incredulous";
+  await (await openSeries(join(root, "account-personal"), b)).save(score);
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const prompt = vi.fn(async () => "");
+  const ask = async (...args: string[]) => {
+    await run(["audition", "book.epub", "--characters", "240", "--json", ...args], root, prompt);
+    return JSON.parse(log.mock.calls.at(-1)![0]);
+  };
+  const start = ["--passage", "1"];
+  const exchange = await ask(...start, "--through", "3");
+  expect(exchange).toMatchObject({
+    requests: 1,
+    scenes: [{ passage: 1, count: 3, roles: ["aya", "narrator"], variants: [{ voices: ["a", "n", "a"] }] }],
+  });
+  expect(exchange.characters).toBe(("[firmly] " + b.texts[0] + b.texts[1] + "[incredulous] " + b.texts[2]).length);
+  const pair = await ask(...start, "--contrast", "4", "--role", "aya");
+  expect(pair).toMatchObject({ requests: 2, required: ["a"], scenes: [{ passage: 1 }, { passage: 4 }] });
+  expect(JSON.stringify([exchange, pair])).not.toContain("Go now");
+  const acting = await ask(...start, "--contrast", "4", "--role", "aya", "--delivery", "confident");
+  expect(acting.requests).toBe(4);
+  expect(acting.scenes.map((row: { variants: unknown[] }) => row.variants.length)).toEqual([2, 2]);
+  await expect(ask(...start, "--contrast", "4", "--role", "aya", "--delivery", "firmly")).rejects.toThrow(
+    /different delivery/,
+  );
+  await expect(ask(...start, "--through", "4")).rejects.toThrow(/chapter/);
+  await expect(ask(...start, "--through", "5")).rejects.toThrow(/range/);
+  await expect(ask(...start, "--contrast", "2", "--role", "aya")).rejects.toThrow(/turn/);
+  for (const args of [
+    [...start, "--contrast", "1", "--role", "aya"],
+    ["--through", "3"],
+    [...start, "--contrast", "3"],
+    [...start, "--through", "3", "--role", "aya"],
+    [...start, "--through", "3", "--term", "nindle"],
+    [...start, "--through", "1"],
+    [...start, "--role", "aya", "--contrast", "3", "--term", "nindle"],
+  ])
+    await expect(ask(...args)).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it("stops before a provider request when a scene crosses a silent divider or outgrows a v4 request", async () => {
+  const prompt = vi.fn(async () => "");
+  const stage = async (texts: string[]) => {
+    const b = volume(texts);
+    const source = seed(b);
+    for (const [i, text] of texts.entries()) if (text === "☆") source.passages[i].cues = [];
+    await (await openSeries(join(root, "account-personal"), b)).save(seedScore(b, source));
+    vi.spyOn(imported, "importBook").mockResolvedValue(b);
+    return run(["audition", "book.epub", "--passage", "1", "--through", "3", "--characters", "5000"], root, prompt);
+  };
+  await expect(stage(["The first day.", "☆", "The next."])).rejects.toThrow(/silent break/);
+  await expect(stage(["a".repeat(780), "b".repeat(780), "c".repeat(780)])).rejects.toThrow(/shorter/);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it("never combines distinct speakers by silently recasting into another role's existing voice", () => {
+  const book = volume();
+  const score = seedScore(book, seed(book));
+  const ids = ["JBFqnCBsd6RMkjVDRZzb", "6WwXjDDEMyNmFG95zycZ", "FrS6cKLB1wg4WYgPa9GW"];
+  score.cast.roles.forEach((r, i) => {
+    r.voiceId = score.voices[i].voiceId = ids[i];
+  });
+  expect(() => infinityDraft(book, score)).toThrow(/distinct/);
+  score.cast.roles[1].voiceId = ids[0];
+  score.voices.splice(1, 1);
+  const recast = infinityDraft(book, score);
+  expect(recast.cast.roles.map((r) => r.voiceId)).toEqual([ids[1], ids[1], ids[2]]);
+});
+
+it("stops before direction if the new roster no longer includes the returning narrator", async () => {
+  const b = volume();
+  const current = await openSeries(root, b);
+  const first = seedScore(b, seed(b));
+  await current.save(first);
+  await current.approve();
+  const next = volume(["Aya waits."], 2);
+  const send = vi.fn();
+  const missing = voices.filter((v) => v.voiceId !== first.cast.roles[0].voiceId);
+  await expect(directVolume(await openSeries(root, next), next, missing, send)).rejects.toThrow(/missing.*narrator/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("promotes the alternative after a natural reading without offering the same test twice", () => {
+  const b = volume(["Aya runs.", "“I’m Aya!”"]);
+  const original = seedScore(b, seed(b));
+  original.rules.push({
+    form: "Aya",
+    spoken: "Aya",
+    alternative: "Ah-ya",
+    mode: "keep",
+    scope: "series",
+    basis: "audition",
+    roleId: "aya",
+    voiceId: "a",
+  });
+  const { next } = revise(b, original, { recast: [{ roleId: "aya", voice: voices[2] }] });
+  const rule = reviewPoints(b, next, 2)[0].rule;
+  expect(rule).toMatchObject({ spoken: "Ah-ya", mode: "check", basis: "recast" });
+  expect(rule.alternative).toBeUndefined();
+  expect(project(b, next).rows[1][0].text).toBe(b.texts[1]);
+});
+
+it("forks the original approved performance after a sequel without refreshing or revoking it", async () => {
+  const b = volume(),
+    other = volume(["Return to the ferry."], 2);
+  const dir = join(root, "account-personal");
+  const previous = await openSeries(dir, b);
+  const source = seedScore(b, seed(b));
+  const cast = ["JBFqnCBsd6RMkjVDRZzb", "EXAVITQu4vr4xnSDxMaL", "FrS6cKLB1wg4WYgPa9GW"];
+  source.cast.roles.forEach((r, i) => {
+    r.voiceId = source.voices[i].voiceId = cast[i];
+  });
+  await previous.save(source);
+  await previous.approve();
+  const sequel = await openSeries(dir, other);
+  await sequel.save(seedScore(other, seed(other)));
+  await sequel.approve();
+  expect((await openSeries(dir, b)).stale).toBe(true);
+  vi.spyOn(imported, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  await run(["recast", "book.epub", "--series", "New production"], root, async () => "");
+  const keep = await openSeries(dir, b);
+  expect(keep.hash).toBe(previous.hash);
+  expect(keep.approved).toBe(true);
+  expect(keep.score).toEqual(source);
+  expect((await openSeries(dir, other)).approved).toBe(true);
+  const next = await openSeries(dir, b, "New production");
+  expect(next.approved).toBe(false);
+  expect(next.score!.cast.roles.map((r) => r.voiceId)).toEqual([
+    "6WwXjDDEMyNmFG95zycZ",
+    "OZ0L6eISlOejga3XjDFt",
+    cast[2],
+  ]);
+  expect(fetch).not.toHaveBeenCalled();
 });

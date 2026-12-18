@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Voice } from "./director";
+import { retirement } from "../retirements";
 
 // Changing who can receive a recording requires a reviewed release. A deployment
 // setting, old offer or existing entitlement must never enable it on its own.
@@ -18,7 +19,7 @@ export function voicesFor(language?: string): Voice[] {
     const voices = catalog.parse(JSON.parse(process.env.KATARI_VOICES ?? "[]")).filter(v =>
       !language || v.language === "*" || v.language.split("-")[0].toLowerCase() === language);
     if (language && new Set(voices.map(v => v.voiceId)).size !== voices.length) return [];
-    return voices;
+    return voices.filter(v => !retirement(v.voiceId));
   } catch {
     return [];
   }

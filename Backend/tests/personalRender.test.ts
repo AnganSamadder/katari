@@ -676,7 +676,16 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
       model: b.model,
       voices,
       cast,
-      rules: [{ form: "nindle", spoken: "NIN-dull", scope: "series", mode: "suggest", basis: "inferred" }],
+      rules: [
+        {
+          form: "nindle",
+          spoken: "NIN-dull",
+          alternative: "nin-DELL",
+          scope: "series",
+          mode: "suggest",
+          basis: "inferred",
+        },
+      ],
       passages: b.passages.map(({ hash }, n) => ({
         hash,
         cues: [{ roleId: "visitor", delivery: n ? "surprised" : "quiet", pause: "none", dependsOnContext: true }],
@@ -716,6 +725,14 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
   const compare = JSON.parse(log.mock.calls.at(-1)![0]);
   expect(compare.scenes.map((s: any) => s.passage)).toEqual([1, 2]);
   expect(compare.requests).toBe(3);
+  await expect(run(command("145", "--alternative"), dir, agree)).rejects.toThrow();
+  await run(command("145", "--term", "nindle", "--alternative", "--json"), dir);
+  const other = JSON.parse(log.mock.calls.at(-1)![0]);
+  expect(other.requests).toBe(1);
+  expect(other.scenes[0].variants[0].saved).toBe(true);
+  await run(command("145", "--term", "nindle", "--alternative"), dir, agree);
+  const last = JSON.parse(String(synth.mock.calls[2][1]?.body)).inputs[0].text;
+  expect(last).toBe(phrases[0].replace("nindle", "nin-DELL"));
   const snapshot = await openSeries(join(dir, "account-personal"), b);
   const privateSession = join(snapshot.directory, b.editionID);
   const current = JSON.parse(await readFile(join(privateSession, "audition.json"), "utf8"));
@@ -725,6 +742,7 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
   expect(edited.score?.rules).toContainEqual(
     expect.objectContaining({
       form: "nindle",
+      spoken: "nin-DELL",
       voiceId: "a",
       roleId: "visitor",
       scope: "series",
@@ -733,14 +751,15 @@ it("auditions exact lines blind, charges only within the explicit cap and reopen
     }),
   );
   expect(edited.approved).toBe(false);
-  expect(synth).toHaveBeenCalledTimes(2);
+  await expect(run(command("145", "--term", "nindle", "--alternative"), dir, agree)).rejects.toThrow(/second/);
+  expect(synth).toHaveBeenCalledTimes(3);
   await expect(run(["pick", "test.epub", "--take", label], dir, agree)).rejects.toThrow(/draft/i);
   expect(guide.approved).toBe(false);
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
-  const b = { ...book(["“Ona, sit down.”"]), offset: 0 };
+it.each(["delivery", "pronunciation", "pair", "shared", "solo", "alternate"])("sends blinded %s audio only through explicit API billing and vetoes a flat but correctly pronounced reading", async (focus) => {
+  const b = { ...book(["“Ona, sit down by the nindle.”"]), offset: 0 };
   const guide = await openSeries(join(dir, "account-personal"), b);
   await guide.save(
     seedScore(b, {
@@ -757,6 +776,16 @@ it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded 
         },
         ...(focus === "shared" ? [{ form:"Ona", spoken:"OH-nah", mode:"say", scope:"series", basis:"reader" }] : []),
         { form:"sit", spoken:"siht", mode:"suggest", scope:"book", basis:"source", source:"https://example.org/words" },
+        {
+          form: "nindle",
+          spoken: "NIN-dull",
+          alternative: "nin-DELL",
+          roleId: "visitor",
+          voiceId: "a",
+          mode: "check",
+          scope: "series",
+          basis: "recast",
+        },
         {
           form: "Ona",
           spoken: "OFF-target",
@@ -791,6 +820,7 @@ it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded 
   const agree = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
   const trial = focus === "delivery" ? ["--delivery", "playful"] :
     focus === "pronunciation" ? ["--term", "Ona"] :
+    focus === "alternate" ? ["--term", "nindle", "--alternative"] :
     ["--voice", "new-voice", ...(focus === "solo" ? ["--replacement-only"] : [])];
   await run(["audition", "test.epub", "--role", "visitor", ...trial, "--characters", "90"], dir, agree);
   const review = ["review", "test.epub", "--limit", "1"];
@@ -811,10 +841,12 @@ it.each(["delivery", "pronunciation", "pair", "shared", "solo"])("sends blinded 
     expect(note.turns[0].readings).toEqual([
       ...(focus === "delivery" ? [{ form: "Ona", spoken: "OH-nah" }] : []),
       { form:"sit", spoken:"siht", unconfirmed:true },
+      ...(["delivery","pronunciation"].includes(focus) ? [{form:"nindle",spoken:"NIN-dull",alternative:"nin-DELL",unconfirmed:true}] : []),
     ]);
     expect(note.turns[0].pronunciationOptions).toEqual(
-      focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down.”", b.texts[0]] :
-        focus === "shared" ? ["“OH-nah, sit down.”"] : undefined,
+      focus === "pair" || focus === "pronunciation" ? ["“OH-nah, sit down by the nindle.”", b.texts[0]] :
+        focus === "shared" ? ["“OH-nah, sit down by the nindle.”"] :
+        focus === "alternate" ? ["“OH-nah, sit down by the nin-DELL.”", "“OH-nah, sit down by the nindle.”"] : undefined,
     );
     const audios = content.slice(1).map((c: any) => c.audio_url);
     expect(audios).toHaveLength(quantity);
@@ -1246,7 +1278,7 @@ it.each([2, 3, 0, "solo", "hint"])(
       if (solo) {
         expect(second).toBeUndefined();
         expect(first.pronunciationOptions).toEqual(hint ? undefined : [original]);
-        expect(first.readings).toEqual(hint ? [{ form:"wind", spoken:"wynd", occurrence:1, unconfirmed:true }] : []);
+        expect(first.readings).toEqual(hint ? [{ form:"wind", spoken:"wynd", alternative:"WINND", occurrence:1, unconfirmed:true }] : []);
         continue;
       }
       expect(first.pronunciationOptions).toBeUndefined();
@@ -1263,3 +1295,90 @@ it.each([2, 3, 0, "solo", "hint"])(
     expect(requests[0].slice(1)).toEqual(requests[1].slice(1).reverse());
   },
 );
+
+it("keeps a two-speaker reply connected and separates it from a later contrasting turn", async () => {
+  const b = { ...book(["“Almost.”", "No, not yet.", "“Now!”"]), offset: 0 };
+  const guide = await openSeries(join(dir, "account-personal"), b);
+  await guide.save(
+    seedScore(b, {
+      version: 1,
+      language: "en",
+      editionID: b.editionID,
+      work: b.work,
+      offset: 0,
+      engine: "eleven_v4",
+      model: b.model,
+      voices,
+      cast,
+      passages: b.passages.map(({ hash }, i) => ({
+        hash,
+        cues: [
+          {
+            roleId: i === 1 ? "narrator" : "visitor",
+            delivery: ["restrained", "dry", "urgent"][i],
+            pause: "none",
+            dependsOnContext: true,
+          },
+        ],
+      })),
+    }),
+  );
+  vi.spyOn(books, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 999, balance: "999", tier: "starter" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  const agree = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
+  const args = ["audition", "book.epub", "--passage", "1", "--characters", "120"];
+  const exchange = [...args, "--through", "2"];
+  await run(exchange, dir, async () => "");
+  expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toMatch(/Passages 1–2 · 1 v4/);
+  expect(synth).not.toHaveBeenCalled();
+  await run(exchange, dir, agree);
+  await run(exchange, dir, agree);
+  const contrast = [...args, "--role", "visitor", "--contrast", "3"];
+  await run(contrast, dir, agree);
+  await run(contrast, dir, agree);
+  expect(synth.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).inputs)).toEqual([
+    [
+      { voice_id: "a", text: "[restrained] “Almost.”" },
+      { voice_id: "n", text: "[dry] No, not yet." },
+    ],
+    [{ voice_id: "a", text: "[restrained] “Almost.”" }],
+    [{ voice_id: "a", text: "[urgent] “Now!”" }],
+  ]);
+  expect(send).not.toHaveBeenCalled();
+  await run(["pick", "book.epub", "--take", "A"], dir, agree);
+  const chosen = await openSeries(join(dir, "account-personal"), b);
+  expect(chosen.score?.samples).toMatchObject([{ roleId: "visitor", voiceId: "a" }]);
+  expect(chosen.approved).toBe(false);
+});
+
+it("preflights a configured roster before connecting the director or sending any book text", async () => {
+  const b = { ...book(["Aya waved."]), offset: 0 };
+  vi.spyOn(books, "importBook").mockResolvedValue(b);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  vi.stubEnv("KATARI_VOICES", JSON.stringify(voices));
+  const director = vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
+  const metadata = vi.fn<typeof fetch>(async (url, init) => {
+    expect(init?.method).toBe("GET");
+    expect(init?.body).toBeUndefined();
+    const path = new URL(String(url)).pathname;
+    if (path === "/v1/user/subscription")
+      return Response.json({ tier: "starter", character_limit: 2000, character_count: 10 });
+    expect(path).toBe("/v2/voices");
+    return Response.json({
+      voices: [
+        { voice_id: "n", category: "generated" },
+        { voice_id: "a", category: "generated", sharing: { status: "disabled" } },
+      ],
+      has_more: false,
+    });
+  });
+  vi.stubGlobal("fetch", metadata);
+  const confirm = async (s: string) => s.match(/^Type (.+?) to /)?.[1] ?? "";
+  await expect(run(["prepare", "demo.epub"], dir, confirm)).rejects.toThrow(/selected voice is missing/);
+  expect(metadata).toHaveBeenCalledTimes(2);
+  expect(director).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});

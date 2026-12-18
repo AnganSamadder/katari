@@ -158,13 +158,18 @@ function prepare(input: z.infer<typeof options>, limit: number, connection: Conn
 
 export const performanceNotes = `Keep voice identity stable across volumes. Describe register, rhythm, phrasing and the way
 each recurring speaker changes under pressure. Keep this separate from momentary emotion. Give the narrator
-a sustainable pace suited to the viewpoint, genre and distance of the prose. Keep quieter dialogue alive.`;
+a sustainable pace suited to the viewpoint, genre and distance of the prose. Keep quieter dialogue alive.
+Choose voices that can carry a private aside and a public change of mind. Avoid an announcer cadence.
+Separate adjacent speakers by attack, rhythm and how they finish, without imposing a fixed pitch order.
+Plan the stress of a full name in one phrase. Keep a fantasy word's root recognizable across forms.`;
 
 export const sceneNotes = `First read the surrounding exchange. For each turn infer the listener, intent, what
 just changed and the word that carries the contrast. Let timing answer the previous turn and set up the next.
 Keep a character recognizable in a whisper, a joke and a confrontation. A threat can be quiet. Let interruptions
 run together. Pause for a change of thought, hesitation or a reveal, never mechanically after each sentence.
-Carry a decision through the end of the thought. Use contrast sparingly. Prefer quiet phrasing to
+A fast answer can mean the speaker already knows the outcome. A deliberate answer can show a decision forming.
+Let the reason follow the decision in the same breath. Vary only the word or beat the listener needs.
+Avoid extra pauses around a full name and exaggerated stress on every syllable. Prefer quiet phrasing to
 gratuitous laughs, sighs or leading sounds. A dramatization can inform tone but never determines who speaks.
 Preserve exact words and existing pronunciation choices. Use only the supplied delivery and pause values.
 Never add acting notes, stage directions, sound effects, emphasis markers or extra words to the text.`;

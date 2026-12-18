@@ -1,16 +1,15 @@
 import { resolve } from "node:path";
 import { review } from "./review";
 import { audition, listen, pick } from "./audition";
-import { voicesFor } from "../convex/config";
 import { type Transcript } from "./book";
 import { type parseCommand } from "./commands";
 import { directVolume, directionCalls, investigate, reviewPoints } from "./direction";
-import { inherit, parsePrivate, revise } from "./edit";
+import { infinityDraft, inherit, parsePrivate, revise } from "./edit";
 import { connectDirector, type Billing } from "./inference";
 import { session } from "./progress";
 import { overlay, readingKey } from "./readings";
-import { retirement } from "./retirements";
-import { check, seedScore, type Score, type Series } from "./series";
+import { infinityVoice, retirement } from "../retirements";
+import { check, openSeries, seedScore, type Score, type Series } from "./series";
 import { vocabulary } from "./vocabulary";
 import { checkRoster } from "./voices";
 
@@ -59,6 +58,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
       .map((r) => ({
         ...r,
         ...retirement(r.voiceId),
+        infinity: infinityVoice(r.voiceId)?.name,
         returning: returning.includes(r.roleId),
         sample: score.samples.find((t) => t.roleId === r.roleId),
         portrayal: score.portrayals.find((p) => p.roleId === r.roleId),
@@ -67,7 +67,12 @@ export function report(book: Transcript, series: Series, cmd: Command) {
   const words = score
     ? reviewPoints(book, score)
         .filter((r) => (!cmd.term || r.form === cmd.term) && (!cmd.role || r.roleId === cmd.role))
-        .map(({ rule, localOccurrence: _, ...point }) => ({ ...rule, ...point }))
+        .map(({ rule, localOccurrence: _, ...point }) => ({
+          ...rule,
+          ...point,
+          alternative:
+            rule.alternative === rule.spoken || rule.alternative === rule.form ? undefined : rule.alternative,
+        }))
     : [];
   const data = {
     identityConflicts,
@@ -110,6 +115,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
     console.log(
       c.roleId,
       c.voiceId,
+      c.infinity ? "· Infinity " + c.infinity : "",
       c.returning ? "(returning)" : "",
       c.roleId === "narrator" ? "· series narrator" : names ? "· remember " + names.join(", ") : "· this book",
       c.replacement ? "· retires " + c.retires + " · audition " + c.replacement : "",
@@ -142,6 +148,7 @@ export function report(book: Transcript, series: Series, cmd: Command) {
       w.mode === "keep" ? w.form : w.spoken,
       "·",
       w.basis,
+      w.alternative && (w.mode === "check" || w.mode === "suggest") ? "· alternative " + w.alternative : "",
     );
   console.log(
     data.unresolved,
@@ -160,6 +167,26 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
   if (action === "guide") return report(book, series, cmd);
   if (action === "listen") return listen(book, series, access.profile, cmd.passage!);
   check(!(await run.hold()), "Check provider usage, then run reconcile for this edition.");
+  if (action === "recast") {
+    const source = await openSeries(access.profile, book, cmd.fromSeries);
+    check(
+      source.id !== series.id && !series.score && !series.revision,
+      "Choose a new production name for the Infinity draft.",
+    );
+    // An approved volume stays playable after a later book updates the series.
+    // Fork its snapshot directly. Refreshing it would revoke the old approval.
+    check(
+      source.score && (source.approved || !source.stale),
+      "Open or refresh the source draft for this edition before recasting.",
+    );
+    check(
+      !(await session(source.directory, book.editionID).hold()),
+      "Reconcile the original guide before recasting.",
+    );
+    await series.save(infinityDraft(book, source.score));
+    console.log("Created a separate draft. Audition each replacement and recheck its readings before approval.");
+    return report(book, series, cmd);
+  }
   if (action === "prepare") {
     if (series.score) {
       check(!seed, "An existing draft or approved guide is protected. Use revise or choose another production.");
@@ -180,11 +207,8 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
           : "Uses your plan allowance. Check optional credit spending in ChatGPT.",
       );
       if (!(await confirm("DIRECT " + billing.toUpperCase() + " " + book.passages.length))) return;
+      const { voices: roster } = await checkRoster(await access.key(), book.language, { series: true });
       const send = await connectDirector(await access.billing(), book.model);
-      const roster = process.env.KATARI_VOICES
-        ? voicesFor(book.language)
-        : (await checkRoster(await access.key(), book.language, { series: true })).voices;
-      check(roster.length, "No new voices available. Check your configured KATARI_VOICES or your workspace.");
       await directVolume(series, book, roster, send, (n, total) => console.log("Directed section", n, "of", total));
     }
     return report(book, series, cmd);
@@ -244,8 +268,24 @@ export async function workshop(cmd: Command, book: Transcript, series: Series, a
   if (action === "approve") {
     if (series.approved) return console.log("Already approved.");
     report(book, series, cmd);
+    check(
+      !score.cast.roles.some((r) => retirement(r.voiceId)),
+      "Recast retiring voices before approving this draft.",
+    );
+    const newVoices = score.cast.roles.filter(
+      (r) =>
+        infinityVoice(r.voiceId) &&
+        !score.samples.some((s) => s.roleId === r.roleId && s.voiceId === r.voiceId) &&
+        !series.prior.roles.some((p) => p.roleId === r.roleId && p.voiceId === r.voiceId),
+    );
+    if (newVoices.length)
+      console.log(
+        "Listen to these Infinity roles before confirming. No selected take is saved for",
+        ...newVoices.map((r) => r.roleId),
+      );
     console.log("Confirm you reviewed the cast and active readings. Only confirmed series choices carry forward.");
-    if (await confirm("APPROVE " + series.hash!.slice(0, 10))) await series.approve();
+    const heard = newVoices.length ? "HEARD " + newVoices.length + " " : "";
+    if (await confirm(heard + "APPROVE " + series.hash!.slice(0, 10))) await series.approve();
     return;
   }
   check(false, "Unknown series action.");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { infinityVoice, retirement } from "../retirements";
 import { voice } from "../convex/director";
 import { LocalError, type Transcript } from "./book";
 import { project } from "./performance";
@@ -52,13 +53,52 @@ export function replaceVoice(score: Score, id: string, next: Score["voices"][num
   check(current, "This speaker is missing from the cast.");
   if (current.voiceId === next.voiceId) return;
   current.voiceId = next.voiceId;
+  const profile = score.portrayals.find((p) => p.roleId === id);
+  if (profile) current.description = profile.register;
   score.voices = [...score.voices.filter((v) => v.voiceId !== next.voiceId), next];
   if (score.voices.length > 64)
     score.voices = score.voices.filter((v) => score.cast.roles.some((r) => r.voiceId === v.voiceId));
-  // A per-voice workaround and pitch correction do not belong to its successor.
-  score.rules = score.rules.filter((r) => r.roleId !== id || !r.voiceId);
+  // Keep the old pronunciation available for comparison, never as a
+  // confirmed reading for a different performer. "keep" selected natural
+  // spelling, so audition its alternative against the new baseline.
+  score.rules = score.rules.map((r) => {
+    if (r.roleId !== id || !r.voiceId) return r;
+    return {
+      ...r,
+      voiceId: next.voiceId,
+      spoken: r.mode === "keep" && r.alternative ? r.alternative : r.spoken,
+      alternative:
+        r.mode === "keep" || r.alternative === r.form || r.alternative === r.spoken ? undefined : r.alternative,
+      mode: "check",
+      basis: r.basis === "audition" ? "recast" : r.basis,
+    };
+  });
   score.tuning = score.tuning.filter((t) => t.roleId !== id);
   score.samples = score.samples.filter((t) => t.roleId !== id);
+}
+
+// This is a separate, unapproved production. Never apply a per-voice fix
+// to a different actor until the reader hears the new comparison.
+export function infinityDraft(book: Transcript, source: Score) {
+  const next = structuredClone(source);
+  const voices = new Map<string, Score["voices"][number]>();
+  for (const { roleId, voiceId } of source.cast.roles) {
+    const id = retirement(voiceId)?.replacement ?? voiceId;
+    const candidate = infinityVoice(id);
+    check(
+      candidate,
+      "No verified Infinity replacement for " + roleId + ". Audition a candidate for this role first.",
+    );
+    const voice = { voiceId: id, language: book.language, style: candidate.style };
+    voices.set(id, voice);
+    replaceVoice(next, roleId, voice);
+  }
+  check(
+    voices.size === new Set(source.cast.roles.map((r) => r.voiceId)).size,
+    "Two distinct speakers would share a voice. Choose a different candidate for one of them first.",
+  );
+  next.voices = [...voices.values()];
+  return seedScore(book, next);
 }
 
 // Inherited choices carry no passage reference into the next edition.
@@ -117,7 +157,7 @@ export function inherit(
     );
     if (!link) score.dictionaries = prior.dictionaries;
     // A stale draft may have new decisions that have never been promoted.
-    // Recasts already discarded readings tied to a previous voice.
+    // Recasts already deactivated readings tied to a previous voice.
     score.rules = overlay(
       score.rules,
       prior.rules.filter((r) => !r.voiceId || !r.roleId || !different.has(r.roleId)),

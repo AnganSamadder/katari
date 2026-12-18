@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { retirement } from "../retirements";
 
 export type Span = {
   passageIndex: number;
@@ -38,7 +39,8 @@ function literal(text: string) {
 
 export const delivery = z.enum(["neutral", "calm", "warm", "urgent", "quiet", "loud",
   "skeptical", "playful", "surprised", "dry", "exasperated", "restrained", "anxious", "thoughtful",
-  "amused", "incredulous", "indignant", "awed", "disappointed", "sheepish", "firmly", "impatient"]);
+  "amused", "incredulous", "indignant", "awed", "disappointed", "sheepish", "firmly", "impatient",
+  "confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]);
 const deliveries: string[] = delivery.options;
 const pauses = ["none", "short", "long"];
 
@@ -173,15 +175,21 @@ function finishSilence(data: z.infer<typeof responseSchema>, request: ReturnType
   const a = data.alignment;
   if (n < 1200 || end - n !== 1920 || !suffix || last.dialogue_input_index !== request.inputs.length - 1 ||
       JSON.stringify(a) !== JSON.stringify(data.normalized_alignment)) throw new SynthesisError(false);
-  const cut = a.characters.length - suffix.length;
-  const prefix = frame(a.character_end_times_seconds[cut-1]);
-  verify(cut > last.character_start_index && last.character_end_index === a.characters.length &&
+  const first = a.characters.length - suffix.length;
+  const suffixStart = frame(a.character_start_times_seconds[first]);
+  // A pause may start exactly at the boundary. For a partially recorded
+  // tag, the entire missing tick must belong to the final bracket. It can
+  // start right at the boundary or earlier if its recorded part is quiet.
+  const cut = suffixStart === n ? first : a.characters.length - 1;
+  const cutStart = frame(a.character_start_times_seconds[cut]);
+  const quietFrom = suffix.length === 1 ? n - 1200 : Math.min(cutStart, n - 1200);
+  verify(first > last.character_start_index && last.character_end_index === a.characters.length &&
     a.characters.join("") === request.inputs.map(i => i.text).join("") &&
-    prefix === frame(a.character_start_times_seconds[cut]) && prefix <= n &&
-    (suffix.length === 1 ? prefix >= n - 6000 : prefix === n) &&
+    frame(a.character_end_times_seconds[first - 1]) === suffixStart &&
+    frame(a.character_end_times_seconds[cut - 1]) === cutStart && cutStart <= n && cutStart >= n - 6000 &&
     frame(a.character_end_times_seconds.at(-1)!) === end &&
     data.voice_segments.slice(0,-1).every(s => frame(s.end_time_seconds) <= n) &&
-    !audible(new DataView(bytes.buffer), n - 1200, n));
+    !audible(new DataView(bytes.buffer), quietFrom, n));
   const padded = new Uint8Array(end * 2);
   padded.set(bytes);
   return padded;
@@ -287,7 +295,9 @@ export async function renderScene(
   futureText?: string,
   locators?: z.infer<typeof dictionaries>,
 ) {
-  if (!apiKey.trim()) throw new SynthesisError(true);
+  // Offline plans and finished recordings keep their old IDs. Never let the
+  // provider redirect an expiring ID to a different performer on a new take.
+  if (!apiKey.trim() || spans.some(s => retirement(s.voiceId))) throw new SynthesisError(true);
   const request = dialogueRequest(spans, language, previousText, futureText);
   if (locators?.length) {
     if (!dictionaries.safeParse(locators).success) throw new SynthesisError(true);

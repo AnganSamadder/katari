@@ -98,7 +98,7 @@ export async function run(args: string[], root: string, prompt = answer) {
   }
   if (cmd.action === "models") return models();
   if (cmd.action === "voices") {
-    const { balance, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en", { skipQuota: cmd.skipQuota });
+    const { balance, voices } = await checkRoster(await key("ELEVENLABS_API_KEY"), "en", { skipQuota: cmd.skipQuota, series: true });
     console.log(`${balance} ${voices.length} English voice candidate${voices.length === 1 ? "" : "s"}.`);
     return;
   }
@@ -164,7 +164,7 @@ export async function run(args: string[], root: string, prompt = answer) {
   else console.log("Directions are saved. No OpenAI access is needed.");
   const elevenKey = await key("ELEVENLABS_API_KEY");
   const { voices, remaining, balance } = await checkRoster(elevenKey, book.language, {
-    saved: library.voices, assigned: library.requiredVoices, skipQuota: cmd.skipQuota,
+    saved: library.voices, assigned: library.requiredVoices, skipQuota: cmd.skipQuota, series: true,
   });
   console.log(`${balance} ${voices.length} voice candidate${voices.length === 1 ? "" : "s"}.`);
   if (voices.length === 1) console.log("Add more eligible voices for a distinct cast.");

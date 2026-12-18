@@ -11,12 +11,13 @@ export const usage = `Katari personal narration · Mac
   scripts/katari-voices status | models | logout
   scripts/katari-voices voices                  Check ElevenLabs quota and English voices
   scripts/katari-voices prepare BOOK.epub [--seed PRIVATE.json]  Direct a volume or import saved directions
+  scripts/katari-voices recast BOOK.epub --series NEW [--from-series OLD]   Draft an Infinity cast offline
   scripts/katari-voices guide BOOK.epub [--json]     Review voices, terms and evidence offline
   scripts/katari-voices research BOOK.epub --limit N [--term WORD]   Check candidate sources
   scripts/katari-voices revise BOOK.epub --edits PRIVATE.json       Apply a local correction
   scripts/katari-voices refresh BOOK.epub             Bring an older draft up to date with the series
-  scripts/katari-voices audition BOOK.epub --characters N [--role ID] [--term WORD] [--voice ID [--replacement-only]]
-                         [--passage N] [--occurrence N] [--delivery TAG] [--json | --check-only]
+  scripts/katari-voices audition BOOK.epub --characters N [--role ID] [--term WORD [--alternative]] [--voice ID [--replacement-only]]
+                         [--passage N [--through LAST | --contrast OTHER]] [--occurrence N] [--delivery TAG] [--json | --check-only]
   scripts/katari-voices listen BOOK.epub --passage N   Select a saved scene offline for review
   scripts/katari-voices review BOOK.epub --billing api --limit N [--reference PRIVATE.wav]
   scripts/katari-voices pick BOOK.epub --take A|B [--apply once|book|series]   Save an audition choice
@@ -43,12 +44,13 @@ export const usage = `Katari personal narration · Mac
 New recordings require KATARI_AUDIOBOOK_URL and approval for private backup in Convex.
 Render asks for separate approval before sending book text. Sign-in never starts a recording.`;
 
-const seriesActions = ["prepare", "guide", "revise", "refresh", "research", "audition", "listen", "review", "pick", "approve"] as const;
+const seriesActions = ["prepare", "recast", "guide", "revise", "refresh", "research", "audition", "listen", "review", "pick", "approve"] as const;
 export function isSeriesAction(action: string) {
   return seriesActions.some(a => a === action);
 }
 
 const file = z.string().min(1).optional();
+const passage = z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).optional();
 const command = z.strictObject({
   action: z.enum([...seriesActions, "login", "status", "models", "voices", "logout", "estimate", "check", "render", "reconcile",
     "archive-list", "archive-saved", "archive-retry", "archive-restore", "archive-delete"]),
@@ -60,13 +62,13 @@ const command = z.strictObject({
   from: z.string().regex(/^[1-9]\d{0,7}$/).transform(Number).optional().transform(n => n ?? 0),
   json: z.boolean().default(false),
   skipQuota: z.boolean().default(false),
-  checkOnly: z.boolean().optional(), replacementOnly: z.boolean().optional(),
-  series: z.string().trim().min(1).max(160).optional(),
+  checkOnly: z.boolean().optional(), replacementOnly: z.boolean().optional(), alternative: z.boolean().optional(),
+  series: z.string().trim().min(1).max(160).optional(), fromSeries: z.string().trim().min(1).max(160).optional(),
   seed: file, edits: file, reference: file,
   term: z.string().trim().min(1).max(64).optional(), role: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).optional(),
   take: z.enum(["A","B"]).optional(), apply: z.enum(["once","book","series"]).optional(),
   occurrence: z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).optional(),
-  delivery: delivery.optional(), passage: z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).optional(),
+  delivery: delivery.optional(), passage, through: passage, contrast: passage,
   voice: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(),
   limit: z.string().regex(/^[1-9]\d?$/).transform(Number).pipe(z.int().max(20)).optional(),
   characters: z.string().regex(/^[1-9]\d{0,3}$/).transform(Number).pipe(z.int().max(5000)).optional(),
@@ -78,16 +80,17 @@ export function parseCommand(args: string[]) {
       profile: { type: "string" }, billing: { type: "string" }, model: { type: "string" },
       scope: { type: "string" }, from: { type: "string" }, output: { type: "string" }, json: { type: "boolean" },
       "skip-quota": { type: "boolean" }, "check-only": { type: "boolean" }, "replacement-only": { type: "boolean" },
-      series: { type: "string" }, seed: { type: "string" }, edits: { type: "string" },
+      series: { type: "string" }, "from-series": { type: "string" }, seed: { type: "string" }, edits: { type: "string" },
       limit: { type: "string" }, characters: { type: "string" }, term: { type: "string" }, role: { type: "string" },
       take: { type: "string" }, apply: { type: "string" },
+      through: { type: "string" }, contrast: { type: "string" }, alternative: { type: "boolean" },
       occurrence: { type: "string" }, voice: { type: "string" }, delivery: { type: "string" }, passage: { type: "string" }, reference: { type: "string" },
     } });
     const names = tokens.filter(t => t.kind === "option").map(t => t.name);
     if (new Set(names).size !== names.length) throw new Error();
     const [action, path] = positionals;
-    const { "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, ...options } = values;
-    const result = command.parse({ action, path, skipQuota, checkOnly, replacementOnly, ...options });
+    const { "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, "from-series": fromSeries, ...options } = values;
+    const result = command.parse({ action, path, skipQuota, checkOnly, replacementOnly, fromSeries, ...options });
     const series = isSeriesAction(action);
     if (series) result.scope = "book";
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
@@ -96,6 +99,7 @@ export function parseCommand(args: string[]) {
     if (positionals.length !== (book || series || backup || action === "archive-saved" ? 2 : 1) || !!values.output !== (action === "render") ||
         (!book && (values.scope || values.from || (!series && values.model))) || (result.scope === "book" && result.from) ||
         (values.series && !book && !series && action !== "archive-saved") ||
+        (action === "recast" ? !result.series : !!fromSeries) ||
         (values.seed && (action !== "prepare" || values.billing)) || (!!values.edits !== (action === "revise")) ||
         (!!values.limit !== ["research","review"].includes(action)) ||
         (!!values.take !== (action === "pick")) || (values.apply && action !== "pick") ||
@@ -103,8 +107,11 @@ export function parseCommand(args: string[]) {
         (values.term && !["guide","research","audition"].includes(action)) ||
         (values.role && !["guide","audition"].includes(action)) || (values.voice && (action !== "audition" || !values.role || values.delivery || values.term)) ||
         (replacementOnly && !values.voice) ||
+        (values.alternative && (action !== "audition" || !values.term)) ||
         (values.delivery && (!values.role || values.term || action !== "audition")) ||
         (action !== "audition" && !!values.passage !== (action === "listen")) ||
+        (result.through && (action !== "audition" || !result.passage || result.through <= result.passage || values.role || values.term)) ||
+        (result.contrast && (action !== "audition" || !result.passage || result.passage === result.contrast || !values.role || values.term)) ||
         (values.occurrence && (!values.term || !values.passage || !values.role)) ||
         (values.reference && (action !== "review" || result.limit !== 1)) ||
         (action === "review" && result.billing !== "api") ||
