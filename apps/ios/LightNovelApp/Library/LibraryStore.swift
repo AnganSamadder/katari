@@ -42,11 +42,12 @@ enum LibrarySchema: VersionedSchema {
 }
 
 private enum LibraryError: LocalizedError {
-    case missingBook, incompleteImport, emptyCollection, importSave, staleRecovery
+    case missingBook, damagedRecord, incompleteImport, emptyCollection, importSave, staleRecovery
 
     var errorDescription: String? {
         switch self {
         case .staleRecovery: "This saved location has changed. Open the recovery choices again."
+        case .damagedRecord: "This book already has unreadable library data. Its files and saved places were kept."
         case .missingBook: "This book is no longer on the Shelf."
         case .incompleteImport: "The EPUB could not be prepared for offline reading."
         case .emptyCollection: "Enter a collection name."
@@ -72,6 +73,7 @@ final class LibraryStore {
     @ObservationIgnored private let saveContext: (ModelContext) throws -> Void
     private var locations: [String: BookLocations] = [:]
     private var books: [String: LibraryBook] = [:]
+    private var catalog: [String: CatalogRecord] = [:]
 
     convenience init() throws {
         let support = try FileManager.default.url(
@@ -93,8 +95,21 @@ final class LibraryStore {
         self.root = root
         self.prepare = prepare
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let schema = Schema(versionedSchema: LibrarySchemaV3.self)
-        let configuration = ModelConfiguration(schema: schema, url: root.appendingPathComponent("Shelf.store"),
+        let schema = Schema(versionedSchema: LibrarySchemaV4.self)
+        let catalog = root.appendingPathComponent("Shelf.store")
+        // SwiftData creates a new catalog when a restore contains only the book folders.
+        // Record them before opening it so later launches cannot mistake them for canceled imports.
+        let unlisted = root.appendingPathComponent("UnlistedBooks.json")
+        if !FileManager.default.fileExists(atPath: catalog.path) {
+            let ids = try FileManager.default.contentsOfDirectory(atPath: root.path).compactMap { name in
+                name.hasPrefix("book-") ? UUID(uuidString: String(name.dropFirst(5))) : nil
+            }
+            if !ids.isEmpty {
+                try JSONEncoder().encode(ids).write(to: unlisted, options: .atomic)
+                message = "Some books were found without their library catalog. Their files were kept. Reimport the original EPUBs to add them to the Shelf."
+            }
+        }
+        let configuration = ModelConfiguration(schema: schema, url: catalog,
                                                cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: LibraryMigration.self, configurations: configuration)
         context = ModelContext(container)
@@ -102,25 +117,35 @@ final class LibraryStore {
         selection = try context.fetch(FetchDescriptor<ShelfSelection>()).first
         let records = try context.fetch(FetchDescriptor<LibraryBook>())
         books = Dictionary(uniqueKeysWithValues: records.map { ($0.editionID, $0) })
+        let entries = try context.fetch(FetchDescriptor<CatalogRecord>())
+        self.catalog = Dictionary(uniqueKeysWithValues: entries.map { ($0.editionID, $0) })
         let saved = try context.fetch(FetchDescriptor<ReaderLocations>())
         let byEdition = Dictionary(uniqueKeysWithValues: saved.map { ($0.editionID, $0) })
         for book in records.sorted(by: Self.moreRecent) {
-            let edition = try JSONDecoder().decode(Edition.self, from: book.editionData)
-            guard edition.id == book.editionID else { throw CocoaError(.fileReadCorruptFile) }
-            let record: ReaderLocations
-            if let existing = byEdition[edition.id] {
-                record = existing
-            } else {
-                record = try ReaderLocations(book: book, edition: edition)
-                context.insert(record)
+            let existing = byEdition[book.editionID]
+            do {
+                let edition = try JSONDecoder().decode(Edition.self, from: book.editionData)
+                guard edition.id == book.editionID else { throw CocoaError(.fileReadCorruptFile) }
+                let record: ReaderLocations
+                if let existing {
+                    record = existing
+                } else {
+                    record = try ReaderLocations(book: book, edition: edition)
+                    context.insert(record)
+                }
+                locations[edition.id] = try BookLocations(record: record, edition: edition)
+                editions.append(edition)
+            } catch {
+                // Keep legacy backfill all-or-nothing. A damaged current row must retain
+                // its ownership and must never be replaced by an insert with the same ID.
+                guard existing != nil else { throw error }
+                message = "Some books couldn’t be opened. Their files and saved places were kept."
             }
-            locations[edition.id] = try BookLocations(record: record, edition: edition)
-            editions.append(edition)
         }
         collections = try context.fetch(FetchDescriptor<ShelfCollection>())
         if context.hasChanges { try save() }
         sortCollections()
-        recoverFiles()
+        recoverFiles(unlisted: unlisted)
     }
 
     private static func moreRecent(_ lhs: LibraryBook, _ rhs: LibraryBook) -> Bool {
@@ -131,16 +156,20 @@ final class LibraryStore {
         root.appendingPathComponent((staging ? "stage-" : "book-") + id.uuidString, isDirectory: true)
     }
 
-    private func recoverFiles() {
+    private func recoverFiles(unlisted: URL) {
         do {
-            let owned = Set(books.values.map(\.directoryID))
+            var owned = Set(books.values.map(\.directoryID))
+            do {
+                owned.formUnion(try JSONDecoder().decode([UUID].self, from: Data(contentsOf: unlisted)))
+            } catch CocoaError.fileReadNoSuchFile {}
             for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
                 let name = url.lastPathComponent
                 if ["stage-", "input-"].contains(String(name.prefix(6))),
                    UUID(uuidString: String(name.dropFirst(6))) != nil {
                     try FileManager.default.removeItem(at: url)
                 }
-                if name.hasPrefix("book-"), let id = UUID(uuidString: String(name.dropFirst(5))),
+                // A partially decoded catalog cannot establish that a book is abandoned.
+                if editions.count == books.count, name.hasPrefix("book-"), let id = UUID(uuidString: String(name.dropFirst(5))),
                    !owned.contains(id) {
                     try FileManager.default.removeItem(at: url)
                 }
@@ -337,7 +366,110 @@ final class LibraryStore {
         return value.isEmpty ? edition.author : value
     }
 
-    func series(for edition: Edition) -> String { books[edition.id]?.series ?? "" }
+    func series(for edition: Edition) -> String {
+        let value = books[edition.id]?.series ?? ""
+        if value.isEmpty, catalog[edition.id]?.hideSeries == true { return "" }
+        return value.isEmpty ? edition.information?.series ?? "" : value
+    }
+
+    func shelfBook(_ edition: Edition) -> ShelfBook {
+        var book = ShelfBook(edition)
+        book.title = title(for: edition)
+        book.author = author(for: edition)
+        let currentSeries = series(for: edition)
+        // These names translate the original series, never a replacement.
+        if currentSeries != book.information.series {
+            book.information.alternateSeries = []
+            book.information.series = currentSeries
+        }
+        if edition.information == nil, catalog[edition.id]?.hideSeries != true { book.information.inferSeries(from: book.title) }
+        catalog[edition.id]?.apply(to: &book)
+        return book
+    }
+
+    func detailsBook(_ edition: Edition) -> ShelfBook {
+        let book = shelfBook(edition)
+        guard book.author.isEmpty, !book.information.series.isEmpty else { return book }
+        return ShelfBook.completed(editions.map(shelfBook)).first { $0.id == book.id } ?? book
+    }
+
+    func matchedCover(for edition: Edition) -> Data? { catalog[edition.id]?.cover }
+    func coverRevision(for edition: Edition) -> UUID? { catalog[edition.id]?.coverRevision }
+
+    func removeMatchedCover(for edition: Edition) {
+        guard let entry = catalog[edition.id] else { return }
+        change {
+            entry.cover = nil
+            entry.coverRevision = nil
+        }
+    }
+
+    enum Pairing {
+        case automatic, separate, with(Edition)
+    }
+
+    private func releaseLastPartner(of id: String) {
+        guard let group = catalog[id]?.pairing, group != id else { return }
+        let others = catalog.values.filter { $0.editionID != id && $0.pairing == group }
+        if others.count == 1 { others[0].pairing = nil }
+    }
+
+    @discardableResult
+    func setPairing(_ choice: Pairing, for edition: Edition) -> Bool {
+        guard let source = locations[edition.id]?.edition else { return false }
+        var ids = [source.id]
+        let group: String?
+        switch choice {
+        case .automatic: group = nil
+        case .separate: group = source.id
+        case .with(let target):
+            guard target.id != source.id, locations[target.id] != nil else { return false }
+            // Include the entire destination volume, not merely its currently visible language.
+            let groups = ShelfVolume.grouped(editions.map(shelfBook))
+            let members = groups.first { $0.books.contains { $0.id == target.id } }?.books ?? []
+            ids += members.map(\.id).filter { $0 != source.id }
+            group = UUID().uuidString
+        }
+        let records = ids.map { catalog[$0] ?? CatalogRecord(editionID: $0) }
+        guard change({
+            releaseLastPartner(of: source.id)
+            for record in records {
+                if catalog[record.editionID] == nil { context.insert(record) }
+                record.pairing = group
+            }
+        }) else { return false }
+        for entry in records { catalog[entry.editionID] = entry }
+        return true
+    }
+
+    @discardableResult
+    func saveCatalog(_ draft: ShelfBook, from original: ShelfBook, jacket: Data? = nil) -> Bool {
+        guard draft.id == original.id, let book = books[draft.id] else { return false }
+        let extra = catalog[draft.id] ?? CatalogRecord(editionID: draft.id)
+        guard change({
+            if catalog[draft.id] == nil { context.insert(extra) }
+            if draft.title != original.title { book.displayTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if draft.author != original.author || (original.learnedAuthor && !draft.learnedAuthor) {
+                book.displayAuthor = draft.author.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if draft.information.series != original.information.series {
+                book.series = draft.information.series.trimmingCharacters(in: .whitespacesAndNewlines)
+                extra.hideSeries = book.series.isEmpty
+            }
+            extra.saveChanges(draft.information, from: original.information)
+            if draft.workID != original.workID {
+                extra.workID = draft.workID
+                extra.cover = nil
+                extra.coverRevision = nil
+            }
+            if let jacket, draft.edition.coverResource == nil {
+                extra.cover = jacket
+                extra.coverRevision = UUID()
+            }
+        }) else { return false }
+        catalog[draft.id] = extra
+        return true
+    }
 
     func updateMetadata(for edition: Edition, title: String, author: String, series: String) {
         guard let book = books[edition.id] else { return }
@@ -390,10 +522,13 @@ final class LibraryStore {
         let bookDirectoryID = book.directoryID
         if selection?.editionID == edition.id { selection?.editionID = nil }
         if let state = locations[edition.id] { context.delete(state.record) }
+        releaseLastPartner(of: edition.id)
+        if let entry = catalog[edition.id] { context.delete(entry) }
         context.delete(book)
         try save()
         locations.removeValue(forKey: edition.id)
         books.removeValue(forKey: edition.id)
+        catalog.removeValue(forKey: edition.id)
         editions.removeAll { $0.id == edition.id }
         clearTemporaryFile(directory(bookDirectoryID))
         Task { [weak self] in
@@ -443,25 +578,64 @@ final class LibraryStore {
         let edition = try await prepare(url, stage)
         try Task.checkCancellation()
         let existing = editions.firstIndex { $0.id == edition.id }
-        if previous == nil, let existing { return (editions[existing], true) }
+        if existing == nil, books[edition.id] != nil { throw LibraryError.damagedRecord }
+        var keepPrevious = false
+        var replacement = previous
+        if replacement == nil, let existing {
+            let current = editions[existing]
+            let installed = self.files(for: current)
+            if FileManager.default.isReadableFile(atPath: installed.original.path),
+               FileManager.default.isReadableFile(atPath: installed.rendition.path) {
+                return (current, true)
+            }
+            // The import already verified the source identity. Commit the repair using
+            // the same transaction as a rendition upgrade, retaining all saved locations.
+            guard let book = books[current.id] else { throw LibraryError.missingBook }
+            let oldID = book.directoryID
+            // A partial restore may have placed another book in this directory.
+            // Compare off the main actor and recheck ownership after suspension.
+            if FileManager.default.fileExists(atPath: installed.original.path) {
+                keepPrevious = await Task.detached(priority: .utility) {
+                    !FileManager.default.contentsEqual(atPath: installed.original.path, andPath: files.original.path)
+                }.value
+                try Task.checkCancellation()
+                guard books[current.id]?.directoryID == oldID else { throw LibraryError.incompleteImport }
+            }
+            replacement = oldID
+        }
         guard FileManager.default.isReadableFile(atPath: files.original.path),
               FileManager.default.isReadableFile(atPath: files.rendition.path) else {
             throw LibraryError.incompleteImport
         }
         try FileManager.default.moveItem(at: stage, to: destination)
-        if let previous {
-            guard let existing, let book = books[edition.id], book.directoryID == previous,
+        if let previous = replacement {
+            guard let existing = editions.firstIndex(where: { $0.id == edition.id }),
+                  let book = books[edition.id], book.directoryID == previous,
                   !edition.needsRenditionUpdate, let record = locations[edition.id]?.record else {
                 throw LibraryError.incompleteImport
             }
             let state = try BookLocations(record: record, edition: edition)
+            if keepPrevious {
+                // Protect the conflicting original before transferring catalog ownership.
+                let url = root.appendingPathComponent("UnlistedBooks.json")
+                var protected = Set<UUID>()
+                do {
+                    protected = try JSONDecoder().decode(Set<UUID>.self, from: Data(contentsOf: url))
+                } catch CocoaError.fileReadNoSuchFile {}
+                protected.insert(previous)
+                try JSONEncoder().encode(protected).write(to: url, options: .atomic)
+            }
             book.editionData = try JSONEncoder().encode(edition)
             book.directoryID = id
             try save()
             committed = true
             locations[edition.id] = state
             editions[existing] = edition
-            clearTemporaryFile(directory(previous))
+            if keepPrevious {
+                message = "The reading copy was repaired. A different original was found and kept separately."
+            } else {
+                clearTemporaryFile(directory(previous))
+            }
             return (edition, true)
         }
         let book = try LibraryBook(edition: edition, directoryID: id)
@@ -478,23 +652,21 @@ final class LibraryStore {
         return (edition, false)
     }
 
+    var shelfQuery: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var shelfSections: [ShelfVolume.Group] {
+        let members = collections.first { $0.id == collectionID }.map { Set($0.editionIDs) }
+        return ShelfVolume.sections(editions.map(shelfBook), sort: sort, members: members, search: shelfQuery)
+    }
+
+    var visibleVolumes: [ShelfVolume] { shelfSections.flatMap(\.volumes) }
     var visibleEditions: [Edition] {
-        let collection = collections.first { $0.id == collectionID }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = editions.filter { edition in
-            (collection?.editionIDs.contains(edition.id) ?? true) &&
-            (query.isEmpty || [title(for: edition), author(for: edition), series(for: edition)]
-                .contains { $0.localizedStandardContains(query) })
-        }
-        switch sort {
-        case .recent: return matching
-        case .title: return matching.sorted { title(for: $0).localizedStandardCompare(title(for: $1)) == .orderedAscending }
-        case .author: return matching.sorted { author(for: $0).localizedStandardCompare(author(for: $1)) == .orderedAscending }
-        }
+        let query = ShelfQuery(shelfQuery)
+        return visibleVolumes.flatMap(\.books).filter { $0.matches(query) }.map(\.edition)
     }
 }
 
 enum ShelfSort: String, CaseIterable, Identifiable {
-    case recent = "Recent", title = "Title", author = "Author"
+    case recent = "Recent", series = "Series", title = "Title", author = "Author"
     var id: Self { self }
 }

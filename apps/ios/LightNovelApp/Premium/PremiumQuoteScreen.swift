@@ -337,6 +337,18 @@ private struct ChapterEstimate: View {
         player?.stopCachedPreview()
     }
 
+    private func startChapter(_ chapter: PremiumGeneratedChapter, player: PlaybackCoordinator, intent: Int) -> Bool {
+        let changed = player.playbackIntent != intent
+        guard player.playPremiumChapter(chapter, ifCurrent: intent) else {
+            status = changed ? "Playback changed. Choose Play to start the chapter."
+                             : (player.message ?? "Chapter audio could not start. Use device voice to continue.")
+            return false
+        }
+        didStartPlayback()
+        dismiss()
+        return true
+    }
+
     private func privateBackups(_ quote: PremiumChapterQuote, archive: PremiumArchive) -> some View {
         Section {
             if restoring {
@@ -418,6 +430,7 @@ private struct ChapterEstimate: View {
         guard job == nil else { return }
         status = nil
         loadingSample = sample
+        let intent = sample ? player.playbackIntent : player.beginChapterRequest()
         let generation = player.generation
         job = Task { @MainActor in
             defer { loadingSample = false; job = nil }
@@ -434,17 +447,18 @@ private struct ChapterEstimate: View {
                     }
                     player.previewCachedSample(excerpt)
                 } else if let chapter {
-                    if player.playPremiumChapter(chapter) {
-                        didStartPlayback()
-                        dismiss()
-                    } else {
-                        status = player.message ?? "Chapter audio could not start."
-                    }
+                    _ = startChapter(chapter, player: player, intent: intent)
                 } else {
                     status = "Cached audio is unavailable. Use device voice to continue."
                     revision += 1
                 }
-            } catch { return }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                status = "Couldn’t open the cached audio. Check local storage or use device voice."
+                revision += 1
+            }
         }
     }
 
@@ -467,7 +481,7 @@ private struct ChapterEstimate: View {
 
     private func submit(_ quote: PremiumChapterQuote, player: PlaybackCoordinator, saving: PremiumDownloads.GenerationSave? = nil) {
         guard job == nil, refreshedRevision == revision else { return }
-        player.stopCachedPreview()
+        let intent = player.beginChapterRequest()
         let current = PremiumGeneration()
         generation = current
         requests = 0
@@ -490,12 +504,7 @@ private struct ChapterEstimate: View {
                                                                      saving: saving, didStart: { requests += 1 }, checkSelection: check)
                 #endif
                 try check()
-                if player.playPremiumChapter(chapter) {
-                    didStartPlayback()
-                    dismiss()
-                    return
-                }
-                status = player.message ?? "Chapter audio could not start. Use device voice to continue."
+                if startChapter(chapter, player: player, intent: intent) { return }
             } catch is CancellationError {
                 if current.stopping, requests > 0, !Task.isCancelled {
                     status = "Generation stopped. Completed clips are ready to replay."

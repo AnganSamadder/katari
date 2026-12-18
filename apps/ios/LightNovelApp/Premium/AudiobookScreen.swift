@@ -286,7 +286,7 @@ struct AudiobookScreen: View {
             message = "Couldn’t save the audiobook selection. Check device storage and try again."
             return
         }
-        player.useAudiobook(timeline: AudiobookTimeline(recording, edition: edition),
+        player.useAudiobook(timing: library.timing(for: entry), timeline: AudiobookTimeline(recording, edition: edition),
                             loader: library.loader(entry, edition: edition, api: api))
         guard player.isPlaying else {
             message = player.message ?? "Unable to start playback."

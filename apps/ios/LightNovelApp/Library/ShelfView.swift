@@ -9,6 +9,9 @@ struct ShelfView: View {
     @State private var showingSettings = false
     @State private var picking = false
     @State private var preparation: Task<Void, Never>?
+    @State private var visibleLegacy: Set<String> = []
+    @State private var attemptedRefresh: Set<String> = []
+    @State private var shelfWidth: CGFloat = 0
     @State private var updateNotice: String?
     @State private var modeEditionID: String?
     @State private var readingMode = ReadingMode.illustrated
@@ -29,31 +32,41 @@ struct ShelfView: View {
     @State private var importing: String?
     @State private var error: String?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 header
                 if !store.editions.isEmpty || !store.collections.isEmpty {
                     organization
                 }
+                let visible = store.shelfSections
                 if showsFirstBook {
                     emptyShelf
-                } else if store.visibleEditions.isEmpty {
+                } else if visible.isEmpty {
                     ContentUnavailableView(
-                        store.searchText.isEmpty ? "Empty collection" : "No matching books",
-                        systemImage: store.searchText.isEmpty ? "books.vertical" : "magnifyingglass"
+                        store.shelfQuery.isEmpty ? "Empty collection" : "No matching books",
+                        systemImage: store.shelfQuery.isEmpty ? "books.vertical" : "magnifyingglass"
                     )
                 } else {
-                    ForEach(store.visibleEditions) { edition in
-                        bookRow(edition)
+                    ForEach(visible) { group in
+                        volumes(group)
                     }
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 760)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shelfWidth = $0 }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 1060)
             .frame(maxWidth: .infinity)
-            .scrollTargetLayout()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: nextRefresh) {
+            guard let id = nextRefresh, let book = store.editions.first(where: { $0.id == id }) else { return }
+            _ = await store.editionForOpening(book)
+            if !Task.isCancelled { attemptedRefresh.insert(id) }
         }
         .safeAreaInset(edge: .bottom) {
             if let book = store.currentShelfBook { currentBookBar(book) }
@@ -96,12 +109,12 @@ struct ShelfView: View {
         }
         .fullScreenCover(item: $reading, onDismiss: returnToShelf) { destination in
             EPUBReader(edition: destination.edition, store: store, openingPosition: destination.position,
-                       mode: $readingMode, playback: playback)
+                       mode: $readingMode, playback: playback, fromBeginning: destination.fromBeginning)
         }
         .sheet(item: $recovery, onDismiss: {
             guard let request = confirmedRecovery else { return }
             confirmedRecovery = nil
-            present(request.edition, destination: request.destination)
+            present(request.edition, destination: request.destination, recovered: true)
         }) { request in
             NavigationStack {
                 RecoverySheet(store: store, edition: request.edition, recovery: request.location) { _ in
@@ -110,7 +123,7 @@ struct ShelfView: View {
                 }
             }
         }
-        .sheet(item: $listening, onDismiss: {
+        .fullScreenCover(item: $listening, onDismiss: {
             if let destination = readingAfterPlayback {
                 readingAfterPlayback = nil
                 reading = destination
@@ -129,12 +142,10 @@ struct ShelfView: View {
             openAfterDetails = nil
             open(request.edition, destination: request.destination)
         }) { edition in
-            let resuming = store.shelfResumePosition(in: edition) != nil
-            let actions = bookActions(edition, resuming: resuming, prefix: "details") { destination in
+            BookDetails(store: store, edition: edition, position: store.shelfResumePosition(in: edition), open: { destination in
                 openAfterDetails = (edition, destination)
                 details = nil
-            }
-            BookDetails(store: store, edition: edition, actions: actions, applyVoice: { id in
+            }, applyVoice: { id in
                 playback.setBookVoice(id, for: edition, store: store)
             }, remove: {
                 try playback.removeBook(edition, from: store)
@@ -159,11 +170,11 @@ struct ShelfView: View {
     }
 
     private var showsFirstBook: Bool {
-        store.editions.isEmpty && (store.collections.isEmpty || (store.collectionID == nil && store.searchText.isEmpty))
+        store.editions.isEmpty && (store.collections.isEmpty || (store.collectionID == nil && store.shelfQuery.isEmpty))
     }
 
     private var palette: (surface: String, ink: String, context: String) {
-        ReaderTheme.system.colors(darkSystem: colorScheme == .dark)
+        ReaderTheme.system.colors(darkSystem: colorScheme == .dark, increasedContrast: contrast == .increased)
     }
 
     private var importButton: some View {
@@ -174,7 +185,6 @@ struct ShelfView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !showsFirstBook { importButton.buttonStyle(.bordered) }
             if let updateNotice { Text(updateNotice).font(.callout) }
             if let importing {
                 ProgressView { Text("Importing \(importing)") }
@@ -221,22 +231,88 @@ struct ShelfView: View {
     }
 
     private var organization: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("Search your Shelf", text: $store.searchText)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search your Shelf", text: $store.searchText,
+                          prompt: Text("Search your Shelf").foregroundStyle(Color(readerHex: palette.context)))
                     .focused($searching)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
                 if !store.searchText.isEmpty {
                     Button("Clear search", systemImage: "xmark.circle.fill") { store.searchText = "" }
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
             ViewThatFits(in: .horizontal) {
-                HStack { collectionMenu; sortMenu }
-                VStack(alignment: .leading) { collectionMenu; sortMenu }
+                HStack(spacing: 16) {
+                    collectionMenu
+                    sortMenu
+                    Spacer(minLength: 0)
+                    importButton
+                }
+                HStack {
+                    collectionMenu
+                    Spacer()
+                    sortMenu
+                    importButton.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+                VStack(alignment: .leading) { collectionMenu; sortMenu; importButton }
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+        }
+    }
+
+    @ViewBuilder
+    private func volumes(_ group: ShelfVolume.Group) -> some View {
+        let columns = shelfWidth >= 760 && group.volumes.count > 1 && !dynamicTypeSize.isAccessibilitySize ? 2 : 1
+        let spec = GridItem(.flexible(), spacing: 36, alignment: .topLeading)
+        if let name = group.name {
+            HStack(alignment: .firstTextBaseline) {
+                Text(name).font(.title2.bold())
+                if group.volumes.count > 1 {
+                    Text(group.volumes.count.formatted()).font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        }
+        LazyVGrid(columns: Array(repeating: spec, count: columns), alignment: .leading, spacing: 20) {
+            ForEach(group.volumes) { volume in
+                VStack(alignment: .leading, spacing: 18) {
+                    Divider()
+                    ShelfVolumeRow(volume: volume, store: store, wide: shelfWidth >= 540 && columns == 1,
+                                   heading: group.name,
+                                   details: { details = $0 }, read: { open($0, destination: .reader) },
+                                   listen: { open($0, destination: .player) })
+                }
+                .onAppear {
+                    for book in volume.books where book.edition.needsRenditionUpdate { visibleLegacy.insert(book.id) }
+                }
+                .onDisappear { for book in volume.books { visibleLegacy.remove(book.id) } }
+                .id(volume.id)
             }
         }
+        .scrollTargetLayout()
+    }
+
+    // Upgrade old indexes one visible volume at a time using the same verified,
+    // transactional path as Open. A user action always takes priority.
+    private var nextRefresh: String? {
+        guard !visibleLegacy.isEmpty, preparation == nil, importing == nil, reading == nil, details == nil,
+              listening == nil, !showingSettings, !showingResults, !picking, recovery == nil else { return nil }
+        return store.editions.first {
+            $0.needsRenditionUpdate && visibleLegacy.contains($0.id) && !attemptedRefresh.contains($0.id)
+                && playback.existingPlayer(for: $0) == nil
+        }?.id
     }
 
     private var sortMenu: some View {
@@ -267,56 +343,6 @@ struct ShelfView: View {
         collectionEditor = CollectionEditor(collection: collection)
     }
 
-    private func bookRow(_ edition: Edition) -> some View {
-        let title = store.title(for: edition)
-        let author = store.author(for: edition)
-        let position = store.shelfResumePosition(in: edition)
-        return VStack(alignment: .leading, spacing: 10) {
-            Divider()
-            Button {
-                details = edition
-            } label: {
-                HStack(spacing: 16) {
-                    BookJacket(title: title, author: author, editionID: edition.id)
-                        .frame(width: 84)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.title2).fontDesign(.serif)
-                        Text(author).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.footnote)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("shelf.book-details")
-            .accessibilityHint("Book details")
-            if let position {
-                if let chapter = edition.spokenChapterIndex(at: position) {
-                    Text(edition.chapters[chapter].title)
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("shelf.savedChapter")
-                }
-                Text(edition.passages[position].anchor.quote)
-                    .font(.system(.body, design: .serif))
-                    .lineLimit(2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("shelf.savedPassage")
-            }
-            bookActions(edition, resuming: position != nil, prefix: "shelf") { destination in
-                open(edition, destination: destination)
-            }
-        }
-        .id(edition.id)
-    }
-
-    private func bookActions(_ edition: Edition, resuming: Bool, prefix: String,
-                             perform: @escaping (ShelfDestination) -> Void) -> ShelfBookActions {
-        ShelfBookActions(resuming: resuming, canListen: !edition.passages.isEmpty, prefix: prefix,
-                         read: { perform(.reader) }, listen: { perform(.player) })
-    }
-
     private func currentBookBar(_ edition: Edition) -> some View {
         let title = store.title(for: edition)
         let shelfPlayer = playback.existingPlayer(for: edition)
@@ -327,11 +353,25 @@ struct ShelfView: View {
             }
             HStack {
                 Button { open(edition, destination: .reader) } label: {
-                    Text(title).lineLimit(1).frame(minHeight: 44)
+                    HStack(spacing: 8) {
+                        ShelfCover(book: store.shelfBook(edition), store: store, width: 28).id(edition.id)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(title)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                            Text("Open Reader")
+                                .font(.caption)
+                                .foregroundStyle(ShelfContextInk())
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .accessibilityHint("Open the current book")
+                .accessibilityLabel(Text(title))
+                .accessibilityHint("Opens the reader at your saved place")
+                .accessibilityInputLabels([Text(title), Text("Open Reader")])
                 .accessibilityIdentifier("shelf.current-book")
-                Spacer()
                 Button {
                     if playing { shelfPlayer?.pause() }
                     else { open(edition, destination: .shelfPlayback) }
@@ -344,6 +384,7 @@ struct ShelfView: View {
             }
         }
         .padding(.horizontal, 24)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(.bar)
         .onChange(of: title) { _, updated in
@@ -388,11 +429,17 @@ struct ShelfView: View {
         preparation = nil
     }
 
-    private func present(_ edition: Edition, destination: ShelfDestination) {
+    private func present(_ edition: Edition, destination: ShelfDestination, recovered: Bool = false) {
         guard let location = store.positionRecovery(in: edition) else { return }
         if location.resolution == .unresolved {
             playback.close()
-            recovery = ResumeRecovery(edition: edition, location: location, destination: destination)
+            // The chapter chosen during recovery replaces the original opening request.
+            let resume: ShelfDestination = switch destination {
+            case .readFromBeginning: .reader
+            case .listenFromBeginning: .player
+            default: destination
+            }
+            recovery = ResumeRecovery(edition: edition, location: location, destination: resume)
             return
         }
         if modeEditionID != edition.id {
@@ -400,14 +447,17 @@ struct ShelfView: View {
             readingMode = .illustrated
         }
         switch destination {
-        case .reader:
-            reading = ReaderDestination(edition: edition, position: store.position(in: edition))
-        case .player:
-            store.markOpened(edition)
-            playback.prepare(edition, store: store, privateLockScreen: privateLockScreen).play()
-            listening = edition
-        case .shelfPlayback:
-            playback.prepare(edition, store: store, privateLockScreen: privateLockScreen).play()
+        case .reader, .readFromBeginning:
+            if destination == .readFromBeginning, readingMode == .artOnly { readingMode = .illustrated }
+            reading = ReaderDestination(edition: edition, position: store.position(in: edition),
+                                        fromBeginning: destination == .readFromBeginning)
+        case .player, .listenFromBeginning, .shelfPlayback:
+            if destination != .shelfPlayback { store.markOpened(edition) }
+            let player = playback.prepare(edition, store: store, privateLockScreen: privateLockScreen)
+            if destination == .listenFromBeginning { player.playFromBeginning() }
+            else if recovered { player.play(skipOpening: false) }
+            else { player.play() }
+            if destination != .shelfPlayback { listening = edition }
         }
     }
 
@@ -487,10 +537,11 @@ struct ShelfView: View {
 private struct ReaderDestination: Identifiable {
     let edition: Edition
     let position: Int
+    var fromBeginning = false
     var id: String { edition.id }
 }
 
-private enum ShelfDestination { case reader, player, shelfPlayback }
+enum ShelfDestination { case reader, player, shelfPlayback, readFromBeginning, listenFromBeginning }
 
 private struct ResumeRecovery: Identifiable {
     let edition: Edition

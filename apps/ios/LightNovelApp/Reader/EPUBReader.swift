@@ -12,6 +12,7 @@ struct EPUBReader: View {
     let edition: Edition
     let store: LibraryStore
     let openingPosition: Int
+    let fromBeginning: Bool
     @Binding var mode: ReadingMode
 
     private var textOnly: Bool { mode == .textOnly }
@@ -20,6 +21,7 @@ struct EPUBReader: View {
     @State private var book: ReaderBook
     private var preferences = ReadingPreferences()
     @ScaledMetric(relativeTo: .body) private var systemTextScale = 1.0
+    @ScaledMetric(relativeTo: .callout) private var passageHeight = 44.0
     private var pageFontSize: Double { ReaderTextSetting.size.normalized(preferences.fontScale) * systemTextScale }
     @AppStorage("audio.private") private var privateLockScreen = true
     private enum PassageList: String, Identifiable {
@@ -55,10 +57,13 @@ struct EPUBReader: View {
     @State private var passageList: PassageList?
     @State private var selection: (PassageList, Int, ReaderPlaceAction)?
     @State private var attempt = 0
+    @State private var retryAfterDelay: Int?
+    @State private var readReceipt: UUID?
     @State private var dismissAfterSave = false
     @State private var controlsHidden = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum TextEditor: Hashable, Identifiable {
         case measure(ReaderTextSetting), typeface
         var id: Self { self }
@@ -68,10 +73,11 @@ struct EPUBReader: View {
     @Environment(\.dismiss) private var dismiss
 
     init(edition: Edition, store: LibraryStore, openingPosition: Int,
-         mode: Binding<ReadingMode>, playback: BookPlaybackSession? = nil) {
+         mode: Binding<ReadingMode>, playback: BookPlaybackSession? = nil, fromBeginning: Bool = false) {
         self.edition = edition
         self.store = store
         self.openingPosition = openingPosition
+        self.fromBeginning = fromBeginning
         _mode = mode
         _book = State(initialValue: ReaderBook(playback: playback))
     }
@@ -90,49 +96,163 @@ struct EPUBReader: View {
     }
 
     private var canBrowse: Bool { book.ready && !book.changingChapter && !book.savingPlace }
+    private var loadingBeginning: Bool { fromBeginning && !book.ready }
+    private var visibleChapter: String? {
+        guard let href = book.currentChapterHref else { return nil }
+        return edition.chapters.first { $0.href == href }?.title
+    }
 
-    @ViewBuilder private var transportActions: some View {
-        if mode == .artOnly {
-            Button("Return to reading") {
-                Task {
-                    book.player?.pause()
-                    returnToPage()
-                    await book.showPlaybackPosition(in: edition, store: store)
-                }
-            }
-            .disabled(!canBrowse)
-        } else {
-            Button("Read Here") { choose(.read) }
-                .accessibilityHint("Pause and save a sentence near the center of the page.")
-                .accessibilityIdentifier("reader.readHere")
-                .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
-        }
-        Spacer()
-        if let player = book.player {
-            Button(action: toggleNarration) {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Resume")
-            .accessibilityIdentifier("reader.toggle")
-            .accessibilityValue(edition.passages[player.position].anchor.quote)
-            .accessibilityHint("Controls narration at the saved passage.")
-            .disabled(book.savingPlace)
-            Spacer()
-        }
-        if mode == .artOnly {
-            Button("Audio controls", systemImage: "headphones") { companion.requested = .audio }
-        } else {
-            Button("Listen Here") { choose(.listen) }
-                .accessibilityHint("Start narration from a sentence near the center of the page.")
-                .accessibilityIdentifier("reader.listenHere")
-                .disabled(!book.ready || book.changingChapter || book.savingPlace || book.follow.jumpingChapter)
+    // The native toolbar menu exposes its title but drops a separate accessibility value.
+    private var optionsTitle: String {
+        visibleChapter.map { "Reader options, current chapter: \($0)" } ?? "Reader options"
+    }
+
+    private var pageScheme: ColorScheme {
+        switch preferences.theme {
+        case .system: colorScheme
+        case .paper, .sepia: .light
+        case .ink: .dark
         }
     }
 
-    private func reader(inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
+    private var palette: (surface: SwiftUI.Color, ink: SwiftUI.Color, context: SwiftUI.Color) {
+        let colors = preferences.theme.colors(darkSystem: colorScheme == .dark, increasedContrast: contrast == .increased)
+        return (SwiftUI.Color(readerHex: colors.surface), SwiftUI.Color(readerHex: colors.ink),
+                SwiftUI.Color(readerHex: colors.context))
+    }
+
+    private func narrationPassage(_ player: PlaybackCoordinator, compact: Bool, showFollowLabel: Bool) -> some View {
+        let quote = edition.passages[player.position].anchor.quote
+        let following = book.follow.active
+        let height = max(44, compact && typeSize.isAccessibilitySize ? passageHeight / 2 : passageHeight)
+        return HStack(spacing: 6) {
+            // Read a long sentence without changing the page viewport or detaching follow.
+            ScrollView {
+                Text(verbatim: quote)
+                    .font(.callout)
+                    .foregroundStyle(player.isPlaying ? palette.ink : palette.context)
+                    .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                    .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
+                    .accessibilityIdentifier("reader.narrationPassage")
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: height)
+            .id(player.position)
+            if mode != .artOnly {
+                Button {
+                    if preferences.automaticallyFollowsAudio {
+                        book.followAudio()
+                    } else {
+                        preferences.automaticallyFollowsAudio = true
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: following ? "waveform" : "waveform.circle")
+                            .font(showFollowLabel ? .subheadline : .title2)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        if showFollowLabel {
+                            Text(following ? "Following audio" : "Follow audio")
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(following ? "Following audio" : "Follow audio")
+                .accessibilityIdentifier("reader.follow")
+                .disabled(following || book.changingChapter || book.savingPlace || loadingBeginning)
+            }
+        }
+        .padding(.leading, 8)
+    }
+
+    private func transportActions(compact: Bool) -> some View {
+        func label(_ title: LocalizedStringKey, icon: String) -> some View {
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: icon).fixedSize()
+                Text(title).fixedSize()
+                Label(title, systemImage: icon).labelStyle(.iconOnly)
+                    .font(.title3)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }
+            .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+
+        return HStack(spacing: 6) {
+            if mode == .artOnly {
+                Button {
+                    Task {
+                        book.player?.pause()
+                        returnToPage()
+                        await book.showPlaybackPosition(in: edition, store: store)
+                    }
+                } label: { label("Return to reading", icon: "book") }
+                .disabled(!canBrowse)
+            } else {
+                Button { choose(.read) } label: {
+                    if readReceipt == nil {
+                        label("Read Here", icon: "book")
+                    } else {
+                        label("Saved", icon: "checkmark")
+                    }
+                }
+                .accessibilityLabel("Read Here")
+                .accessibilityValue(readReceipt == nil ? "" : "Saved")
+                .accessibilityHint("Pause and save a sentence near the center of the page.")
+                .accessibilityIdentifier("reader.readHere")
+                .disabled(!canBrowse || book.follow.jumpingChapter)
+            }
+            if let player = book.player {
+                Button(action: toggleNarration) {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: player.isPlaying)
+                        .foregroundStyle(palette.surface)
+                        .frame(width: 48, height: 48)
+                        .background(palette.ink, in: Circle())
+                }
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Resume")
+                .accessibilityIdentifier("reader.toggle")
+                .accessibilityValue(edition.passages[player.position].anchor.quote)
+                .accessibilityHint("Controls narration at the saved passage.")
+                .disabled(book.savingPlace || loadingBeginning)
+            }
+            if mode == .artOnly {
+                Button { companion.requested = .audio } label: { label("Audio controls", icon: "headphones") }
+            } else {
+                Button { choose(.listen) } label: { label("Listen Here", icon: "headphones") }
+                    .accessibilityHint("Start narration from a sentence near the center of the page.")
+                    .accessibilityIdentifier("reader.listenHere")
+                    .disabled(!canBrowse || book.follow.jumpingChapter)
+            }
+        }
+        .font(.callout.weight(.semibold))
+    }
+
+    private func transport(in pane: CGSize) -> some View {
+        let compact = pane.height < 440 && book.player != nil
+        let showFollowLabel = typeSize <= .xLarge && pane.width >= (compact ? 560 : 360)
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 2))
+        return layout {
+            if let player = book.player {
+                narrationPassage(player, compact: compact, showFollowLabel: showFollowLabel)
+            }
+            transportActions(compact: compact)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.ink)
+        .padding(6)
+        .frame(maxWidth: 680)
+        .background(palette.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 28))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func reader(in pane: CGSize, inline: ReaderCompanion?, closePanel: @escaping () -> Void) -> some View {
         NavigationStack {
             Group {
                 if showsPrimaryArt {
@@ -153,10 +273,18 @@ struct EPUBReader: View {
                             if !book.ready {
                                 VStack {
                                     ProgressView("Opening book…")
-                                    Button("Try Again", action: retry)
+                                    if retryAfterDelay == attempt {
+                                        Button("Try Again", action: retry)
+                                    }
                                 }
                                 .padding()
                                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                .task(id: attempt) { [attempt] in
+                                    // Allow the normal saved-sentence restoration to finish first.
+                                    do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                                    guard !Task.isCancelled, book.navigator === navigator, !book.ready else { return }
+                                    retryAfterDelay = attempt
+                                }
                             }
                         }
                 } else if book.openFailed {
@@ -169,53 +297,21 @@ struct EPUBReader: View {
                     ProgressView("Opening book…")
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !controlsHidden, let player = book.player {
-                    HStack {
-                        Text(edition.passages[player.position].anchor.quote)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityValue("Passage \(player.position + 1) of \(edition.passages.count)")
-                            .accessibilityIdentifier("reader.narrationPassage")
-                        if mode != .artOnly {
-                            Button(book.follow.active ? "Following audio" : "Follow audio") {
-                                if preferences.automaticallyFollowsAudio {
-                                    book.followAudio()
-                                } else {
-                                    preferences.automaticallyFollowsAudio = true
-                                }
-                            }
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityIdentifier("reader.follow")
-                                .disabled(book.follow.active || book.changingChapter || book.savingPlace)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .frame(minHeight: 44)
-                    .background(.bar)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                let messages = [book.player?.message, book.follow.message].compactMap { $0 }
-                if !messages.isEmpty {
-                    Text(messages.joined(separator: "\n")).font(.callout).padding(6).frame(maxWidth: .infinity).background(.bar)
-                }
-            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if typeSize.isAccessibilitySize, !controlsHidden {
-                    HStack(spacing: 4) { transportActions }
-                        .font(.body)
-                        .buttonStyle(.bordered)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(6)
-                        .background(.background)
+                VStack(spacing: 0) {
+                    let messages = [book.player?.message, book.follow.message].compactMap { $0 }
+                    if !messages.isEmpty {
+                        Text(messages.joined(separator: "\n")).font(.callout).foregroundStyle(palette.ink).padding(6)
+                    }
+                    if !controlsHidden { transport(in: pane) }
                 }
+                .frame(maxWidth: .infinity)
+                .background(palette.surface)
             }
+            .background(palette.surface.ignoresSafeArea())
             .navigationTitle(store.title(for: edition))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -238,11 +334,8 @@ struct EPUBReader: View {
                         .disabled(!canBrowse)
                     }
                 }
-                if !typeSize.isAccessibilitySize {
-                    ToolbarItemGroup(placement: .bottomBar) { transportActions }
-                }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Reader options", systemImage: "list.bullet") {
+                    Menu(optionsTitle, systemImage: "list.bullet") {
                         if !book.publisherContents.isEmpty {
                             Button("Contents", systemImage: "list.bullet.indent") { showingContents = true }
                         }
@@ -306,19 +399,13 @@ struct EPUBReader: View {
                             NarrationSpeedMenu(player: player)
                             SleepTimerMenu(player: player)
                         }
-                        Divider()
-                        ForEach(edition.chapters) { chapter in
-                            Button(chapter.title) {
-                                returnToPage()
-                                Task { await book.go(to: chapter) }
-                            }
-                        }
+                        chapterOptions
                     }
                     .disabled(!canBrowse)
                     .accessibilityIdentifier("reader.chapters")
                 }
             }
-            .toolbarVisibility(controlsHidden ? .hidden : .automatic, for: .navigationBar, .bottomBar)
+            .toolbarVisibility(controlsHidden ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
                 if controlsHidden {
                     Button {
@@ -330,12 +417,15 @@ struct EPUBReader: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .background(.regularMaterial, in: Capsule())
+                    .foregroundStyle(palette.ink)
+                    .background(palette.ink.opacity(0.07), in: Capsule())
                     .accessibilityIdentifier("reader.show-controls")
                     .padding(.trailing)
                 }
             }
         }
+        .environment(\.colorScheme, pageScheme)
+        .tint(palette.ink)
     }
 
     var body: some View {
@@ -362,7 +452,9 @@ struct EPUBReader: View {
                     }
                 } else {
                     ReaderCompanionPanes(layout: layout, selection: inline) {
-                        reader(inline: inline, closePanel: closePanel)
+                        GeometryReader { pane in
+                            reader(in: pane.size, inline: inline, closePanel: closePanel)
+                        }
                     } companion: {
                         if inline == .audio {
                             VStack(spacing: 0) {
@@ -469,7 +561,7 @@ struct EPUBReader: View {
             returnToPage()
             Task { await book.openContentsLink(link) }
         }) {
-            PublisherContents(links: book.publisherContents) { link in
+            PublisherContents(links: book.publisherContents, visibleChapter: visibleChapter) { link in
                 contentsSelection = link
                 showingContents = false
             }
@@ -493,7 +585,8 @@ struct EPUBReader: View {
             if mode == .artOnly { book.suspendPageFollow() }
             let opened = await book.open(edition: edition, files: store.files(for: edition),
                                          position: openingPosition, fontSize: pageFontSize, lineSpacing: preferences.lineSpacing,
-                                         pageMargins: preferences.pageMargins, publisherFont: preferences.publisherFont, textOnly: textOnly)
+                                         pageMargins: preferences.pageMargins, publisherFont: preferences.publisherFont,
+                                         textOnly: textOnly, restartIn: fromBeginning ? store : nil)
             if opened { store.markOpened(edition) }
         }
         .onChange(of: canBrowse ? pageFontSize : nil) { _, size in
@@ -530,13 +623,42 @@ struct EPUBReader: View {
             }
         }
         .interactiveDismissDisabled(book.savingPlace || audioScreen != nil)
+        .task(id: readReceipt) {
+            guard let receipt = readReceipt else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if readReceipt == receipt { readReceipt = nil }
+        }
+        .onChange(of: book.changingChapter) { _, changing in
+            if changing { readReceipt = nil }
+        }
         .onChange(of: book.savingPlace) { _, saving in
+            if saving { readReceipt = nil }
             if !saving && dismissAfterSave {
                 dismissAfterSave = false
                 if book.notice == nil { dismiss() }
             }
         }
         .onDisappear { book.close() }
+    }
+
+    private var chapterOptions: some View {
+        Section("Browse chapters") {
+            ForEach(edition.chapters) { chapter in
+                let current = chapter.href == book.currentChapterHref
+                Button {
+                    returnToPage()
+                    Task { await book.go(to: chapter) }
+                } label: {
+                    if current {
+                        Label(chapter.title, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: chapter.title)
+                    }
+                }
+                .accessibilityAddTraits(current ? .isSelected : [])
+                .accessibilityHint("Browse without moving your saved place.")
+            }
+        }
     }
 
     private func illustrationPlayback(inSheet: Bool) -> some View {
@@ -550,7 +672,7 @@ struct EPUBReader: View {
             toggleNarration()
         }
         .accessibilityIdentifier("illustrations.playback")
-        .disabled(book.savingPlace || edition.passages.isEmpty)
+        .disabled(book.savingPlace || edition.passages.isEmpty || loadingBeginning)
     }
 
     private func toggleNarration() {
@@ -702,7 +824,11 @@ struct EPUBReader: View {
     }
 
     private func choose(_ action: ReaderPlaceAction) {
-        Task { await book.useVisiblePassage(action, in: edition, store: store, privateLockScreen: privateLockScreen) }
+        Task {
+            await book.useVisiblePassage(action, in: edition, store: store, privateLockScreen: privateLockScreen) {
+                readReceipt = UUID()
+            }
+        }
     }
 
     private func retry() {
@@ -713,6 +839,7 @@ struct EPUBReader: View {
 
 private struct PublisherContents: View {
     let links: [ReadiumShared.Link]
+    let visibleChapter: String?
     let select: (ReadiumShared.Link) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var expanded = Set<String>()
@@ -733,37 +860,54 @@ private struct PublisherContents: View {
 
     var body: some View {
         NavigationStack {
-            List(rows(links)) { row in
-                let title = row.link.title ?? row.link.href
-                let isGroup = row.link.href == "#"
-                HStack {
-                    if !isGroup {
-                        Button { select(row.link) } label: {
-                            Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            List {
+                Section {
+                    ForEach(rows(links), content: contentsRow)
+                } header: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let visibleChapter {
+                            Text("Current chapter: \(visibleChapter)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .accessibilityIdentifier("reader.contents.chapter")
                         }
-                        .buttonStyle(.plain)
+                        Text("Browsing keeps your place. To save a new one, tap Read Here on a page with text.")
                     }
-                    if !row.link.children.isEmpty {
-                        let open = expanded.contains(row.id)
-                        Button {
-                            if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
-                        } label: {
-                            HStack {
-                                if isGroup { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
-                                Image(systemName: open ? "chevron.down" : "chevron.right")
-                                    .frame(minWidth: 44, minHeight: 44)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel((open ? "Collapse " : "Expand ") + title)
-                    }
+                    .textCase(nil)
                 }
-                .padding(.leading, CGFloat(min(row.depth, 5)) * 12)
             }
             .navigationTitle("Contents")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    private func contentsRow(_ row: Row) -> some View {
+        let title = row.link.title ?? row.link.href
+        let isGroup = row.link.href == "#"
+        return HStack {
+            if !isGroup {
+                Button { select(row.link) } label: {
+                    Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if !row.link.children.isEmpty {
+                let open = expanded.contains(row.id)
+                Button {
+                    if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                } label: {
+                    HStack {
+                        if isGroup { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel((open ? "Collapse " : "Expand ") + title)
+            }
+        }
+        .padding(.leading, CGFloat(min(row.depth, 5)) * 12)
     }
 }
 
@@ -1073,6 +1217,12 @@ final class ReaderBook: EPUBNavigatorDelegate {
     private var figureReturn: BrowsePosition?
     var canJumpBack: Bool { figureReturn != nil || returnPosition != nil }
     private(set) var publisherContents: [ReadiumShared.Link] = []
+    private(set) var currentDocument: String?
+    private var sharedDocuments: Set<String> = []
+    var currentChapterHref: String? {
+        guard let currentDocument, !sharedDocuments.contains(currentDocument) else { return nil }
+        return currentDocument
+    }
     let follow = ReaderAudioFollow()
     private var automaticFollowEnabled = true
     // While art is primary, record follow intent without moving a hidden page.
@@ -1084,6 +1234,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     @ObservationIgnored private var textUpdate: Task<Void, Never>?
     @ObservationIgnored private var textUpdateRevision = 0
     private var openingAnchor: BookAnchor?
+    private var pendingRestart: (edition: Edition, store: LibraryStore)?
     private var restoration: Task<Void, Never>?
 
     init(playback: BookPlaybackSession? = nil) {
@@ -1100,6 +1251,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
         restoringFollowAttachment = nil
         follow.detach()
         publisherContents = []
+        sharedDocuments = []
+        currentDocument = nil
         if ownsPlayback { playback.close() }
         player = nil
         returnPosition = nil
@@ -1108,6 +1261,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
         restoration?.cancel()
         restoration = nil
         openingAnchor = nil
+        pendingRestart = nil
         navigator?.delegate = nil
         navigator = nil
         ready = false
@@ -1276,14 +1430,16 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func open(edition: Edition, files: EditionFiles, position: Int, fontSize: Double = 1.0,
               lineSpacing: Double = 1.5, pageMargins: Double = 20, publisherFont: Bool = true,
-              textOnly: Bool = false) async -> Bool {
+              textOnly: Bool = false, restartIn restartStore: LibraryStore? = nil) async -> Bool {
         openFailed = false
         player = playback.existingPlayer(for: edition)
+        if restartStore != nil, player?.isPlaying == true { player?.pause() }
         do {
             let publication = try await EPUBImporter.openRendition(files.rendition, chapters: edition.chapters)
             try Task.checkCancellation()
-            let position = player?.position ?? position
+            let position = restartStore == nil ? (player?.position ?? position) : 0
             let start = Self.startingChapter(in: publication, edition: edition, position: position)
+            if restartStore != nil, start == nil { throw EPUBImportError.malformed }
             // Readium can open a package whose first displayed chapter is missing.
             guard let href = start?.href ?? publication.readingOrder.first?.url(),
                   let resource = publication.get(href),
@@ -1319,6 +1475,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             pageMedia.setTextOnly(textOnly)
             rules = restrictions
             if start != nil { openingAnchor = edition.passages[position].anchor }
+            if let restartStore { pendingRestart = (edition, restartStore) }
             reader.delegate = self
             follow.observeBrowsing(in: reader)
             let contents = publication.manifest.tableOfContents
@@ -1326,6 +1483,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
                 link.children.isEmpty && link.href == chapter.href && link.title == chapter.title
             }) {
                 publisherContents = contents
+                sharedDocuments = Self.documentsWithMultipleEntries(in: contents)
             }
             navigator = reader
             return true
@@ -1333,6 +1491,19 @@ final class ReaderBook: EPUBNavigatorDelegate {
             if !Task.isCancelled { openFailed = true }
             return false
         }
+    }
+
+    // Reading positions identify the document, but several entries can point to fragments within it.
+    private static func documentsWithMultipleEntries(in contents: [ReadiumShared.Link]) -> Set<String> {
+        var seen = Set<String>()
+        var shared = Set<String>()
+        var pending = contents
+        while let link = pending.popLast() {
+            pending.append(contentsOf: link.children)
+            guard let path = URLComponents(string: link.href)?.percentEncodedPath, !path.isEmpty else { continue }
+            if !seen.insert(path).inserted { shared.insert(path) }
+        }
+        return shared
     }
 
     static func startingChapter(in publication: Publication, edition: Edition, position: Int) -> Locator? {
@@ -1489,7 +1660,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func useVisiblePassage(_ action: ReaderPlaceAction, in edition: Edition, store: LibraryStore,
-                           privateLockScreen: Bool = true) async {
+                           privateLockScreen: Bool = true, onReadSaved: () -> Void = {}) async {
         guard let reader = navigator, ready, !changingChapter, !savingPlace, !follow.jumpingChapter else { return }
         follow.detach()
         savingPlace = true
@@ -1519,7 +1690,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             if previous != index { returnPosition = previous }
             // Invalidate the old utterance before handing the verified position to narration.
             player?.pause()
-            player?.seek(to: index)
+            player?.seek(to: index, restartCurrent: action == .listen)
             if action == .listen {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
             }
@@ -1528,6 +1699,7 @@ final class ReaderBook: EPUBNavigatorDelegate {
             guard navigator === reader else { return }
             if action == .listen, player?.isPlaying == true { followAudio() }
             if action == .read {
+                onReadSaved()
                 UIAccessibility.post(notification: .announcement, argument: "Reading position saved.")
             }
         } catch {
@@ -1538,7 +1710,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
     }
 
     func playSavedPassage(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
-        startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
+        preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
+        player?.play()
         if player?.isPlaying == true { followAudio() }
     }
 
@@ -1548,7 +1721,8 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     private func startNarration(in edition: Edition, store: LibraryStore, privateLockScreen: Bool) {
         preparePlayer(in: edition, store: store, privateLockScreen: privateLockScreen)
-        player?.play()
+        // Listen Here and a search result are explicit choices, including preliminary pages.
+        player?.play(skipOpening: false)
     }
 
     private enum Destination { case previous, selection(ReaderPlaceAction, failureMessage: String) }
@@ -1665,12 +1839,13 @@ final class ReaderBook: EPUBNavigatorDelegate {
         restoreFollowOnFailure = false
         figureReturn = nil
         player?.pause()
-        player?.seek(to: target)
         switch destination {
         case .previous:
+            player?.seek(to: target)
             returnPosition = nil
             UIAccessibility.post(notification: .announcement, argument: "Returned to your previous sentence.")
         case .selection(let action, _):
+            player?.seek(to: target, restartCurrent: action == .listen)
             if target != previous { returnPosition = previous }
             if action == .listen {
                 startNarration(in: edition, store: store, privateLockScreen: privateLockScreen)
@@ -1851,17 +2026,35 @@ final class ReaderBook: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard let reader = self.navigator, reader === navigator else { return }
+        if currentDocument != locator.href.string { currentDocument = locator.href.string }
         if ready { follow.locationChanged(in: reader); return }
         guard restoration == nil else { return }
         guard let anchor = openingAnchor else { ready = true; return }
         restoration = Task { [weak self] in
             let restored = (try? await SavedPassage.restore(anchor, in: reader)) == true
             guard !Task.isCancelled, let self, self.navigator === reader else { return }
+            if let request = self.pendingRestart {
+                self.pendingRestart = nil
+                if restored { self.commitRestart(in: request.edition, store: request.store) }
+                else { self.notice = "The reader couldn’t show the first sentence. Your saved place was kept." }
+            } else if !restored {
+                self.notice = "The reader couldn’t show the saved sentence. You can still browse this chapter."
+            }
             self.ready = true
             self.openingAnchor = nil
             self.restoration = nil
-            if !restored { self.notice = "The reader couldn’t show the saved sentence. You can still browse this chapter." }
         }
+    }
+
+    // Keep the old passage until WebKit has actually located the first sentence.
+    private func commitRestart(in edition: Edition, store: LibraryStore) {
+        let previous = store.position(in: edition)
+        if player?.isPlaying == true { player?.pause() }
+        guard player?.seek(to: 0, restartCurrent: true) ?? store.setPosition(0, in: edition) else {
+            notice = "Your reading position could not be saved."
+            return
+        }
+        if previous != 0 { returnPosition = previous }
     }
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts controller: WKUserContentController) {

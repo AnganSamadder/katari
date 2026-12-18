@@ -151,6 +151,10 @@ final class PremiumChapterQuoteTests: XCTestCase {
         XCTAssertEqual(trailingPlate.microdollars, regular.microdollars - PremiumModel.flash.microdollarsPerCharacter)
         let partial = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash,
                                                              history: history, cachedBytesByRequest: [trailingPlate.requestIDs[1]: 900])
+        XCTAssertEqual(partial.requestIDs, partial.chunks.map {
+            $0.requestID(editionID: edition.id, language: edition.language, voice: "V", model: .flash)
+        })
+        XCTAssertEqual(partial.requestIDs, trailingPlate.requestIDs)
         XCTAssertFalse(partial.hasRecordedAttempt)
         XCTAssertEqual(partial.missingIndices, [0])
     }

@@ -92,7 +92,7 @@ struct ElevenLabsNarration {
         try Task.checkCancellation()
         guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
         return try await Self(archive: archive).generate(approved: approved, edition: edition, connection: connection,
-                                         ledger: PremiumEnvironment.budgetURL, keyWithConsent: vault.authorizedNarrationKey,
+                                         ledger: PremiumEnvironment.budgetURL, keyWithConsent: { try vault.authorizedNarrationKey() },
                                          isOffline: { monitor.currentPath.status == .unsatisfied }, saving: saving, didStart: didStart, checkSelection: checkSelection)
     }
     #endif

@@ -70,15 +70,16 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
         scripts: [WKUserScript],
-        animatedLoad: Bool
+        animatedLoad: Bool,
+        spareRenderer: WebView?
     ) {
         self.viewModel = viewModel
         self.spread = spread
         self.animatedLoad = animatedLoad
 
         rendererGeneration = viewModel.rendererGeneration
-        if viewModel.publication.metadata.layout != .fixed, let spare = viewModel.takeRenderer() {
-            webView = spare
+        if let spareRenderer {
+            webView = spareRenderer
             reusedRenderer = true
             awaitingReusedDocument = true
         } else {

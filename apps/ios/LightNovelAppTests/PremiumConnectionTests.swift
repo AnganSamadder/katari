@@ -62,6 +62,15 @@ final class PremiumConnectionTests: XCTestCase {
         let reopened = PremiumConnection(vault: vault, revocationFile: marker) { _ in }
         XCTAssertEqual(reopened.status, .disconnected)
         XCTAssertFalse(reopened.allowsCloudText)
+        vault.fails = true
+        XCTAssertThrowsError(try reopened.disconnect())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        vault.fails = false
+        try reopened.disconnect()
+        XCTAssertNil(vault.saved)
+        XCTAssertFalse(vault.permission)
+        XCTAssertFalse(reopened.allowsCloudText)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
         try await reopened.connect("replacement")
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
         XCTAssertEqual(vault.saved, "replacement")

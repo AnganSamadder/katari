@@ -1,6 +1,68 @@
+import UIKit
 import XCTest
 
 final class ShelfImportTests: XCTestCase {
+    @MainActor func testPopulatedShelfSearchPromptContrast() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        let demo = app.buttons["shelf.demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        let field = app.textFields["Search your Shelf"]
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        try checkSearchPrompt(field)
+        field.tap()
+        field.typeText("Lantern")
+        let book = app.buttons["shelf.book-details"]
+        XCTAssertTrue(book.exists)
+        field.typeText("xyz")
+        XCTAssertTrue(app.staticTexts["No matching books"].waitForExistence(timeout: 5))
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        try checkSearchPrompt(field)
+    }
+
+    @MainActor private func checkSearchPrompt(_ field: XCUIElement) throws {
+        let screenshot = field.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = "Shelf search prompt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                                              bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let linear = (0...255).map { value -> Double in
+            let x = Double(value) / 255
+            return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+        // Ignore the rounded border. Sample solid glyphs, excluding isolated outlier pixels.
+        var levels: [Double] = []
+        for y in (image.height / 5)..<(image.height * 4 / 5) {
+            for x in (image.width / 20)..<(image.width * 19 / 20) {
+                let i = 4 * (y * image.width + x)
+                levels.append(0.2126 * linear[Int(bytes[i])] + 0.7152 * linear[Int(bytes[i+1])]
+                              + 0.0722 * linear[Int(bytes[i+2])])
+            }
+        }
+        levels.sort()
+        let trim = levels.count / 200
+        let contrast = (levels[levels.count - 1 - trim] + 0.05) / (levels[trim] + 0.05)
+        XCTAssertGreaterThanOrEqual(contrast, 4.5, "Shelf search prompt")
+    }
+
     @MainActor func testAboutShowsAppVersionAndBundledLicenses() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -573,15 +635,42 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["The Lantern Ferry"].waitForExistence(timeout: 10))
         let read = app.buttons["details.read"]
         let listen = app.buttons["details.listen"]
-        XCTAssertEqual(read.label, "Read")
-        XCTAssertEqual(listen.label, "Listen")
+        func checkActions(_ readTitle: String, _ listenTitle: String) {
+            let font = UIFont.preferredFont(forTextStyle: .callout)
+            for (button, title) in [(read, readTitle), (listen, listenTitle)] {
+                XCTAssertEqual(button.label, title)
+                XCTAssertTrue(button.isHittable, title)
+                // The Form used to squeeze the visible title into a few pixels
+                // while still exposing its complete accessibility label.
+                let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+                XCTAssertGreaterThanOrEqual(button.frame.width, textWidth + font.pointSize, title)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, title)
+            }
+            XCTAssertFalse(read.frame.intersects(listen.frame))
+        }
+        checkActions("Read", "Listen")
+        XCTAssertFalse(app.staticTexts["details.savedPassage"].exists)
+        if abs(read.frame.midY - listen.frame.midY) < 5 {
+            XCTAssertEqual(read.frame.width, listen.frame.width, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(read.frame.width, 100)
+        }
+        attachShelf(app, named: "Book details before reading")
         let title = app.textFields["Title"]
-        title.tap()
-        title.typeText(" Revisited\n")
-        app.buttons["Save Metadata"].tap()
-        let edited = app.navigationBars["The Lantern Ferry Revisited"]
+        // The trailing-aligned multiline field can put the caret at the start on a center tap.
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        title.typeText(" Revisited")
+        let editedTitle = "The Lantern Ferry Revisited"
+        XCTAssertEqual(title.value as? String, editedTitle)
+        app.buttons["details.save"].tap()
+        let edited = app.navigationBars[editedTitle]
         XCTAssertTrue(edited.waitForExistence(timeout: 8))
-        if !read.isHittable { app.swipeDown() }
+        // Saving can scroll the form to its lower fields. On a wide screen a
+        // swipe on the whole window can land on the Shelf behind the sheet.
+        let form = app.collectionViews.firstMatch
+        for _ in 0..<3 where !read.exists || !read.isHittable {
+            form.swipeDown(velocity: .slow)
+        }
+        XCTAssertTrue(read.wait(for: \.isHittable, toEqual: true, timeout: 5))
         read.tap()
 
         let contents = app.buttons["reader.chapters"]
@@ -608,8 +697,10 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 15))
         book.tap()
         XCTAssertTrue(edited.waitForExistence(timeout: 8))
-        XCTAssertEqual(read.label, "Continue Reading")
-        XCTAssertEqual(listen.label, "Continue Listening")
+        checkActions("Continue Reading", "Continue Listening")
+        XCTAssertEqual(app.staticTexts["details.savedPassage"].label, quote)
+        XCTAssertEqual(app.staticTexts["details.savedChapter"].label, "The morning ticket")
+        attachShelf(app, named: "Book details after reopening")
         read.tap()
         XCTAssertTrue(passage.wait(for: \.isHittable, toEqual: true, timeout: 20))
         XCTAssertTrue(contents.wait(for: \.isEnabled, toEqual: true, timeout: 20))
@@ -617,18 +708,176 @@ final class ShelfImportTests: XCTestCase {
         app.tapReaderOption("Bookmarks")
         let bookmarks = app.navigationBars["Bookmarks"]
         XCTAssertTrue(bookmarks.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.cells.staticTexts[quote].exists)
+        XCTAssertEqual(app.buttons["bookmarks.current-passage"].label, quote)
         bookmarks.buttons["Done"].tap()
         XCTAssertTrue(bookmarks.waitForNonExistence(timeout: 8))
         app.buttons["Done"].tap()
         book.tap()
         listen.tap()
-        let spoken = app.scrollViews.staticTexts.matching(
-            NSPredicate(format: "label == %@ AND identifier != %@", quote, "shelf.savedPassage")
-        ).firstMatch
-        XCTAssertTrue(spoken.waitForExistence(timeout: 8))
+        let spoken = app.buttons["player.currentPassage"]
+        XCTAssertTrue(spoken.wait(for: \.label, toEqual: quote, timeout: 8))
+        XCTAssertTrue(spoken.isSelected)
         XCTAssertEqual(app.buttons["player.toggle"].label, "Pause")
-        XCTAssertTrue(edited.exists)
+        XCTAssertEqual(app.staticTexts["player.title"].label, editedTitle)
+    }
+
+    @MainActor func testBookDetailsStartsReadingAndListeningFromBeginning() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset-library"]
+        app.launch()
+        app.tapShelfAction("shelf.demo")
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20))
+        done.tap()
+        app.tapShelfAction("shelf.book-details")
+        let start = app.buttons["details.start"]
+        let listen = app.buttons["details.listen"]
+        XCTAssertTrue(listen.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(start.exists)
+        listen.tap()
+
+        let toggle = app.buttons["player.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Pause", timeout: 10))
+        toggle.tap()
+        // Keep the demo's seven-word first line active through the presentation transition.
+        app.buttons["player.speed"].tap()
+        app.buttons["0.5×"].tap()
+        XCTAssertTrue(app.buttons["player.speed"].wait(for: \.label, toEqual: "Speed · 0.5×", timeout: 6))
+        app.buttons["player.chapters"].tap()
+        let chapter = app.buttons["The morning ticket"]
+        XCTAssertTrue(chapter.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        chapter.tap()
+        XCTAssertTrue(app.navigationBars["Chapters"].waitForNonExistence(timeout: 10))
+        let current = app.buttons["player.currentPassage"]
+        let previous = "In the morning, Mira unfolded the ticket."
+        let first = "A folded ticket lay beneath the lantern."
+        XCTAssertTrue(current.wait(for: \.label, toEqual: previous, timeout: 10))
+        app.buttons["Done"].tap()
+
+        func restart(listening: Bool) {
+            app.tapShelfAction("shelf.book-details")
+            XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertEqual(start.label, "Start from Beginning")
+            XCTAssertGreaterThanOrEqual(start.frame.height, 43.5)
+            XCTAssertEqual(app.buttons["details.read"].label, "Continue Reading")
+            XCTAssertEqual(listen.label, "Continue Listening")
+            XCTAssertFalse(start.frame.intersects(listen.frame))
+            if listening { attachShelf(app, named: "Book Details with Continue and Start from Beginning") }
+            start.tap()
+            let readAgain = app.buttons["details.readFromBeginning"]
+            let listenAgain = app.buttons["details.listenFromBeginning"]
+            let choice = listening ? listenAgain : readAgain
+            XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            // Native menu items expose the title and the explanatory subtitle together.
+            XCTAssertEqual(readAgain.label, "Read from Beginning, Jump Back undoes this restart")
+            XCTAssertEqual(listenAgain.label, "Listen from Beginning, Your place updates as you listen")
+            if listening { attachShelf(app, named: "Start from Beginning menu") }
+            choice.tap()
+        }
+
+        restart(listening: false)
+        let back = app.buttons["reader.jumpBack"]
+        let readerToggle = app.buttons["reader.toggle"]
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        XCTAssertEqual(back.label, "Jump back")
+        XCTAssertTrue(app.webViews.staticTexts[first].wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(readerToggle.value as? String, first)
+        XCTAssertEqual(readerToggle.label, "Resume")
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 15))
+        XCTAssertEqual(readerToggle.value as? String, previous)
+        app.buttons["Done"].tap()
+        let saved = app.staticTexts["shelf.savedPassage"]
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: previous, timeout: 10))
+
+        restart(listening: true)
+        XCTAssertTrue(current.wait(for: \.label, toEqual: first, timeout: 10))
+        XCTAssertTrue(current.isSelected)
+        XCTAssertEqual(toggle.label, "Pause")
+        app.buttons["Next passage"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["shelf.current-playback"].wait(for: \.label, toEqual: "Pause", timeout: 10))
+        let transport = app.buttons["shelf.current-playback"].frame
+        XCTAssertGreaterThanOrEqual(transport.height, 43.5)
+        XCTAssertGreaterThanOrEqual(transport.width, 43.5)
+        restart(listening: false)
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        XCTAssertEqual(readerToggle.label, "Resume")
+        XCTAssertEqual(readerToggle.value as? String, first)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: first, timeout: 10))
+        app.terminate()
+        app.launchArguments = ["--qa-library"]
+        app.launch()
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: first, timeout: 15))
+        attachShelf(app, named: "Resumed Shelf with padded mini-player")
+    }
+
+    @MainActor func testCurrentBookTitleWrapsWithoutCrowdingPlayback() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let sizeArgument = "-UIPreferredContentSizeCategoryName"
+        app.launchArguments = ["--qa-reset-library", sizeArgument, UIContentSizeCategory.large.rawValue]
+        app.launch()
+        app.tapShelfAction("shelf.demo")
+        let done = app.navigationBars["Import Results"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20))
+        done.tap()
+        app.tapShelfAction("shelf.read")
+        let chapters = app.buttons["reader.chapters"]
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        app.buttons["Done"].tap()
+
+        let title = app.buttons["shelf.current-book"]
+        let play = app.buttons["shelf.current-playback"]
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(title.frame.height, 44, accuracy: 1)
+        // Use the Shelf's leading menu and trailing title chevron as guides.
+        // The unfolded display can reserve a toolbar down one side.
+        let leading = app.buttons["All Books"].frame.minX
+        let trailing = app.buttons["shelf.book-details"].frame.maxX
+        XCTAssertEqual(title.frame.minX - leading, trailing - play.frame.maxX, accuracy: 2)
+        XCTAssertFalse(title.frame.intersects(play.frame))
+
+        for size in [UIContentSizeCategory.accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge] {
+            app.terminate()
+            app.launchArguments = ["--qa-library", sizeArgument, size.rawValue]
+            app.launch()
+            XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 15))
+            XCTAssertTrue(play.isHittable)
+            XCTAssertEqual(title.label, "The Lantern Ferry")
+            XCTAssertEqual(play.label, "Play")
+            let titleFrame = title.frame
+            let playFrame = play.frame
+            XCTAssertGreaterThanOrEqual(min(playFrame.width, playFrame.height), 44)
+            XCTAssertFalse(titleFrame.intersects(playFrame))
+            let window = app.windows.containing(.button, identifier: "shelf.current-book").firstMatch
+            XCTAssertTrue(window.frame.contains(titleFrame.union(playFrame)))
+
+            // Allow for the jacket and spacing before the title. The secondary
+            // caption alone must not count as a wrapped line of the title.
+            let traits = UITraitCollection(preferredContentSizeCategory: size)
+            let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+            let singleLine = (title.label as NSString).size(withAttributes: [.font: font])
+            let textWidth = titleFrame.width - 28 - 8
+            if singleLine.width > textWidth + 1 {
+                let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+                let captionBounds = ("Open Reader" as NSString).boundingRect(
+                    with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: caption], context: nil)
+                XCTAssertGreaterThan(titleFrame.height - ceil(captionBounds.height), 1.5 * font.lineHeight)
+            }
+            let image = XCTAttachment(screenshot: title.screenshot())
+            image.name = "Current book title \(size.rawValue)"
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        // Tap the jacket at the leading edge, not the middle of the text.
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 14, dy: 0)).tap()
+        XCTAssertTrue(chapters.wait(for: \.isEnabled, toEqual: true, timeout: 30))
     }
 
     @MainActor func testShelfShowsAndResumesTheSavedPassage() {
@@ -695,8 +944,9 @@ final class ShelfImportTests: XCTestCase {
         XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 30))
         app.buttons["Done"].tap()
         listen.tap()
-        let spokenText = NSPredicate(format: "label == %@ AND identifier != %@", quote, "shelf.savedPassage")
-        XCTAssertTrue(app.scrollViews.staticTexts.matching(spokenText).firstMatch.waitForExistence(timeout: 10))
+        let spoken = app.buttons["player.currentPassage"]
+        XCTAssertTrue(spoken.wait(for: \.label, toEqual: quote, timeout: 10))
+        XCTAssertTrue(spoken.isSelected)
         XCTAssertTrue(app.buttons["player.toggle"].isHittable)
     }
 

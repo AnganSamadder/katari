@@ -306,6 +306,15 @@ final class AudiobookLibrary {
         selectedRecording(for: edition)?.primary
     }
 
+    // Use the same validated timing marks even before a part has played. Jobs
+    // in progress can append parts to the cached status while playback runs.
+    func timing(for entry: Entry) -> NarrationTimeline.AudiobookTiming {
+        { [weak self] passage in
+            let status = self?.cached[entry.id] ?? entry.status
+            return status.interval(at: passage - entry.offset)
+        }
+    }
+
     func loader(_ entry: Entry, edition: Edition, api: AudiobookAPI?) -> PlaybackCoordinator.AudiobookLoader {
         let api = entry.isImported ? nil : api
         let load = loadPart(entry, edition: edition, api: api)
@@ -353,7 +362,7 @@ final class AudiobookLibrary {
                 job = try status(current.id)
                 guard !job.shared || job == fresh else { return nil }
             }
-            guard target < job.completed, let part = job.parts.last(where: { $0.first <= target }),
+            guard let part = job.part(containing: target),
                   job.shared || part.licensed != true else { return nil }
             let licensed = job.shared && part.licensed != false
             guard !licensed || job.catalogUnavailable != true else { return nil }
@@ -549,4 +558,32 @@ private final class NextPart {
     }
 
     isolated deinit { buffered?.task.cancel() }
+}
+
+extension AudiobookStatus {
+    // Validated parts cover a contiguous prefix in passage order. A seek
+    // may need many prior intervals, so avoid a full scan for each one.
+    fileprivate func part(containing passage: Int) -> AudiobookPart? {
+        guard passage >= 0, passage < completed else { return nil }
+        var bounds = parts.indices
+        while !bounds.isEmpty {
+            let index = bounds.lowerBound + bounds.count / 2
+            let part = parts[index]
+            if passage < part.first {
+                bounds = bounds.lowerBound..<index
+            } else if passage - part.first >= part.starts.count {
+                bounds = (index + 1)..<bounds.upperBound
+            } else {
+                return part
+            }
+        }
+        return nil
+    }
+
+    func interval(at passage: Int) -> Range<Double>? {
+        guard let part = part(containing: passage) else { return nil }
+        let index = passage - part.first
+        let end = index + 1 < part.starts.count ? part.starts[index + 1] : part.frames
+        return (Double(part.starts[index]) / 24_000)..<(Double(end) / 24_000)
+    }
 }

@@ -114,6 +114,11 @@ final class PremiumNarrationClipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: active.url), bytes)
         let alreadySaved = try await session.storageApproval(for: quote)
         XCTAssertNil(alreadySaved)
+        var changed = bytes
+        changed[80] ^= 1 // A single PCM sample changes without changing size or duration.
+        try changed.write(to: conflict.appending(path: "audio"))
+        let verified = try await store.verifiedSizes(for: quote, excluding: [])
+        XCTAssertTrue(verified.isEmpty)
         XCTAssertEqual(try Data(contentsOf: ledger), before)
         try await store.setRetention(false)
         let after = try await store.clips()

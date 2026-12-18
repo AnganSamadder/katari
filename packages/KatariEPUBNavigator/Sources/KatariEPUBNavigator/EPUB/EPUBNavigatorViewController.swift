@@ -1267,11 +1267,14 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
     func paginationView(_ paginationView: PaginationView, pageViewAtIndex index: Int) -> (UIView & PageView)? {
         let spread = spreads[index]
         let spreadViewType = (publication.metadata.layout == .fixed) ? EPUBFixedSpreadView.self : EPUBReflowableSpreadView.self
+        // Keep the retired renderer available when preloading neighboring chapters.
+        let reuseRenderer = index == paginationView.currentIndex && publication.metadata.layout != .fixed
         let spreadView = spreadViewType.init(
             viewModel: viewModel,
             spread: spread,
             scripts: [],
-            animatedLoad: false
+            animatedLoad: false,
+            spareRenderer: reuseRenderer ? viewModel.takeRenderer() : nil
         )
         spreadView.delegate = self
 

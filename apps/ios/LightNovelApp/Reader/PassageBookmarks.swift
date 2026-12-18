@@ -48,8 +48,8 @@ struct PassageBookmarks: View {
                         let anchor = edition.passages[index].anchor
                         Button { select(index, .read) } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                if let chapter = edition.chapters.first(where: { $0.href == anchor.href }) {
-                                    Text(chapter.title).font(.caption).foregroundStyle(.secondary)
+                                if let title = edition.chapterTitle(at: index) {
+                                    Text(title).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Text(anchor.quote).lineLimit(3)
                             }

@@ -5,16 +5,12 @@ import SwiftUI
 struct BookDetails: View {
     let store: LibraryStore
     let edition: Edition
-    let actions: ShelfBookActions
+    let position: Int?
+    let open: (ShelfDestination) -> Void
     let applyVoice: (String?) -> Void
     let remove: () throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    private enum MetadataField: Hashable { case title, author, series }
-    @FocusState private var editingMetadata: MetadataField?
-    @State private var title = ""
-    @State private var author = ""
-    @State private var series = ""
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var confirmRemoval = false
     @State private var error: String?
@@ -22,24 +18,61 @@ struct BookDetails: View {
     var body: some View {
         NavigationStack {
             Form {
+                let book = store.detailsBook(edition)
                 Section {
-                    actions
-                    LabeledContent("Language", value: edition.language)
-                    LabeledContent("Edition", value: edition.id)
-                        .font(.footnote)
-                }
-                Section("Display Metadata") {
-                    TextField("Title", text: $title).focused($editingMetadata, equals: .title)
-                    TextField("Author", text: $author).focused($editingMetadata, equals: .author)
-                    TextField("Series", text: $series).focused($editingMetadata, equals: .series)
-                    Button("Save Metadata") {
-                        editingMetadata = nil
-                        store.updateMetadata(for: edition, title: title, author: author, series: series)
+                    HStack(spacing: 16) {
+                        ShelfCover(book: book, store: store, width: 58)
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let position {
+                                SavedPassagePreview(edition: edition, position: position, placement: .details)
+                            } else {
+                                let caption = book.shelfTitle(under: nil).caption
+                                Text(verbatim: caption.isEmpty ? book.title : caption).font(.headline)
+                            }
+                            Text(verbatim: [book.author, book.languageName].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(ShelfContextInk())
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    ShelfBookActions(resuming: position != nil, canListen: !edition.passages.isEmpty, placement: .details,
+                                     read: { open(.reader) }, listen: { open(.player) })
+                        .labelStyle(DetailActionLabel())
+                    if let position {
+                        Menu {
+                            Button { open(.readFromBeginning) } label: {
+                                Text("Read from Beginning")
+                                if position > 0 { Text("Jump Back undoes this restart") }
+                                Image(systemName: "book")
+                            }
+                            .accessibilityIdentifier("details.readFromBeginning")
+                            Button { open(.listenFromBeginning) } label: {
+                                Text("Listen from Beginning")
+                                if position > 0 { Text("Your place updates as you listen") }
+                                Image(systemName: "headphones")
+                            }
+                            .accessibilityIdentifier("details.listenFromBeginning")
+                        } label: {
+                            HStack {
+                                Label("Start from Beginning", systemImage: "arrow.counterclockwise")
+                                    .labelStyle(DetailActionLabel())
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.down")
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .font(.callout)
+                            .foregroundStyle(Color("ControlAccent"))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityHint("Choose whether to read or listen from the beginning")
+                        .accessibilityIdentifier("details.start")
                     }
                 }
+                CatalogEditor(store: store, book: book)
                 if !edition.passages.isEmpty {
                     Section("Voice") {
-                        Picker("Reading voice", selection: Binding(get: { store.voice(in: edition) }, set: selectVoice)) {
+                        Picker("Reading voice", selection: Binding(get: { store.voice(in: edition) }, set: { selectVoice($0) })) {
                             Text("Device default").tag(nil as String?)
                             ForEach(voices, id: \.identifier) { voice in
                                 Text("\(voice.name) · \(voice.language)")
@@ -75,11 +108,6 @@ struct BookDetails: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .onAppear {
-                title = store.title(for: edition)
-                author = store.author(for: edition)
-                series = store.series(for: edition)
             }
             .alert("Remove \(store.title(for: edition))?", isPresented: $confirmRemoval) {
                 Button("Remove Book", role: .destructive) {
@@ -119,32 +147,57 @@ struct BookDetails: View {
     private func refreshVoices() {
         voices = PlaybackCoordinator.voiceChoices(language: edition.language)
     }
+
+    // Each action needs its own icon and title, independent of Form's icon column.
+    private struct DetailActionLabel: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 8) {
+                configuration.icon.frame(minWidth: 22).accessibilityHidden(true)
+                configuration.title.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 struct ShelfBookActions: View {
+    enum Placement: String { case shelf, details }
+
     let resuming: Bool
     let canListen: Bool
-    let prefix: String
+    let placement: Placement
     let read: () -> Void
     let listen: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack { buttons }
-            VStack(alignment: .leading) { buttons }
+            HStack(spacing: placement == .details ? 10 : 24) { buttons(sideBySide: true) }
+                .fixedSize(horizontal: placement == .shelf, vertical: false)
+            VStack(alignment: .leading, spacing: 2) { buttons(sideBySide: false) }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
+        .font(.callout.weight(.semibold))
+        .buttonStyle(.plain)
+        .foregroundStyle(Color("ControlAccent"))
+        .multilineTextAlignment(.leading)
     }
 
-    @ViewBuilder private var buttons: some View {
-        Button(resuming ? "Continue Reading" : "Read", systemImage: "book", action: read)
-            .frame(minHeight: 44)
-            .accessibilityIdentifier(prefix + ".read")
+    @ViewBuilder private func buttons(sideBySide: Bool) -> some View {
+        action(resuming ? "Continue Reading" : "Read", symbol: "book", sideBySide: sideBySide, perform: read)
+            .accessibilityIdentifier(placement.rawValue + ".read")
         if canListen {
-            Button(resuming ? "Continue Listening" : "Listen", systemImage: "headphones", action: listen)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier(prefix + ".listen")
+            if placement == .details, sideBySide { Divider().frame(height: 22) }
+            action(resuming ? "Continue Listening" : "Listen", symbol: "headphones", sideBySide: sideBySide, perform: listen)
+                .accessibilityIdentifier(placement.rawValue + ".listen")
+        }
+    }
+
+    private func action(_ title: LocalizedStringKey, symbol: String, sideBySide: Bool, perform: @escaping () -> Void) -> some View {
+        let expanded = placement == .details
+        return Button(action: perform) {
+            Label(title, systemImage: symbol)
+                .fixedSize(horizontal: expanded && sideBySide, vertical: true)
+                .frame(minWidth: 44, maxWidth: expanded ? .infinity : nil, minHeight: expanded ? 50 : 44,
+                       alignment: expanded && sideBySide ? .center : .leading)
+                .contentShape(Rectangle())
         }
     }
 }

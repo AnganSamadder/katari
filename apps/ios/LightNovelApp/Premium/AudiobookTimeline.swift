@@ -192,6 +192,12 @@ struct AudiobookTimeline {
         passage == passages.upperBound ? frames : marks[passage - passages.lowerBound].frame
     }
 
+    func interval(_ index: Int) -> Range<Double>? {
+        guard let range = bounds(.passage, at: index) else { return nil }
+        let start = target(at: range.lowerBound).secondsInClip
+        return start..<(start + Double(range.count) / Double(Self.rate))
+    }
+
     func chapterEnd(at passage: Int) -> Int? {
         guard passages.contains(passage) else { return nil }
         return marks[passage - passages.lowerBound].chapter.upperBound

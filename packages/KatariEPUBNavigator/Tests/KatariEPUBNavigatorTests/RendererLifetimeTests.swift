@@ -18,6 +18,35 @@ final class RendererLifetimeTests: XCTestCase {
         XCTAssertEqual(PaginationView.rangeWithRendererSpare(0...0, current: 0), 0...0)
     }
 
+    func testPreloadingLeavesTheSpareForTheSelectedChapter() async throws {
+        let chapters = ["one.xhtml", "two.xhtml"].map { Link(href: $0, mediaType: .xhtml) }
+        let publication = Publication(manifest: Manifest(readingOrder: chapters))
+        let model = EPUBNavigatorViewModel(publication: publication, readingOrder: chapters, config: .init())
+        let navigator = EPUBNavigatorViewController(
+            viewModel: model, initialLocation: nil, readingOrder: chapters,
+            positionsByReadingOrder: { .success([]) }
+        )
+        navigator.loadViewIfNeeded()
+        let deadline = Date().addingTimeInterval(5)
+        while !navigator.view.subviews.contains(where: { $0 is PaginationView }), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let pages = try XCTUnwrap(navigator.view.subviews.compactMap { $0 as? PaginationView }.first)
+        XCTAssertEqual(pages.currentIndex, 0)
+        guard pages.pageCount == 2 else {
+            return XCTFail("Expected one spread per chapter")
+        }
+
+        model.discardRenderer()
+        let spare = WebView(editingActions: model.editingActions)
+        model.retainRenderer(spare, from: model.rendererGeneration)
+        let preload = try XCTUnwrap(navigator.paginationView(pages, pageViewAtIndex: 1) as? EPUBSpreadView)
+        let selected = try XCTUnwrap(navigator.paginationView(pages, pageViewAtIndex: 0) as? EPUBSpreadView)
+        XCTAssertFalse(preload.webView === spare)
+        XCTAssertTrue(selected.webView === spare)
+        XCTAssertNil(model.takeRenderer())
+    }
+
     func testOnlyOneDetachedRendererReturnsToItsOwnPublication() {
         let first = reader()
         let second = reader()

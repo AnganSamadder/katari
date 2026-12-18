@@ -47,7 +47,8 @@ final class LibraryStoreTests: XCTestCase {
         let overrides: [String: Any] = [
             "reading.theme": "sepia", "reading.scale": 1.3, "reading.leading": 1.8, "reading.margin": 32.0,
             "reading.publisherFont": false, "reading.follow": false, "reading.layout": "stacked",
-            "audio.rate": 1.75, "audio.private": false
+            "audio.rate": 1.75, "audio.private": false, "audio.illustrations": false,
+            "audio.minimum": 20, "audio.maximum": 60, "audio.serif": true, "audio.skipOpening": false
         ]
         overrides.forEach { defaults.set($0.value, forKey: $0.key) }
         defaults.set("keep", forKey: "reading.unrelated")
@@ -436,6 +437,29 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionFilterTracksMembershipAndIgnoresBlankSearch() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root, prepare: Self.prepare)
+        let first = try await store.importBook(source("Ferry")).edition
+        let second = try await store.importBook(source("Harbor")).edition
+        try store.saveCollection(nil, name: "Trips")
+        let trips = try XCTUnwrap(store.collections.first)
+        store.searchText = "  \n "
+        XCTAssertTrue(store.shelfQuery.isEmpty)
+        XCTAssertEqual(store.visibleEditions, [second, first])
+        store.collectionID = trips.id
+        XCTAssertTrue(store.visibleEditions.isEmpty)
+        store.toggleMembership(first, in: trips)
+        store.toggleMembership(second, in: trips)
+        XCTAssertEqual(store.visibleEditions, [second, first])
+        store.searchText = "  ferry "
+        XCTAssertEqual(store.visibleEditions, [first])
+        store.toggleMembership(first, in: trips)
+        XCTAssertTrue(store.visibleEditions.isEmpty)
+    }
+
+    @MainActor
     func testSearchSortCollectionDeletionAndBookRemoval() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -468,6 +492,67 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(remainingCollection.editionIDs.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
         XCTAssertEqual(store.editions, [other])
+    }
+
+    @MainActor
+    func testMissingCatalogKeepsUnlistedOriginalAcrossRelaunches() throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("book-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let files = EditionFiles(directory: directory)
+        let bytes = Data("recoverable original".utf8)
+        try bytes.write(to: files.original)
+        for _ in 0..<2 {
+            let store = try LibraryStore(root: root, prepare: Self.prepare)
+            XCTAssertTrue(store.editions.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: files.original), bytes)
+        }
+    }
+
+    @MainActor
+    func testMatchingReimportRepairsMissingCopyAndPreservesSavedState() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root) { url, stage in
+            var edition = try await Self.prepare(url, stage)
+            edition.renditionVersion = EPUBImporter.renditionVersion
+            return edition
+        }
+        let url = source("Ferry")
+        let book = try await store.importBook(url).edition
+        XCTAssertTrue(store.setPosition(1, in: book))
+        store.toggleBookmark(1, in: book)
+        try store.saveCollection(nil, name: "Travel")
+        store.toggleMembership(book, in: try XCTUnwrap(store.collections.first))
+        try FileManager.default.removeItem(at: store.files(for: book).rendition)
+        let repair = try await store.importBook(url)
+        XCTAssertTrue(repair.duplicate)
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(reopened.editions.count, 1)
+        XCTAssertEqual(reopened.position(in: repair.edition), 1)
+        XCTAssertEqual(reopened.bookmarks(in: repair.edition), [1])
+        XCTAssertEqual(reopened.collections.first?.editionIDs, [book.id])
+        XCTAssertEqual(try Data(contentsOf: reopened.files(for: repair.edition).rendition), Data("Ferry".utf8))
+    }
+
+    @MainActor
+    func testRepairKeepsConflictingOriginalAcrossRelaunch() async throws {
+        let root = try testRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore(root: root) { url, stage in
+            var edition = try await Self.prepare(url, stage)
+            edition.renditionVersion = EPUBImporter.renditionVersion
+            return edition
+        }
+        let book = try await store.importBook(source("Ferry")).edition
+        let old = store.files(for: book)
+        try Data("Harbor".utf8).write(to: old.original)
+        try FileManager.default.removeItem(at: old.rendition)
+        _ = try await store.importBook(source("Ferry"))
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        XCTAssertEqual(try Data(contentsOf: reopened.files(for: book).original), Data("Ferry".utf8))
+        XCTAssertEqual(try Data(contentsOf: old.original), Data("Harbor".utf8))
     }
 
     @MainActor

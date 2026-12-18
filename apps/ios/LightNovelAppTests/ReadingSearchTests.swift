@@ -2,6 +2,24 @@ import XCTest
 @testable import LightNovelApp
 
 final class ReadingSearchTests: XCTestCase {
+    func testResultAndBookmarkTitlesRespectSpinePositionAndLegacyFallback() async {
+        let chapters = ["First", "Reprise"].enumerated().map {
+            BookChapter(href: "song", title: $0.element, firstPassage: $0.offset)
+        }
+        let passages = [0, 1].map {
+            Passage(anchor: BookAnchor(editionID: "test", href: "song", spineIndex: $0,
+                                       selector: "#p", offset: 0, length: 4, quote: "Bell"), spokenText: "Bell")
+        }
+        var edition = Edition(id: "test", title: "", author: "", language: "en",
+                              chapters: chapters, passages: passages, artwork: [])
+        let results = await PassageSearch.find("Bell", in: edition)
+        XCTAssertEqual(results.compactMap { edition.chapterTitle(at: $0) }, ["First", "Reprise"])
+        edition.passages[0].anchor.spineIndex = 99
+        XCTAssertEqual(edition.chapterTitle(at: 0), "First")
+        edition.passages[0].anchor.href = "missing"
+        XCTAssertNil(edition.chapterTitle(at: 0))
+    }
+
     func testSearchUsesRenderedTextAndPreservesRepeatedPassagesInReadingOrder() async {
         let snippets = ["The bell rang.", "A leaf fell.", "The bell rang.", "灯がともった。"]
         let passages = snippets.enumerated().map { i, quote in

@@ -6,7 +6,7 @@ import ReadiumStreamer
 #endif
 
 actor EPUBImporter {
-    static let renditionVersion = 8
+    static let renditionVersion = 10
 
     func prepare(source: URL, in staging: URL) async throws -> Edition {
         // LibraryStore promotes the entire staging directory, or removes it on failure.
@@ -26,6 +26,9 @@ actor EPUBImporter {
 
         let timeline = EPUBTimeline(editionID: id)
         var chapters: [BookChapter] = []
+        var markedCover: String?
+        var storyStart: Int?
+        var chapterLanguages: [String: Int] = [:]
         var contentsStarts = [Int]()
         let targets = package.contents?.fragmentTargets() ?? [:]
         var fragments: [String: Set<Data>] = [:]
@@ -36,22 +39,49 @@ actor EPUBImporter {
             guard root.name == "html", let body = root.elements.first(where: { $0.name == "body" }),
                   let safe = try await rendition.sanitize(body, at: item.path), let href = rendition.links[item.path]
             else { throw EPUBImportError.malformed }
-            let title = [package.titles[item.path], body.descendants("h1").first?.trimmedText,
-                         root.elements.first(where: { $0.name == "head" })?.descendants("title").first?.trimmedText]
+            let headTitle = root.elements.first(where: { $0.name == "head" })?.descendants("title").first?.trimmedText
+            let indexingTitle = [package.indexingTitles[item.path], body.descendants("h1").first?.trimmedText, headTitle]
                 .compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Section \(index + 1)"
+            let title = package.navigationTitles[item.path] ?? indexingTitle
             let lang = root.attributes["xml:lang"] ?? root.attributes["lang"] ?? package.language
             let bodyLanguage = body.attributes["xml:lang"] ?? body.attributes["lang"] ?? lang
+            if markedCover == nil {
+                let coverPage = root.epubTypes.contains("cover") || root.roles.contains("doc-cover")
+                    || ["cover", "表紙"].contains(title.lowercased())
+                markedCover = EPUBOpening.jacket(in: safe, fragments: package.coverDocuments.fragments[item.path] ?? [],
+                                                withinCover: coverPage || package.coverDocuments.documents.contains(item.path))
+            }
             if index < package.spine.count {
-                if package.titles[item.path] != nil, contentsStarts.last != timeline.passages.count {
-                    contentsStarts.append(timeline.passages.count)
+                let first = timeline.passages.count
+                chapters.append(BookChapter(href: href, title: title, firstPassage: first))
+                if (package.navigationTitles[item.path] ?? package.indexingTitles[item.path]) != nil, contentsStarts.last != first {
+                    contentsStarts.append(first)
                 }
-                chapters.append(BookChapter(href: href, title: title, firstPassage: timeline.passages.count))
                 let covers = Set(package.coverImages.compactMap { rendition.images[$0]?.filename })
-                let excludedIDs = package.frontMatterFragments[item.path] ?? []
+                let excludedIDs = package.frontMatter.fragments[item.path] ?? []
                 let front = root.excludesArtworkByRole || root.epubTypes.contains("cover")
-                    || root.attributes["id"].map(excludedIDs.contains) == true || package.frontMatter.contains(item.path) || Self.frontMatterLabel(title) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
-                try timeline.index(safe, href: href, spineIndex: index, title: title, language: bodyLanguage,
-                                   front: front, coverFiles: covers, excludedIDs: excludedIDs)
+                    || root.attributes["id"].map(excludedIDs.contains) == true || package.frontMatter.documents.contains(item.path)
+                    || Self.frontMatterLabel(indexingTitle) || Self.frontMatterLabel((item.path as NSString).lastPathComponent)
+                // A navigation label can name only the first section of a mixed document.
+                let stem = ((item.path as NSString).lastPathComponent as NSString).deletingPathExtension
+                let named = [title, indexingTitle, headTitle, stem].compactMap { $0 }.contains {
+                    EPUBOpening.boilerplateLabel($0) || ["title", "contents"].contains($0.lowercased())
+                }
+                let declared = package.notices.documents.contains(item.path)
+                    || root.attributes["id"].map { package.notices.fragments[item.path]?.contains($0) == true } == true
+                let standalone = (named || declared) && EPUBOpening.standalonePlate(in: safe)
+                let boilerplate = EPUBOpening.listeningBoilerplate(root, inherited: standalone)
+                let opening = try timeline.index(safe, href: href, spineIndex: index, title: indexingTitle, language: bodyLanguage,
+                                   front: front, coverFiles: covers, excludedIDs: excludedIDs, largeImages: rendition.largeImages,
+                                   boilerplate: boilerplate)
+                if package.language == "und", !bodyLanguage.isEmpty, bodyLanguage != "und" {
+                    let tag = Locale.canonicalLanguageIdentifier(from: bodyLanguage)
+                    chapterLanguages[tag, default: 0] += timeline.passages.count - first
+                }
+                if storyStart == nil {
+                    storyStart = opening.storyStart(in: safe, title: title, path: item.path,
+                                                    passages: timeline.passages[first...], standaloneNotice: standalone)
+                }
                 if let requested = targets[item.path] {
                     fragments[item.path] = Self.visibleFragmentIDs(in: safe, rootID: root.attributes["id"], requested: requested)
                 }
@@ -72,10 +102,22 @@ actor EPUBImporter {
             try await output.writeEPUBMember(href, Data(xhtml.utf8))
         }
         guard !timeline.passages.isEmpty else { throw EPUBImportError.empty }
+        timeline.finishListening()
         for i in chapters.indices { chapters[i].firstPassage = min(chapters[i].firstPassage, timeline.passages.count - 1) }
-        let edition = Edition(id: id, title: package.title, author: package.author, language: package.language,
+        let filename = source.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let useFilename = package.title == "Untitled" && !filename.isEmpty && filename != "original"
+        let title = useFilename ? filename : package.title
+        var information = package.information
+        information.inferSeries(from: title, filename: useFilename ? nil : filename)
+        let jacket = try await rendition.jacket(marked: markedCover)
+        // Only replace an unknown language if one declared language covers
+        // the majority of the book. A stray translated preface is not enough.
+        let language = chapterLanguages.first { $0.value > timeline.passages.count / 2 }?.key ?? package.language
+        let edition = Edition(id: id, title: title, author: package.author, language: language,
                               chapters: chapters, passages: timeline.passages, artwork: timeline.artwork,
-                              renditionVersion: Self.renditionVersion,
+                              renditionVersion: Self.renditionVersion, information: information,
+                              coverResource: jacket, storyStart: storyStart == 0 ? nil : storyStart,
                               contentsStarts: contentsStarts.filter { $0 < timeline.passages.count })
         let chapterHrefs = Dictionary(uniqueKeysWithValues: zip(package.spine.map(\.path), chapters.map(\.href)))
         let contents = package.contents?.renderedList(chapters: chapterHrefs, fragments: fragments) ?? ""

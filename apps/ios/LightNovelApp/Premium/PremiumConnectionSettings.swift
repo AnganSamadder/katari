@@ -86,6 +86,10 @@ struct PremiumConnectionSettings: View {
                         Text("The saved key could not be accessed.")
                         Button("Retry") { connection.refresh() }
                     case .disconnected:
+                        if connection.rejectedCredential {
+                            Button("Remove any saved key", role: .destructive) { confirmingDisconnect = true }
+                                .disabled(connection.validating)
+                        }
                         SecureField("ElevenLabs API key", text: $key)
                             .textContentType(.password)
                             .textInputAutocapitalization(.never)
@@ -147,8 +151,11 @@ struct PremiumConnectionSettings: View {
         .alert("Disconnect ElevenLabs?", isPresented: $confirmingDisconnect) {
             Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) {
-                do { try PremiumEnvironment.connection?.disconnect(); message = nil }
-                catch { message = error.localizedDescription }
+                do {
+                    guard let connection = PremiumEnvironment.connection else { return }
+                    try connection.disconnect()
+                    message = "The saved key and its cloud text permission have been removed."
+                } catch { message = error.localizedDescription }
             }
         } message: { Text("This removes the saved key and its cloud text permission from this device.") }
         .alert("Cloud text permission could not be changed", isPresented: $permissionChangeFailed) {

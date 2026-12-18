@@ -22,10 +22,11 @@ final class ShelfSelection {
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self, LibrarySchemaV2.self, LibrarySchemaV3.self] }
+    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self] }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: LibrarySchema.self, toVersion: LibrarySchemaV2.self),
-         .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self)]
+         .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
+         .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self)]
     }
 }
 
