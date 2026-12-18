@@ -10,6 +10,8 @@ private struct Transcript: Encodable {
     let editionID: String
     let offset: Int
     let title: String
+    let author: String
+    let series: String?
     let work: String
     let language: String
     let model: String
@@ -17,6 +19,7 @@ private struct Transcript: Encodable {
     let chapters: [Int]
     let edges: Edges
     let texts: [String]
+    let printed: [Int: String]
 }
 
 @main private struct Extract {
@@ -41,15 +44,49 @@ private struct Transcript: Encodable {
                 return try AudiobookSelection(edition: edition, range: index..<(index + 1)).passages.first?.hash
             }
             let edges = try Transcript.Edges(previous: neighbor(range.lowerBound - 1), next: neighbor(range.upperBound))
+            let series = try await seriesName(in: EditionFiles(directory: staging).original)
+            // The reader has already applied valid ruby readings. Give the
+            // director both spellings, without re-inserting the annotation.
+            var printed: [Int: String] = [:]
+            for i in range {
+                let passage = edition.passages[i]
+                if passage.anchor.quote != passage.spokenText && passage.anchor.quote.utf16.count <= 3200 {
+                    printed[i + 1] = passage.anchor.quote
+                }
+            }
             let transcript = Transcript(editionID: edition.id, offset: range.lowerBound, title: selection.title,
+                author: edition.author, series: series,
                 work: selection.work, language: selection.language, model: selection.model, passages: selection.passages,
-                chapters: selection.chapters, edges: edges, texts: selection.texts)
+                chapters: selection.chapters, edges: edges, texts: selection.texts, printed: printed)
             try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(transcript))
         } catch {
             // The importer can include private file paths or excerpts in diagnostics.
             FileHandle.standardError.write(Data("Check the EPUB, range and narration limits.\n".utf8))
             exit(1)
         }
+    }
+
+    // Read the imported copy. Never group books by a publisher's collection or an ambiguous series.
+    private static func seriesName(in url: URL) async throws -> String? {
+        let archive = try await EPUBArchive(url: url)
+        let container = try await parseEPUBXML(archive.read("META-INF/container.xml"))
+        guard let path = container.descendants("rootfile").first?.attributes["full-path"],
+              let file = resolveEPUBPath(path, from: "") else { return nil }
+        let package = try await parseEPUBXML(archive.read(file))
+        let meta = package.elements.first { $0.name == "metadata" }?.elements.filter { $0.name == "meta" } ?? []
+        var names = Set<String>()
+        for field in meta {
+            if field.attributes["name"] == "calibre:series", let value = field.attributes["content"] {
+                names.insert(value.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if field.attributes["property"] == "belongs-to-collection", let id = field.attributes["id"],
+               meta.contains(where: { $0.attributes["refines"] == "#" + id &&
+                   $0.attributes["property"] == "collection-type" && $0.trimmedText == "series" }) {
+                names.insert(field.trimmedText)
+            }
+        }
+        names.remove("")
+        return names.count == 1 ? names.first : nil
     }
 
     // Skip title pages when possible. Quotation marks suggest a useful audition,

@@ -1,6 +1,6 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { directBook, directScene, type Cast, type DirectorTransport, type Voice } from "../convex/director";
-import { characterCount, dialogueRequest } from "../convex/synthesis";
+import { characterCount, delivery, dialogueRequest } from "../convex/synthesis";
 import type { Production } from "./book";
 
 // Fictional voices and assignments used only to estimate the request and JSON sizes offline.
@@ -26,6 +26,8 @@ function sampleCast(voices: Voice[]): Cast {
 function tokens(text: string) {
   return encode(text, { disallowedSpecial: new Set() }).length;
 }
+
+const longestCue = delivery.options.reduce((a, b) => b.length > a.length ? b : a);
 
 // List prices are estimates in USD. Provider usage, tax, voice rates and retries can change the bill.
 export async function measure(production: Production, voices = sampleVoices(production.book.language)) {
@@ -66,7 +68,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
     speech++;
     spans += directed.spans.length;
     const body = dialogueRequest(directed.spans, language, scene.previous, scene.next);
-    spoken += characterCount(body);
+    spoken += characterCount({ inputs: directed.spans });
     context += [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
     if (scene.cached) {
       tagged += characterCount(body);
@@ -79,7 +81,7 @@ export async function measure(production: Production, voices = sampleVoices(prod
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
     maxTagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
-      ...s, delivery: i < 12 ? "urgent" : "neutral", pause: i < 12 ? "short" : "none",
+      ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
     })), language));
   }
 

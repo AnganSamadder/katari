@@ -110,8 +110,8 @@ export async function connectDirector(billing: Billing, selected: string): Promi
   if (!(await listModels(billing)).some(m => m.slug === selected))
     throw new PlanError("The selected director is not listed for this account. Choose an available model explicitly.");
   const send: DirectorTransport = billing.plan
-    ? async ({ model, instructions, reasoning, input, text }) => completed(await planRequest(billing.plan!, "/responses", {
-        model, instructions, reasoning, text, input: [{ role: "user", content: input }], stream: true, store: false,
+    ? async ({ model, instructions, reasoning, input, text, tools, include }) => completed(await planRequest(billing.plan!, "/responses", {
+        model, instructions, reasoning, text, tools, include, input: [{ role: "user", content: input }], stream: true, store: false,
       }))
     : apiDirector(billing.apiKey);
   return request => {

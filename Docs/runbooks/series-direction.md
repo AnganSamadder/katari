@@ -1,0 +1,93 @@
+# Direct a series on your Mac
+
+Use this workflow when you want the same narrator and recurring characters across volumes. The [personal narration setup](personal-narration.md) covers sign-in, voice access, private backup and importing a recording on iPhone. Run these commands from the project root. The example assumes an English EPUB with an invented term, `nindle`. Substitute the spelling and speaker ID from your guide.
+
+## Inspect the book before recording
+
+```bash
+book="$HOME/Downloads/The Paper Ferry, Vol. 1.epub"
+voice=scripts/katari-voices
+"$voice" guide "$book"
+"$voice" prepare "$book"
+"$voice" guide "$book" --role narrator
+"$voice" estimate "$book" --scope book
+```
+
+The first command works offline. It shows the returning cast and expected number of direction requests. Preparation asks for confirmation before sending the title, voice choices and text in sections to OpenAI. It uses the linked ChatGPT plan and Astra by default. Use `--billing api` for separate API billing. A plan failure stops the operation. Automatic casting uses ElevenLabs **Voices read** and **User read** to check the roster and tier. Set `KATARI_VOICES` to supply your own roster. No speech is generated.
+
+Katari uses author, language and EPUB series metadata or a volume title. If the match is unclear or two translations need separate casts, pass the same `--series "My English edition"` to every book command in that production. Use `--profile NAME` consistently for a separate local account. The guide stays on this Mac. Only approval promotes the narrator, selected recurring names, performance notes and confirmed series readings. A temporary title or disguise should stay local to a book. Check the names marked **remember** before approval.
+
+Preparation saves each finished section. If a request times out, check provider usage before running `"$voice" reconcile "$book"` and retrying. You can import a private version 1 direction file with `prepare "$book" --seed FILE`. The edition, model, passages, roles and voices must match. An import starts a draft and never replaces an existing guide.
+
+## Check names, invented words and delivery
+
+```bash
+"$voice" guide "$book" --term nindle
+"$voice" research "$book" --term nindle --limit 1
+"$voice" audition "$book" --term nindle --role narrator --characters 240 --json
+"$voice" audition "$book" --term nindle --role narrator --characters 240 --check-only
+"$voice" audition "$book" --term nindle --role narrator --characters 240
+```
+
+- **Guide** lists exact forms, speakers, counts, short test passages, uncertain speakers and possible misspellings. `--json` includes the full private notes, sources and suggested replacement IDs. Keep its output private. Reading annotations in the EPUB remain the starting point.
+- **Research** is optional. It sends the title, language and selected terms to OpenAI web search after confirmation. Choose 1–20 terms per run. Search and model usage may apply. A saved URL must have appeared in the search results. Check the evidence yourself. A suggestion never changes the spoken words.
+- **Audition** with `--json` is an offline quote. With `--check-only` it checks voice metadata and quota without sending book text. Add `--skip-quota` to check only voice metadata. Neither check proves that synthesis will succeed. Without these flags, Katari asks for a typed confirmation before contacting the speech endpoint. The cap covers 1–5,000 new input characters across the comparison, including cues. Voice rates and currency charges can vary. Check your provider spending controls.
+- For an exchange, omit the speaker and term. Use `--role ID --voice NEW_ID` to try a replacement on quiet and expressive lines when available. Use `--role ID --delivery skeptical` to compare delivery alone. Add `--passage N` to select an exact passage. For multiple meanings in one line, use the guide's `--role`, `--passage` and `--occurrence` with `--term`. The guide and `--occurrence` count from one across the original passage, including all speakers.
+
+Listen to the local WAVs. Compare first syllables, endings, stress, added words, acting and the distinction between adjacent speakers. If neither improves the result, keep the current version. A good alignment alone cannot prove the performance sounds right.
+
+```bash
+"$voice" pick "$book" --take B --apply once
+"$voice" guide "$book" --term nindle
+```
+
+Choose the label you actually heard. For a pronunciation comparison, choose `once` (the selected passage or numbered occurrence), `book` or `series`. A pronunciation picked for a speaker stays with that voice. In a manual edit, `occurrence` counts uses in the original passage, or just that speaker’s uses if you specify `roleId`. Omit `--apply` when choosing a delivery or a replacement voice. A recast clears the old voice's tuning and workarounds. It keeps the role's portrayal. Katari verifies the chosen line against the proposed change before saving. [Retiring voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices) get a warning and a candidate to audition. The reader chooses any replacement.
+
+If the old voice has already disappeared, add `--replacement-only` to `audition --role ID --voice NEW_ID`. Katari isolates that speaker’s words from the passage and labels the proposed take A. Listen before using `pick --take A`. [Voice Library access through the API](https://elevenlabs.io/docs/overview/capabilities/voices) requires an eligible paid plan. Check availability with `--check-only` before buying additional credits.
+
+### Optional listening review
+
+```bash
+"$voice" review "$book" --billing api --limit 1
+```
+
+This reviews the most recently selected comparison or saved scene. The limit counts scenes. Each new scene requires three separate Astra API requests. Katari lists the request count and asks before sending audio, the passage, neighboring text and performance notes. This operation requires API billing. It cannot use plan sign-in. For one scene, `--reference FILE` includes a private mono 24 kHz, 16-bit PCM WAV up to 100 seconds long. Only share material you have permission to send.
+
+Review compares level-matched copies, reverses the candidate order for one listener and checks audible wording, pronunciation, clarity, timing, identity and acting separately. A recommendation needs two complete passes in favor and no explicit defect from any listener. It never changes a choice or generates a retake.
+
+## Make a correction
+
+Put edits in a private JSON file owned by your Mac account. For example, this changes a series word and keeps the second occurrence of a homograph unchanged in one passage.
+
+```json
+{
+  "rules": [
+    {"form":"nindle","spoken":"NIN-dull","scope":"series","basis":"reader","mode":"say"},
+    {"form":"wind","spoken":"wind","scope":"once","at":23,"occurrence":2,"basis":"reader","mode":"keep"}
+  ]
+}
+```
+
+```bash
+edits="$HOME/Downloads/reading-edits.json"
+chmod 600 "$edits"
+"$voice" revise "$book" --edits "$edits"
+"$voice" estimate "$book" --scope book
+```
+
+Add `roleId` to narrow a rule to one speaker, and `voiceId` for a workaround specific to that voice. A correction changes the speech input only. The original text and reader positions stay intact. Estimates include neighboring passages when a clean cut is impossible. Changes to phrasing notes alone leave the saved performance intact. Change a delivery cue or audition a different take to hear a change. For advanced edits, see the [edit fields](../../Backend/personal/edit.ts) and [guide schema](../../Backend/personal/series.ts). A dictionary entry pins both the ElevenLabs dictionary ID and its version. Use one only when it applies to every speaker in that production.
+
+## Approve and test a short selection
+
+```bash
+"$voice" approve "$book"
+"$voice" estimate "$book" --scope preview --from 23
+"$voice" render "$book" --scope preview --from 23 --output "$HOME/Downloads/Ferry.katariaudio"
+"$voice" listen "$book" --passage 23
+```
+
+Approval saves a revision locally. Rendering requires a separate confirmation for provider use and [private backup](private-archive.md) at the configured `KATARI_AUDIOBOOK_URL`. The operator can access that backup. A fully saved selection can be exported offline. **Listen** reopens the matching saved WAV, including any inseparable neighbors, and selects it for optional review. It makes no provider requests. On iPhone open the same EPUB and choose **Premium voice → From Mac → Import recording**.
+
+For the next volume, run `guide` and `prepare` again. Older approved books keep their original decisions. Use `refresh` explicitly to bring newer series choices to an older edition. It preserves unrelated draft readings and shows conflicting choices before applying the approved series version. Review the new draft and estimate before approving. Keep the original exports while comparing versions.
+
+If two people have the same role ID and different recurring names, refresh keeps the local voice and flags the conflict. Approval waits for you to resolve it. Use `revise` with the complete `regulars` list. Omit the local character from that list to keep the voice in this book alone. If both roles really are the same person, include their shared name. Katari checks the approved voice and readings for a newly linked role and shows replacements for confirmation. Explicit changes in the same edit take priority.

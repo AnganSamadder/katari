@@ -29,7 +29,7 @@ export type Candidate = {
   parent?: Id<"books">;
   narrator: string;
   cast: Cast;
-  parts: { id: Id<"parts">; hashes: string[]; cuts: boolean[]; contextual: boolean[]; licensed?: boolean;
+  parts: { id: Id<"parts">; hashes: string[]; performance?: string[]; cuts: boolean[]; contextual: boolean[]; licensed?: boolean;
     previousHash?: string; nextHash?: string }[];
 };
 type Source = { id: Id<"parts">; from: number; licensed: boolean; alternative?: Id<"books"> };
@@ -49,10 +49,11 @@ export function validateSelection(input: Selection) {
 
 // Each returned group is independently editable. Never stitch a partial breath from
 // one chapter to a different production, even if both neighboring hashes match.
-type PlanSelection = Selection & { edges?: { previous?: string; next?: string } };
+type PlanSelection = Selection & { performance?: string[]; edges?: { previous?: string; next?: string } };
 
 function align(candidate: Candidate, input: PlanSelection) {
   const hashes = candidate.parts.flatMap(p => p.hashes);
+  const performance = candidate.parts.flatMap(p => p.hashes.map((_, i) => p.performance?.[i]));
   const cuts = candidate.parts.flatMap(p => p.cuts).concat(true);
   const contextual = candidate.parts.flatMap(p => p.contextual);
   const locations = candidate.parts.flatMap(p => p.hashes.map((_, from) => ({
@@ -68,6 +69,9 @@ function align(candidate: Candidate, input: PlanSelection) {
     : input.passages.map((p, j) => hashes[j - offset] === p.hash ? j - offset : null);
   const boundaries = new Set(input.chapters);
   const safe = reusableRanges(mapping.map((i,j) => {
+    // A recast or a pronunciation correction invalidates only the containing
+    // edit group. Never substitute an unverified old take for a directed one.
+    if (i !== null && performance[i] !== input.performance?.[j]) return null;
     if (i !== null && boundaries.has(j) && !cuts[i]) return null;
     if (i === null || !contextual[i]) return i;
     if (input.edges && boundaries.has(j) && previous[i] !== (j === 0 ? input.edges.previous : undefined)) return null;
@@ -253,7 +257,7 @@ export function plan(input: PlanSelection, candidates: Candidate[]) {
 
 // Reserve room for later speakers even when the first chapter has long paragraphs.
 // Short excerpts include a few adjacent turns so a reply has some context.
-function castingSamples(texts: string[]) {
+export function castingSamples(texts: string[]) {
   if (texts.length <= 80 && [...texts.join("")].length <= 9600) return texts;
   const windows = Math.min(texts.length, 20);
   const samples: string[] = [];
@@ -271,10 +275,11 @@ function castingSamples(texts: string[]) {
   return samples;
 }
 
+export const rest = (text: string) => /^[\p{P}\s☆★⋆✧✦◇◆]+$/u.test(text);
+
 export function scripts(input: Pick<Order, "chapters" | "texts" | "passages" | "title">, scenes: Scene[], needsCast: boolean): Script[] {
   const { texts = [] } = input;
   const chapters = new Set(input.chapters);
-  const rest = (text: string) => /^[\p{P}\s☆★⋆✧✦◇◆]+$/u.test(text);
   if (texts.length && texts.every(rest)) throw new ConvexError("no_speech");
   const chunks: Scene[] = [];
   for (const scene of scenes) {

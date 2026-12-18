@@ -7,6 +7,7 @@ import { z } from "zod";
 import { plan, scripts, selection, validateSelection, type Candidate, type Script } from "../convex/planning";
 import { splitPassages, type Cast } from "../convex/director";
 import type { Span } from "../convex/synthesis";
+import type { Performance } from "./performance";
 
 export class LocalError extends Error {}
 export function sha(content: string | Uint8Array) {
@@ -21,6 +22,9 @@ const transcript = selection.omit({ narrator: true }).extend({
   offset: z.int().nonnegative(),
   edges: z.object({ previous: outside.optional(), next: outside.optional() }).default({}),
   title: z.string().max(512),
+  author: z.string().max(2048).optional(),
+  series: z.string().max(512).optional(),
+  printed: z.record(z.string().regex(/^[1-9]\d{0,4}$/), z.string().max(3200)).optional(),
   texts: z.array(z.string().min(1).max(3200)).min(1).max(30_000),
 });
 export type Transcript = z.infer<typeof transcript>;
@@ -56,18 +60,20 @@ export function sceneKey(book: Transcript, scene: Script) {
   return sha(JSON.stringify([book.editionID, book.offset + scene.first, book.model, scene.hashes, scene.previousHash, scene.nextHash]));
 }
 type SavedCues = { key: string; cues: (Required<Pick<Span, "voiceId" | "delivery" | "pause">> & { dependsOnContext: boolean })[] };
-export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast, directed?: SavedCues) {
-  const selection = plan(book, takes);
-  const cast = selection.cast ?? saved;
-  const scenes = scripts(book, selection.scenes, !cast).map(scene => {
+export function prepareBook(book: Transcript, takes: Candidate[] = [], saved?: Cast, directed?: SavedCues, performance?: Performance) {
+  const selection = plan({ ...book, performance: performance?.performance }, takes);
+  const cast = performance?.score.cast ?? selection.cast ?? saved;
+  const parts = performance ? selection.scenes.flatMap(performance.fit) : selection.scenes;
+  const scenes = scripts(book, parts, !cast).map(scene => {
     if (scene.first === 0) scene.previousHash = book.edges.previous;
     if (scene.first + scene.count === book.passages.length) scene.nextHash = book.edges.next;
-    const cached = scene.texts && cast && directed?.key === sceneKey(book, scene)
+    const cached = scene.texts && performance ? performance.scene(scene.first, scene.count)
+      : scene.texts && cast && directed?.key === sceneKey(book, scene)
       ? splitPassages(scene.texts).map((span, i) => ({ ...span, ...directed.cues[i] })) : undefined;
-    if (cached && cached.length !== directed!.cues.length) throw new LocalError("Saved direction does not match the scene.");
+    if (!performance && cached && cached.length !== directed!.cues.length) throw new LocalError("Saved direction does not match the scene.");
     return { ...scene, cached };
   });
-  return { book, scenes, cast, reused: selection.reused };
+  return { book, scenes, cast, reused: selection.reused, performance };
 }
 export type Production = ReturnType<typeof prepareBook>;
 export function needsDirector(production: Production) {

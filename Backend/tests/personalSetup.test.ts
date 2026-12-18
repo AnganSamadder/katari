@@ -166,3 +166,36 @@ it("accepts only scoped archive commands with a single creation UUID for deletio
     ["archive-list", "--billing", "api"], ["archive-retry", "--scope", "book"]])
     expect(() => parseCommand(args)).toThrow();
 });
+
+it("can check an explicitly auditioned Infinity voice on a paid plan while excluding arbitrary shared voices", async () => {
+  const infinity = "6WwXjDDEMyNmFG95zycZ";
+  const roster = [{ voiceId: infinity, language: "en", style: "Audition" }];
+  let tier = "starter",
+    available: number | null = null;
+  vi.stubEnv("KATARI_VOICES", undefined);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (url) =>
+      String(url).includes("subscription")
+        ? Response.json({ tier, character_limit: 10000, character_count: 15 })
+        : Response.json({
+            has_more: false,
+            voices: [infinity, "other"].map((voice_id) => ({
+              ...example,
+              voice_id,
+              category: "professional",
+              sharing: { disable_at_unix: available },
+            })),
+          }),
+    ),
+  );
+  const check = () => checkRoster("key", "en", { saved: roster, assigned: [infinity] });
+  expect((await check()).voices).toEqual(roster);
+  await expect(checkRoster("key", "en", { series: true, skipQuota: true })).rejects.toThrow(/No suitable/);
+  expect((await checkRoster("key", "en", { series: true })).voices.map((v) => v.voiceId)).toEqual([infinity]);
+  tier = "free";
+  await expect(check()).rejects.toThrow(/paid|free/i);
+  tier = "starter";
+  available = 1000;
+  await expect(check()).rejects.toThrow(/missing|unavailable/i);
+});

@@ -45,5 +45,6 @@ it("chooses the model explicitly and prices a one-scene preview separately from 
   expect(two.directorCalls).toBe(3);
   expect(sol.api.typical).toBeCloseTo(one.api.typical / 4);
   expect(sol.voice).toEqual(one.voice);
-  expect(one.maxTagged).toBe(17 + 2 * 23);
+  expect(one.maxTagged).toBe(17 + 2 * "[disappointed]  [short pause]".length);
+  expect(one.voice.withMaxCues).toBeCloseTo(one.maxTagged * 0.00008, 8);
 });
