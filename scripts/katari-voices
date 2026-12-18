@@ -8,8 +8,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ -z "${KATARI_AUDIOBOOK_URL+x}" ]]; then
     for config in "$root/apps/ios/Config/Local.xcconfig" "$root/Config/Local.xcconfig"; do
         [[ -r "$config" ]] || continue
-        grep -Eq '^[[:space:]]*KATARI_AUDIOBOOK_URL([^[:alnum:]_]|$)' "$config" || continue
-        KATARI_AUDIOBOOK_URL="$(sed -nE 's|^[[:space:]]*KATARI_AUDIOBOOK_URL[[:space:]]*=[[:space:]]*https:/\$\(\)/([A-Za-z0-9.:-]+)/?[[:space:]]*$|https://\1|p' "$config")"
+        # A later assignment can clear the origin. Select it before validating the URL.
+        setting="$(sed -nE '/^[[:space:]]*KATARI_AUDIOBOOK_URL([^[:alnum:]_]|$)/p' "$config" | tail -n 1)"
+        [[ -n "$setting" ]] || continue
+        KATARI_AUDIOBOOK_URL="$(sed -nE 's|^[[:space:]]*KATARI_AUDIOBOOK_URL[[:space:]]*=[[:space:]]*https:/\$\(\)/([A-Za-z0-9.:-]+)/?[[:space:]]*$|https://\1|p' <<< "$setting")"
         export KATARI_AUDIOBOOK_URL
         break
     done

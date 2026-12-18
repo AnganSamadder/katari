@@ -31,6 +31,10 @@ printf %s "$KATARI_AUDIOBOOK_URL"
     expect(read({ KATARI_AUDIOBOOK_URL: "" })).toBe("");
     writeFileSync(local, "KATARI_AUDIOBOOK_URL =\n");
     expect(read()).toBe("");
+    writeFileSync(local, "KATARI_AUDIOBOOK_URL = https:/$()/first.example\nKATARI_AUDIOBOOK_URL =\n");
+    expect(read()).toBe("");
+    writeFileSync(local, "KATARI_AUDIOBOOK_URL = https:/$()/first.example\nKATARI_AUDIOBOOK_URL = https:/$()/last.example\n");
+    expect(read()).toBe("https://last.example");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
