@@ -511,6 +511,31 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testRepairRetainsRequestAndWorkIdentityFromEarlierShelfWithoutStoredIdentity() async throws {
+        let root = try testRoot()
+        let url = source("Ferry")
+        let first = try LibraryStore(root: root, prepare: Self.prepare)
+        let original = try await first.importBook(url).edition
+        XCTAssertNil(original.narrationIdentity)
+        try FileManager.default.removeItem(at: first.files(for: original).rendition)
+        let store = try LibraryStore(root: root) { source, stage in
+            var edition = try await Self.prepare(source, stage)
+            edition.renditionVersion = EPUBImporter.renditionVersion
+            edition.author = "Updated credit"
+            edition.language = "en-GB"
+            edition.narrationIdentity = .init(title: "Earlier title", author: "Earlier credit", language: "und")
+            return edition
+        }
+        let repaired = try await store.importBook(url).edition
+        XCTAssertEqual(repaired.author, "Updated credit")
+        XCTAssertEqual(repaired.language, "en-GB")
+        let reopened = try LibraryStore(root: root, prepare: Self.prepare)
+        let saved = try XCTUnwrap(reopened.editions.first)
+        XCTAssertEqual(saved.narrationSource, original.narrationSource)
+        XCTAssertEqual(AudiobookSelection.workID(saved), AudiobookSelection.workID(original))
+    }
+
+    @MainActor
     func testMatchingReimportRepairsMissingCopyAndPreservesSavedState() async throws {
         let root = try testRoot()
         defer { try? FileManager.default.removeItem(at: root) }

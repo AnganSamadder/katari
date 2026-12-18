@@ -445,6 +445,8 @@ extension EPUBImportTests {
         XCTAssertEqual(edition.title, "The Ferry")
         XCTAssertEqual(edition.author, "Aki Mori")
         XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(edition.narrationSource.language, "und")
+        XCTAssertEqual(try AudiobookSelection(edition: edition, range: 0..<1).language, "ja")
         let book = ShelfBook(edition)
         for query in ["Ferry, The", "Mori, Aki", "Light novel", "River Journal"] {
             XCTAssertTrue(book.matches(ShelfQuery(query)), query)
@@ -526,6 +528,33 @@ extension EPUBImportTests {
         let edition = try await EPUBImporter().prepare(source: url, in: staging())
         XCTAssertEqual(edition.title, "The Lantern Ferry, Vol. 1")
         XCTAssertEqual(edition.author, "Aki Mori")
+        let selection = try AudiobookSelection(edition: edition, range: 0..<1)
+        XCTAssertEqual(selection.title, edition.title)
+        // v1 work hash for "Crossings" and all three original creator nodes, in order.
+        XCTAssertEqual(selection.work, "cd3000a93a716a526085e241a212df21c388a4cd1bac162effdb39e5ab4b70f3")
+    }
+
+    func testNormalizedLanguageKeepsEarlierAttemptsAndDownloadsAcrossRelaunch() async throws {
+        let imported = try await withMetadata("<dc:title>River</dc:title><dc:language>jpn</dc:language>", name: "LanternFerryJA")
+        let edition = try JSONDecoder().decode(Edition.self, from: JSONEncoder().encode(imported))
+        XCTAssertEqual(edition.language, "ja")
+        XCTAssertEqual(try AudiobookSelection(edition: edition, range: 0..<1).language, "ja")
+
+        var old = edition
+        old.narrationIdentity = nil
+        old.language = "jpn"
+        let legacy = try await PremiumChapterQuote.estimate(edition: old, position: 0, voice: "V", model: .flash)
+        let history = PremiumAttemptHistory(attempts: Set(legacy.requestIDs))
+        let pending = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V",
+                                                             model: .flash, history: history)
+        XCTAssertTrue(pending.hasRecordedAttempt)
+        XCTAssertEqual(pending.requestIDs, legacy.requestIDs)
+        let saved = Dictionary(uniqueKeysWithValues: legacy.requestIDs.map { ($0, 512) })
+        let cached = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash,
+                                                            history: history, cachedBytesByRequest: saved)
+        XCTAssertTrue(cached.missingIndices.isEmpty)
+        XCTAssertEqual(cached.microdollars, 0)
+        XCTAssertFalse(cached.hasRecordedAttempt)
     }
 
     /// Make a book from the bundled edition and small publisher-level changes.

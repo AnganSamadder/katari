@@ -575,7 +575,7 @@ final class LibraryStore {
             clearTemporaryFile(stage)
             if !committed { clearTemporaryFile(destination) }
         }
-        let edition = try await prepare(url, stage)
+        var edition = try await prepare(url, stage)
         try Task.checkCancellation()
         let existing = editions.firstIndex { $0.id == edition.id }
         if existing == nil, books[edition.id] != nil { throw LibraryError.damagedRecord }
@@ -614,6 +614,8 @@ final class LibraryStore {
                   !edition.needsRenditionUpdate, let record = locations[edition.id]?.record else {
                 throw LibraryError.incompleteImport
             }
+            // Repairs and rendition upgrades keep the keys actually used on this shelf.
+            edition.narrationIdentity = editions[existing].narrationSource
             let state = try BookLocations(record: record, edition: edition)
             if keepPrevious {
                 // Protect the conflicting original before transferring catalog ownership.

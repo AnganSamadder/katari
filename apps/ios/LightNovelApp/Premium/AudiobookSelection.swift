@@ -18,9 +18,15 @@ struct AudiobookSelection: Sendable, Equatable {
     let passages: [Fingerprint]
 
     init(edition: Edition, range: Range<Int>, model: String = "gpt-6.3-astra", narrator: String? = nil) throws {
-        let language = edition.language.replacingOccurrences(of: "_", with: "-").lowercased()
+        func serviceLanguage(_ tag: String) -> String? {
+            let code = tag.replacingOccurrences(of: "_", with: "-").lowercased()
+            guard code.range(of: #"\A[a-z]{2}(?:-[a-z0-9]{1,8})*\z"#, options: .regularExpression) != nil else { return nil }
+            return String(code.prefix(2))
+        }
+        // Orders are indexed by both work and language. Only fall back to the
+        // improved tag when the old importer could never have submitted it.
         guard range.lowerBound >= 0, range.upperBound <= edition.passages.count, !range.isEmpty,
-              language.range(of: #"\A[a-z]{2}(?:-[a-z0-9]{1,8})*\z"#, options: .regularExpression) != nil,
+              let language = serviceLanguage(edition.narrationSource.language) ?? serviceLanguage(edition.language),
               ["gpt-6.3-astra", "gpt-6.2-sol"].contains(model),
               narrator.map(AudiobookVoice.validID) ?? true else { throw AudiobookServiceError.service("invalid_input") }
         guard range.count <= 30_000 else { throw AudiobookServiceError.service("too_large") }
@@ -47,7 +53,7 @@ struct AudiobookSelection: Sendable, Equatable {
 
         work = Self.workID(edition)
         self.range = range
-        self.language = String(language.prefix(2))
+        self.language = language
         title = edition.title
         self.texts = texts
         self.model = model
@@ -61,7 +67,8 @@ struct AudiobookSelection: Sendable, Equatable {
         func normalized(_ value: String) -> String {
             value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased().precomposedStringWithCanonicalMapping
         }
-        return digest("katari-work-v1\n\(normalized(edition.title))\n\(normalized(edition.author))")
+        let source = edition.narrationSource
+        return digest("katari-work-v1\n\(normalized(source.title))\n\(normalized(source.author))")
     }
 
     private static let hex = Array("0123456789abcdef".utf8)

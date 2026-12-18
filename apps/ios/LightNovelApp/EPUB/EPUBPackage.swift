@@ -105,6 +105,7 @@ struct EPUBPackage {
     let title: String
     let author: String
     let language: String
+    let narrationIdentity: Edition.NarrationIdentity
     let information: BookInformation
     let progression: String
     let spine: [PublicationItem]
@@ -150,6 +151,12 @@ struct EPUBPackage {
             || ($0.attributes["name"] == "fixed-layout" && $0.attributes["content"] == "true") }) else {
             throw EPUBImportError.unsupported
         }
+        // Keep the v1 hash inputs byte-for-byte, including empty fields and repeated credits.
+        narrationIdentity = Edition.NarrationIdentity(
+            title: metadata.descendants("title").first?.trimmedText ?? "Untitled",
+            author: metadata.descendants("creator").map(\.trimmedText).joined(separator: ", "),
+            language: metadata.descendants("language").first?.trimmedText ?? "und"
+        )
         let credits = EPUBMetadata(metadata)
         title = credits.title
         author = credits.author

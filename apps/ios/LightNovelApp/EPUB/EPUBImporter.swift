@@ -43,8 +43,11 @@ actor EPUBImporter {
             let indexingTitle = [package.indexingTitles[item.path], body.descendants("h1").first?.trimmedText, headTitle]
                 .compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Section \(index + 1)"
             let title = package.navigationTitles[item.path] ?? indexingTitle
-            let lang = root.attributes["xml:lang"] ?? root.attributes["lang"] ?? package.language
-            let bodyLanguage = body.attributes["xml:lang"] ?? body.attributes["lang"] ?? lang
+            let rootLanguage = root.attributes["xml:lang"] ?? root.attributes["lang"]
+            let lang = rootLanguage ?? package.language
+            // Preserve the tokenizer's original fallback too. Passage boundaries are part of the request ID.
+            let bodyLanguage = body.attributes["xml:lang"] ?? body.attributes["lang"] ?? rootLanguage
+                ?? package.narrationIdentity.language
             if markedCover == nil {
                 let coverPage = root.epubTypes.contains("cover") || root.roles.contains("doc-cover")
                     || ["cover", "表紙"].contains(title.lowercased())
@@ -118,7 +121,8 @@ actor EPUBImporter {
                               chapters: chapters, passages: timeline.passages, artwork: timeline.artwork,
                               renditionVersion: Self.renditionVersion, information: information,
                               coverResource: jacket, storyStart: storyStart == 0 ? nil : storyStart,
-                              contentsStarts: contentsStarts.filter { $0 < timeline.passages.count })
+                              contentsStarts: contentsStarts.filter { $0 < timeline.passages.count },
+                              narrationIdentity: package.narrationIdentity)
         let chapterHrefs = Dictionary(uniqueKeysWithValues: zip(package.spine.map(\.path), chapters.map(\.href)))
         let contents = package.contents?.renderedList(chapters: chapterHrefs, fragments: fragments) ?? ""
         try await finish(edition, rendition: rendition, contents: contents)

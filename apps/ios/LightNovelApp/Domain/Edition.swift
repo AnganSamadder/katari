@@ -75,6 +75,14 @@ struct ArtOccurrence: Codable, Hashable, Sendable, Identifiable {
 }
 
 struct Edition: Codable, Hashable, Sendable, Identifiable {
+    /// Inputs used by the original narration request and work hashes. Shelf metadata
+    /// may improve without changing the identity of a paid recording.
+    struct NarrationIdentity: Codable, Hashable, Sendable {
+        let title: String
+        let author: String
+        let language: String
+    }
+
     var id: String
     var title: String
     var author: String
@@ -89,6 +97,11 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
     /// One entry in the publisher's contents can span several spine documents.
     /// Optional so existing shelves and their saved positions stay valid.
     var contentsStarts: [Int]? = nil
+    var narrationIdentity: NarrationIdentity? = nil
+
+    var narrationSource: NarrationIdentity {
+        narrationIdentity ?? NarrationIdentity(title: title, author: author, language: language)
+    }
 
     var needsRenditionUpdate: Bool { (renditionVersion ?? 0) < EPUBImporter.renditionVersion }
 
