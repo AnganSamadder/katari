@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
+import * as config from "../convex/config";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
 const key = randomBytes(32).toString("hex");
@@ -83,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -141,7 +143,7 @@ async function prepare(texts = original, secret = key, chapters = [0], language 
   const quote = await call("quote", input, secret);
   const order = {
     ...input, token: quote.token, request: randomUUID(), approved: true, maxCredits: quote.credits,
-    ...(quote.credits && { title: "The Lantern", texts: quote.uploads.map(i => texts[i]) }),
+    ...(quote.credits && { title: "The Lantern", texts: quote.uploads.map(i => texts[i]), archiveConsent: "private-archive-v1" }),
   };
   return { quote, order };
 }
@@ -261,6 +263,52 @@ test("cancelling before dispatch releases the hold and scheduled work cannot res
   expect(provider).not.toHaveBeenCalled();
 });
 
+test.each(["cancel", "delete"] as const)("%s during provider speech preserves only the requested work", async action => {
+  await grant();
+  const { order } = await prepare(original, key, [0, 1]);
+  const job = await call("start", order);
+  const { id } = job;
+  let receipt;
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await provider(...args);
+    if (String(args[0]).includes("elevenlabs.io")) {
+      receipt = await call("cancel", { id });
+      await call(action, { id });
+    }
+    return response;
+  });
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10));
+  expect(receipt).toMatchObject({ state: "running", stopping: true });
+  expect(render).toHaveBeenCalledOnce();
+  expect(await t.run(ctx => ctx.db.query("scripts").collect())).toEqual([]);
+  if (action === "delete") {
+    await denied("status", { id });
+    expect(await balance()).toBe(initial);
+    expect(await t.run(ctx => ctx.db.system.query("_storage").collect())).toEqual([]);
+    return;
+  }
+  const book = await call("status", { id });
+  const used = [...original[0]].length;
+  expect(book).toMatchObject({ state: "cancelled", completed: 1, used });
+  expect(await balance()).toBe(initial - used);
+  await audio(book.parts[0]);
+  expect(await denied("audio", { id: book.parts[0].id }, reader)).toBe("access_denied");
+  expect((await prepare(original, key, [0, 1])).quote).toMatchObject({ reused: 1, credits: price - used });
+});
+
+test("stop during direction never dispatches speech", async () => {
+  await grant();
+  const { order } = await prepare();
+  const job = await call("start", order);
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    await call("cancel", { id: job.id });
+    return provider(...args);
+  });
+  expect(await finish(job)).toMatchObject({ state: "cancelled", used: 0 });
+  expect(render).not.toHaveBeenCalled();
+  expect(await balance()).toBe(initial);
+});
+
 test("private recordings, votes, audio and deletion stay with the buyer", async () => {
   await grant();
   const { order } = await prepare();
@@ -282,7 +330,87 @@ test("private recordings, votes, audio and deletion stay with the buyer", async 
   expect((await prepare()).quote.credits).toBe(price);
 });
 
+test("the private release blocks earlier transfers even with a matching EPUB and a current purchase", async () => {
+  await grant();
+  const master = await finish(await call("start", (await prepare()).order));
+  const jobId = master.id;
+  const owner = hash(reader);
+  const proof = { evidence: "older release", expiresAt: Date.now() + 60_000 };
+  const previous = await t.run(async ctx => {
+    const book = (await ctx.db.get(jobId))!;
+    const { work, language } = book;
+    const publicationId = await ctx.db.insert("publications", {
+      jobId, work, language, access: "entitled", ...proof,
+    });
+    await ctx.db.insert("entitlements", { jobId, owner, publicationId, work, language, ...proof });
+    const copy = await ctx.db.insert("books", {
+      work, language, owner, parent: jobId, token: "legacy", request: "legacy", state: "ready",
+      model: book.model, config: book.config, completed: 2, total: 2, cast: book.cast, narrator: book.narrator,
+      attempt: 1, used: 0, credits: 0, updated: Date.now(),
+    });
+    const { _id, _creationTime, ...take } = (await ctx.db.get(master.parts[0].id))!;
+    await ctx.db.patch(take.asset, { references: 2 });
+    return { id: copy, part: await ctx.db.insert("parts", { ...take, book: copy, license: jobId }) };
+  });
+  expect((await prepare(original, reader)).quote).toMatchObject({ credits: price, reused: 0, shared: false });
+  expect(await call("status", { id: previous.id }, reader)).toMatchObject({ catalogUnavailable: true, cast: [] });
+  for (const route of ["audio", "authorize"]) {
+    expect(await denied(route, { id: previous.part }, reader)).toBe("access_denied");
+  }
+  await expect(t.mutation(internal.catalog.entitle, { jobId, owner, ...proof })).rejects.toThrow("disabled");
+  await expect(t.mutation(internal.catalog.grant, {
+    editions: [{ jobId, access: "global", ...proof }],
+  })).rejects.toThrow("disabled");
+  await t.mutation(internal.catalog.withdraw, { jobIds: [jobId] });
+  await call("delete", { id: previous.id }, reader);
+  await audio(master.parts[0]);
+  expect((await prepare()).quote).toMatchObject({ credits: 0, reused: 2, shared: false });
+});
+
+test("an old global release cannot leak through the work or revised-edition indexes", async () => {
+  await grant();
+  const lines = Array.from({ length: 8 }, (_, i) => "A bright boat went past landing " + i + ".");
+  const master = await finish(await call("start", (await prepare(lines)).order));
+  const { work, language } = selection(lines);
+  await t.run(async ctx => {
+    await ctx.db.insert("publications", {
+      jobId: master.id, work, language, access: "global", evidence: "previous release", expiresAt: Date.now() + 60_000,
+    });
+    const keys = await ctx.db.query("editionKeys").withIndex("by_book", q => q.eq("book", master.id)).collect();
+    expect(keys.length).toBeGreaterThanOrEqual(2);
+    for (const { key, book, owner } of keys)
+      await ctx.db.insert("editionKeys", { key, book, language, owner, scope: "catalog" });
+  });
+  const expected = { credits: lines.reduce((n, line) => n + [...line].length, 0), reused: 0, shared: false };
+  expect(await call("quote", selection(lines), reader)).toMatchObject(expected);
+  const revised = { ...selection(lines), work: hash("A new edition") };
+  expect(await call("quote", revised, reader)).toMatchObject(expected);
+  expect(await call("quote", revised)).toMatchObject({ credits: 0, reused: lines.length, shared: false });
+  await denied("audio", { id: master.parts[0].id }, reader);
+  await audio(master.parts[0]);
+});
+
+test("the private release ignores old contribution flags and accepts withdrawals only", async () => {
+  vi.stubEnv("KATARI_CONTRIBUTIONS_ENABLED", "true");
+  vi.stubEnv("KATARI_CATALOG_OWNER", undefined);
+  await grant();
+  const book = await finish(await call("start", (await prepare()).order));
+  const request = { id: book.id, consent: "reader-stream-v1" };
+  expect(book).toMatchObject({ contribution: null });
+  expect(await denied("contribute", { ...request, enabled: true })).toBe("disabled");
+  await expect(t.mutation(internal.catalog.approve, { editions: [] })).rejects.toThrow("disabled");
+  await expect(t.query(internal.catalog.submissions, { cursor: null })).rejects.toThrow("disabled");
+  const offerId = await t.run(async ctx => {
+    const { owner, work, language, total, updated } = (await ctx.db.get(book.id))!;
+    return ctx.db.insert("catalogOffers", { jobId: book.id, owner, work, language, total, updated, consent: request.consent });
+  });
+  expect(await call("status", { id: book.id })).toMatchObject({ contribution: "pending" });
+  expect((await post("contribute", { ...request, enabled: false })).status).toBe(200);
+  expect(await t.run(ctx => ctx.db.get(offerId))).toBeNull();
+});
+
 test("a licensed master becomes free only for an entitled reader and revocation blocks existing clips", async () => {
+  vi.spyOn(config, "catalogTransfersEnabled").mockReturnValue(true);
   await grant();
   const { order } = await prepare();
   const { id: jobId } = await finish(await call("start", order));
@@ -400,6 +528,7 @@ test("the deployment-wide daily limit counts dispatched scenes even on a provide
 });
 
 test("a private addition remains available and reusable after revoking the catalog master", async () => {
+  vi.spyOn(config, "catalogTransfersEnabled").mockReturnValue(true);
   await grant();
   const source = await finish(await call("start", (await prepare()).order));
   const proof = { evidence: "licensed 17", expiresAt: Date.now() + 86_400_000 };
@@ -471,6 +600,7 @@ test("an edition with different title metadata reuses only verified lines in the
 });
 
 test("reader consent and independent review are both required, and withdrawing revokes reuse", async () => {
+  vi.spyOn(config, "catalogTransfersEnabled").mockReturnValue(true);
   vi.stubEnv("KATARI_CATALOG_OWNER", undefined);
   await grant();
   const book = await finish(await call("start", (await prepare()).order));
@@ -573,4 +703,55 @@ test("a contextual reply at the chapter break stays free when chapters are combi
   for (const chapter of [one, two]) await finish(await call("start", (await prepare(chapter)).order));
   const { quote } = await prepare([...one, ...two], key, [0, 2]);
   expect(quote).toMatchObject({ credits: 0, reused: 3, uploads: [] });
+});
+
+test("a managed client without the new approval can recover an order without retaining its title", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { archiveConsent, ...legacy } = order;
+  expect(archiveConsent).toBe("private-archive-v1");
+  expect(await denied("start", { ...legacy, archiveConsent: "allow-sharing" })).toBe("invalid_input");
+  const first = await finish(await call("start", legacy));
+  expect((await call("start", order)).id).toBe(first.id);
+  const result = await t.query(internal.archive.inspect, { id: first.id });
+  expect(result.recording.title).toBeNull();
+  expect(result.parts).toHaveLength(1);
+});
+
+test("the operator sees managed paid and reused audio, never secrets or the original script", async () => {
+  await grant();
+  const { order } = await prepare();
+  const first = await finish(await call("start", order));
+  expect((await call("start", order)).id).toBe(first.id);
+  const again = await finish(await call("start", (await prepare()).order));
+  const edited = await finish(await call("start", (await prepare([original[0], "Mira paused."])).order));
+  const list = await t.query(internal.archive.list, { source: "managed" });
+  expect(list.items.map(r => r.id)).toEqual([edited.id, again.id, first.id]);
+  expect(list.items[0]).toMatchObject({ state: "ready", title: "The Lantern", source: "managed",
+    owner: hash(key), saved: 2, count: 2, unit: "passages" });
+  const managed = list.items.filter(r => r.source === "managed");
+  expect(managed[2].selection).toMatch(/^[a-f0-9]{64}$/);
+  expect(managed[1].selection).toBe(managed[2].selection);
+  expect(managed[0].selection).not.toBe(managed[2].selection);
+  const master = await t.query(internal.archive.inspect, { id: first.id });
+  const copy = await t.query(internal.archive.inspect, { id: again.id });
+  const edit = await t.query(internal.archive.inspect, { id: edited.id });
+  expect(master.parts[0]).toMatchObject({ sha256: first.parts[0].sha256, origin: { kind: "generated" },
+    first: 0, hashes: original.map(hash), speakers: [["narrator"], ["narrator"]] });
+  expect(hash(new Uint8Array(await t.mutation(internal.archive.read, { id: master.parts[0].id }))))
+    .toBe(first.parts[0].sha256);
+  expect(copy.parts[0]).toMatchObject({ file: master.parts[0].file, origin: { kind: "reuse", sha256: first.parts[0].sha256 } });
+  expect(edit.parts[0]).toMatchObject({ origin: { kind: "slice", sha256: first.parts[0].sha256, offset: 0 } });
+  expect(edit.parts[0].file).not.toBe(master.parts[0].file);
+  const serialized = JSON.stringify([list, master, edit]);
+  for (const hidden of [key, ...original, order.token, order.request, "aliases", "pronunciations", "description", "https://"]) {
+    expect(serialized).not.toContain(hidden);
+  }
+  expect((await post("archiveList", { source: "managed", cursor: null }, reader)).status).toBe(400);
+  for (const route of ["inspect", "archive:inspect", "archiveOperator", "transfer"]) {
+    expect((await post(route, { id: first.id })).status).toBe(400);
+  }
+  await call("delete", { id: first.id });
+  await expect(t.query(internal.archive.inspect, { id: first.id })).rejects.toThrow("access_denied");
+  expect((await t.query(internal.archive.inspect, { id: again.id })).parts[0].file).toBe(master.parts[0].file);
 });

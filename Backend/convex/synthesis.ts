@@ -280,13 +280,13 @@ export async function renderScene(
   }
 }
 
-export function wav(pcm: Uint8Array) {
-  if (!pcm.length || pcm.length % 2 || pcm.length > 0xffffffff - 36) throw new Error("Invalid PCM length");
-  const bytes = new Uint8Array(44 + pcm.length);
+export function wavHeader(length: number) {
+  if (length <= 0 || length % 2 || length > 0xffffffff - 36) throw new Error("Invalid PCM length");
+  const bytes = new Uint8Array(44);
   const header = new DataView(bytes.buffer);
   const encoder = new TextEncoder();
   bytes.set(encoder.encode("RIFF"));
-  header.setUint32(4, 36 + pcm.length, true);
+  header.setUint32(4, 36 + length, true);
   bytes.set(encoder.encode("WAVEfmt "), 8);
   header.setUint32(16, 16, true);
   header.setUint16(20, 1, true); // linear PCM
@@ -296,7 +296,14 @@ export function wav(pcm: Uint8Array) {
   header.setUint16(32, 2, true);
   header.setUint16(34, 16, true);
   bytes.set(encoder.encode("data"), 36);
-  header.setUint32(40, pcm.length, true);
+  header.setUint32(40, length, true);
+  return bytes;
+}
+
+export function wav(pcm: Uint8Array) {
+  const header = wavHeader(pcm.length);
+  const bytes = new Uint8Array(44 + pcm.length);
+  bytes.set(header);
   bytes.set(pcm, 44);
   return bytes;
 }

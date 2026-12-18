@@ -120,6 +120,23 @@ final class PremiumChapterQuoteTests: XCTestCase {
         }
     }
 
+    func testCompleteEarlierChapterCanReplaceAnIncompatibleCachedPrefix() async throws {
+        let lines = [600, 500, 400].map { String(repeating: "字", count: $0) }
+        let edition = book(lines)
+        let regular = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash)
+        XCTAssertEqual(regular.chunks.map(\.passages), [0...1, 2...2])
+        let partial = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "V", model: .flash,
+                                                            cachedBytesByRequest: [regular.requestIDs[0]: 512])
+        let old = [PremiumChapterQuote.Chunk(passages: 0...0, passageTexts: [lines[0]]),
+                   PremiumChapterQuote.Chunk(passages: 1...2, passageTexts: Array(lines[1...]))]
+        let ids = old.map { $0.requestID(editionID: edition.id, language: edition.language, voice: "V", model: .flash) }
+        let incomplete = try await partial.historicalLayout(in: edition, requests: [regular.requestIDs[0], ids[1]])
+        XCTAssertNil(incomplete)
+        let complete = try await partial.historicalLayout(in: edition, requests: Set(ids).union(partial.cachedRequestIDs))
+        XCTAssertEqual(complete?.quote.requestIDs, ids)
+        XCTAssertEqual(complete?.quote.missingIndices, [0, 1])
+    }
+
     func testLastPassageOfHistoricalSpineSplitIsRecognizedOnlyInThatLayout() async throws {
         let history = PremiumAttemptHistory(attempts: ["631e8cb383c08e83ac967e533e53ba08ca0ff523626906076cacbe3809042f8e"])
         var edition = book(["One", "Two", "三"])

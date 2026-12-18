@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { Voice } from "./director";
 
+// Changing who can receive a recording requires a reviewed release. A deployment
+// setting, old offer or existing entitlement must never enable it on its own.
+export function catalogTransfersEnabled(): boolean {
+  return false;
+}
+
 const catalog = z.array(z.object({
   voiceId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
   language: z.string().regex(/^(\*|[a-zA-Z]{2}(-[a-zA-Z0-9]{1,8})*)$/),

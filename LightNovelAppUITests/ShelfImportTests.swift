@@ -37,7 +37,7 @@ final class ShelfImportTests: XCTestCase {
     @MainActor func testPrivacyInstructionsLeadToRemovalAndPreserveSourceEPUB() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--qa-reset-library"]
+        app.launchArguments = ["--qa-reset-library", "--qa-private-backups"]
         app.launch()
         let settings = app.buttons["shelf.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
@@ -52,6 +52,8 @@ final class ShelfImportTests: XCTestCase {
             ["voice installed on this device"],
             ["When you approve the chapter, Katari sends the passage text to ElevenLabs",
              "Allow cloud text submission", "estimated cost"],
+            ["With a personal key", "Katari’s operator", "excludes your key and the original text"],
+            ["Pending clips", "leaves backups in place", "Private backups"],
             ["Manage downloaded narration", "On-device storage", "Premium voice", "Disconnect"],
             ["source EPUB in Files is kept"]
         ]

@@ -114,6 +114,7 @@ export const status = internalQuery({
         voice: styles.get(role.voiceId) ?? "Recorded voice",
       })),
       error: b.error ?? null, total: b.total, completed: b.completed, credits: b.credits, used: b.used,
+      stopping: b.speech === "stopping",
       recommended: !!b.narrator && recommendation?.voiceId === b.narrator,
       catalogUnavailable, contribution: await contributionState(ctx, b),
       parts: rows.map(p => ({
@@ -199,6 +200,8 @@ async function dispatch(ctx: MutationCtx, id: Id<"books">, attempt: number) {
 export const enqueue = internalMutation({
   args: {
     ...identity, ...requestKey, model: v.string(), config: v.string(),
+    title: v.optional(v.string()), selection: v.string(),
+    archiveConsent: v.optional(v.literal("private-archive-v1")),
     landmarks: v.array(v.string()), related: v.array(v.id("books")),
     total: v.number(), credits: v.number(), parent: v.optional(v.id("books")),
     cast: v.optional(cast), narrator: v.optional(v.string()),
@@ -246,13 +249,17 @@ async function stop(ctx: MutationCtx, b: Doc<"books">, state: "cancelled" | "fai
     const delivered = (await parts(ctx, b._id)).flatMap(p => p.hashes.map(hash => ({ hash })));
     await indexEdition(ctx, { ...b, landmarks: landmarks(delivered) });
   }
-  await ctx.db.patch(b._id, { state, error, updated: Date.now() });
+  await ctx.db.patch(b._id, { state, error, speech: undefined, updated: Date.now() });
 }
 
 export const cancel = internalMutation({
   args: owned, returns: v.null(),
   handler: async (ctx, args) => {
-    await stop(ctx, await mine(ctx, args, false), "cancelled");
+    const book = await mine(ctx, args, false);
+    if (book.state === "running" && book.speech) {
+      // One approved request may already be billable. Finish just that take.
+      await ctx.db.patch(book._id, { speech: "stopping", updated: Date.now() });
+    } else await stop(ctx, book, "cancelled");
     return null;
   },
 });
@@ -313,6 +320,19 @@ export const current = internalQuery({
   },
 });
 
+// Serialize Stop with the last check before a provider call. Earlier stops
+// release the hold immediately. Delete always wins, even during dispatch.
+export const dispatchSpeech = internalMutation({
+  args: ticket, returns: v.boolean(),
+  handler: async (ctx, { id, attempt }) => {
+    const book = await ctx.db.get(id);
+    if (book?.state !== "running" || book.attempt !== attempt || book.speech ||
+        !await canRead(ctx, book, book.owner)) return false;
+    await ctx.db.patch(id, { speech: "dispatched", updated: Date.now() });
+    return true;
+  },
+});
+
 async function resolveSource(ctx: QueryCtx, book: Doc<"books">, part: Id<"parts">) {
   const p = await ctx.db.get(part);
   const from = p && await ctx.db.get(p.book);
@@ -344,11 +364,13 @@ async function advance(ctx: MutationCtx, b: Doc<"books">, completed: number, use
   if (endOfPage) await ctx.db.delete(endOfPage);
   const narrator = cast?.roles.find(r => r.roleId === "narrator")?.voiceId ?? b.narrator;
   await ctx.db.patch(b._id, {
-    cast, narrator, completed, used, updated: Date.now(), state: done ? "ready" : "queued", attempt: b.attempt + 1,
+    cast, narrator, completed, used, speech: undefined, updated: Date.now(), state: done ? "ready" : "queued", attempt: b.attempt + 1,
   });
   if (done) {
     await indexEdition(ctx, b);
     if (b.credits) await settle(ctx, b.owner, b._id, used);
+  } else if (b.speech === "stopping") {
+    await stop(ctx, { ...b, cast, narrator, completed, used }, "cancelled");
   } else await dispatch(ctx, b._id, b.attempt + 1);
 }
 
@@ -366,6 +388,7 @@ async function attachExisting(ctx: MutationCtx, b: Doc<"books">, page: Id<"scrip
     await ctx.db.patch(asset._id, { references: asset.references + 1 });
     await ctx.db.insert("parts", {
       book: b._id, first: completed, asset: asset._id, license, frames, sha256, starts, cuts, hashes, contextual,
+      origin: { kind: "reuse", part: p._id, sha256, offset: 0 },
       previousHash: p.previousHash, nextHash: p.nextHash, speakers: p.speakers,
     });
     completed += scene.count;
@@ -386,7 +409,7 @@ export const complete = internalMutation({
   handler: async (ctx, { id, attempt, endOfPage, clip, cost, cast, file }): Promise<boolean> => {
     const b = await ctx.db.get(id);
     if (b?.state !== "running" || b.attempt !== attempt) return false;
-    if (!await canRead(ctx, b, b.owner)) {
+    if (!await canRead(ctx, b, b.owner) || (clip.license && clip.license !== b.parent)) {
       await stop(ctx, b, "failed", "access_denied");
       return false;
     }

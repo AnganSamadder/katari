@@ -96,6 +96,7 @@ struct AudiobookAPITests {
             #expect(fields["narrator"] == nil)
             #expect(fields["maxCredits"] as? Int == 17)
             #expect(fields["approved"] as? Bool == true)
+            #expect(fields["archiveConsent"] as? String == "private-archive-v1")
             return try JSONEncoder().encode(queued)
         })
         _ = try await api.start(selection, quote: offer, request: UUID().uuidString)

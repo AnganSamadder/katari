@@ -8,8 +8,14 @@ protocol AudiobookTransport: Sendable {
     func request(_ route: String, body: Data) async throws -> Data
 }
 
-struct AudiobookHTTP: AudiobookTransport {
-    private let origin: URL
+protocol PremiumArchiveTransport: Sendable {
+    var origin: URL { get }
+    func accountID() throws -> String
+    func request(_ route: String, body: Data, owner: String?) async throws -> Data
+}
+
+struct AudiobookHTTP: AudiobookTransport, PremiumArchiveTransport {
+    let origin: URL
 
     static var configured: AudiobookHTTP? {
         #if READER_QA
@@ -81,20 +87,28 @@ struct AudiobookHTTP: AudiobookTransport {
     #endif
 
     func accountID() throws -> String {
-        SHA256.hash(data: Data(try key().utf8)).map { String(format: "%02x", $0) }.joined()
+        AudiobookSelection.digest(try key())
     }
 
     func request(_ route: String, body: Data) async throws -> Data {
+        try await request(route, body: body, owner: nil)
+    }
+
+    func request(_ route: String, body: Data, owner: String?) async throws -> Data {
         try Task.checkCancellation()
-        guard route.range(of: #"\A[a-zA-Z0-9_-]+\z"#, options: .regularExpression) != nil else {
+        guard route.range(of: #"\A[a-zA-Z0-9_-]+\z"#, options: .regularExpression) != nil,
+              !route.hasPrefix("archive") || owner != nil else {
             throw AudiobookServiceError.unavailable
         }
         var request = URLRequest(url: origin.appending(path: "v1/audiobooks/\(route)"))
         request.httpMethod = "POST"
         request.httpBody = body
         request.httpShouldHandleCookies = false
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(try key(), forHTTPHeaderField: "X-Katari-Key")
+        request.setValue(route == "archive" ? "application/octet-stream" : "application/json", forHTTPHeaderField: "Content-Type")
+        // Check the exact Keychain value used on the wire, even if it changed since preflight.
+        let credential = try key()
+        if let owner, AudiobookSelection.digest(credential) != owner { throw AudiobookServiceError.service("wrong_account") }
+        request.setValue(credential, forHTTPHeaderField: "X-Katari-Key")
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.urlCredentialStorage = nil
@@ -103,7 +117,7 @@ struct AudiobookHTTP: AudiobookTransport {
         config.protocolClasses = [fixtureProtocol]
         #endif
         let (stream, result) = AsyncStream<Result<Data, AudiobookServiceError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let delegate = AudiobookResponse(audio: route == "audio", result: result)
+        let delegate = AudiobookResponse(route: route, result: result)
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let task = session.dataTask(with: request)
@@ -123,14 +137,14 @@ struct AudiobookHTTP: AudiobookTransport {
 
 // One task per session. Only URLSession's serial delegate queue touches the buffer.
 private final class AudiobookResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let audio: Bool
+    private let route: String
     private let result: AsyncStream<Result<Data, AudiobookServiceError>>.Continuation
     private var success = false
     private var limit = 0
     private var body = Data()
 
-    init(audio: Bool, result: AsyncStream<Result<Data, AudiobookServiceError>>.Continuation) {
-        self.audio = audio
+    init(route: String, result: AsyncStream<Result<Data, AudiobookServiceError>>.Continuation) {
+        self.route = route
         self.result = result
     }
 
@@ -153,9 +167,13 @@ private final class AudiobookResponse: NSObject, URLSessionDataDelegate, @unchec
             return
         }
         success = http.statusCode == 200
-        let wave = audio && success
-        limit = wave ? 10_000_000 : 4 * 1024 * 1024
-        guard http.mimeType == (wave ? "audio/wav" : "application/json"), http.expectedContentLength <= Int64(limit) else {
+        let expected: String
+        switch success ? route : "" {
+        case "audio": expected = "audio/wav"; limit = 10_000_000
+        case "archiveAudio": expected = "audio/mpeg"; limit = 8_000_000
+        default: expected = "application/json"; limit = 4 * 1024 * 1024
+        }
+        guard http.mimeType == expected, http.expectedContentLength <= Int64(limit) else {
             finish(.failure(.invalidResponse))
             completionHandler(.cancel)
             return
@@ -179,6 +197,7 @@ private final class AudiobookResponse: NSObject, URLSessionDataDelegate, @unchec
         } else if success && !body.isEmpty {
             finish(.success(body))
         } else if !success, let code = try? JSONDecoder().decode(Failure.self, from: body).error,
+                  code != "archive_deleted" || (task.response as? HTTPURLResponse)?.statusCode == 409,
                   code.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil {
             finish(.failure(.service(code)))
         } else {

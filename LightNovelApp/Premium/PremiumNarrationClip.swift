@@ -18,6 +18,8 @@ struct PremiumNarrationClip: Sendable {
     let timings: [Timing]
     let byteCount: Int
     private let digest: SHA256.Digest
+    var sha256: String { digest.map { String(format: "%02x", $0) }.joined() }
+    fileprivate let backupFailed: Bool
 
     @concurrent func canReplay(for chunk: PremiumChapterQuote.Chunk) async -> Bool {
         verifiedBytes(for: chunk) != nil
@@ -83,8 +85,9 @@ struct PremiumNarrationClip: Sendable {
 
     static let maximumResponseBytes = 12_000_000
 
-    @concurrent static func prepare(_ data: Data, for chunk: PremiumChapterQuote.Chunk, in directory: URL) async throws -> Self {
-        try Task.checkCancellation()
+    @concurrent static func prepare(_ data: Data, for chunk: PremiumChapterQuote.Chunk, in directory: URL,
+                                    creation: PremiumArchive.Creation? = nil) async throws -> Self {
+        if creation == nil { try Task.checkCancellation() }
         guard data.count <= maximumResponseBytes, let result = try? JSONDecoder().decode(Response.self, from: data),
               !result.audio.isEmpty, result.audio.count <= 8_000_000,
               let player = try? AVAudioPlayer(data: result.audio), player.duration.isFinite,
@@ -99,14 +102,26 @@ struct PremiumNarrationClip: Sendable {
         } else {
             throw PremiumAudioError.malformedResponse
         }
-        try Task.checkCancellation()
-        return try store(result.audio, duration: duration, timings: timings, directory: directory)
+        // Once a paid response has arrived, finish its durable handoff even if the reader stops the chapter.
+        var backupFailed = false
+        if let creation {
+            do {
+                try await creation.enqueue(chunk: chunk, audio: result.audio, duration: duration, starts: timings.map(\.start))
+            } catch {
+                // Preserve the playable copy and any approved download before stopping further spend.
+                backupFailed = true
+            }
+        } else {
+            try Task.checkCancellation()
+        }
+        return try store(result.audio, duration: duration, timings: timings, directory: directory, backupFailed: backupFailed)
     }
 
-    fileprivate static func store(_ bytes: Data, duration: Double, timings: [Timing], directory: URL) throws -> Self {
+    fileprivate static func store(_ bytes: Data, duration: Double, timings: [Timing], directory: URL, backupFailed: Bool = false) throws -> Self {
         let url = directory.appending(path: UUID().uuidString)
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return Self(url: url, duration: duration, timings: timings, byteCount: bytes.count, digest: SHA256.hash(data: bytes))
+        return Self(url: url, duration: duration, timings: timings, byteCount: bytes.count, digest: SHA256.hash(data: bytes),
+                    backupFailed: backupFailed)
     }
 }
 
@@ -175,10 +190,10 @@ final class PremiumStoredClip: Sendable {
     }
 
     @concurrent static func prepare(_ bytes: Data, for chunk: PremiumChapterQuote.Chunk, quote: PremiumChapterQuote,
-                                    workspace: PremiumAudioWorkspace) async throws -> PremiumStoredClip {
+                                    workspace: PremiumAudioWorkspace, creation: PremiumArchive.Creation? = nil) async throws -> PremiumStoredClip {
         let directory = try await workspace.makeDirectory()
         do {
-            let clip = try await PremiumNarrationClip.prepare(bytes, for: chunk, in: directory)
+            let clip = try await PremiumNarrationClip.prepare(bytes, for: chunk, in: directory, creation: creation)
             let id = chunk.requestID(editionID: quote.editionID, language: quote.language, voice: quote.voice, model: quote.model)
             return PremiumStoredClip(requestID: id, editionID: quote.editionID, clip: clip)
         } catch {
@@ -203,6 +218,7 @@ final class PremiumGeneratedChapter: Sendable {
         approved: PremiumChapterQuote, edition: Edition, ledger: URL,
         workspace: PremiumAudioWorkspace = .shared, cache: PremiumSessionAudio? = nil,
         saving: PremiumDownloads.GenerationSave? = nil,
+        creation: PremiumArchive.Creation? = nil,
         checkAuthorization: @MainActor @Sendable () throws -> Void,
         startRequest: @MainActor @Sendable (PremiumChapterQuote.Chunk) throws -> Task<Data, Error>
     ) async throws -> PremiumGeneratedChapter {
@@ -222,7 +238,10 @@ final class PremiumGeneratedChapter: Sendable {
         }
         let files = try await PremiumRequestReservations.shared.submit(approved: approved, edition: edition, ledger: ledger,
                                                                        pinned: pinned, checkAuthorization: checkAuthorization,
-                                                                       checkStorage: checkStorage, didPrepare: didPrepare) { chunk in
+                                                                       checkStorage: checkStorage, didPrepare: { chunk, file in
+            try await didPrepare?(chunk, file)
+            if file.clip.backupFailed && pinned[file.requestID] == nil { throw PremiumArchiveError.storage }
+        }) { chunk in
             let request = try startRequest(chunk)
             return Task {
                 try await withTaskCancellationHandler {
@@ -232,8 +251,9 @@ final class PremiumGeneratedChapter: Sendable {
                         if request.isCancelled { throw CancellationError() }
                         throw error
                     }
-                    guard !request.isCancelled else { throw CancellationError() }
-                    let file = try await PremiumStoredClip.prepare(bytes, for: chunk, quote: approved, workspace: workspace)
+                    guard creation != nil || !request.isCancelled else { throw CancellationError() }
+                    let file = try await PremiumStoredClip.prepare(bytes, for: chunk, quote: approved, workspace: workspace,
+                                                                 creation: creation)
                     cache?.remember(file)
                     return file
                 } onCancel: {

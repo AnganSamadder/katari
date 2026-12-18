@@ -5,14 +5,16 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
+import { archiveOrigin } from "./archive";
 import { importBook, LocalError, needsDirector } from "./book";
 import { ChatGPTAuthError, ChatGPTSession } from "./chatgpt";
 import { approvalText, billingFor, describe, parseCommand, requireVoiceBalance, usage } from "./commands";
 import { measure } from "./estimate";
 import { connectDirector, listModels, PlanError } from "./inference";
-import { openLibrary, render } from "./render";
+import { openLibrary, render, savedSelection, updateBackups } from "./render";
 import { exclusive, privateDirectory } from "./storage";
 import { checkRoster } from "./voices";
 
@@ -50,11 +52,16 @@ async function openBrowser(url: URL) {
   if ((await result)[0] !== 0) throw new ChatGPTAuthError("Could not open ChatGPT in your browser.");
 }
 
-async function run() {
-  const args = process.argv.slice(2);
+export async function run(args: string[], root: string, prompt = answer) {
   if (!args.length || args[0] === "--help") return console.log(usage);
   const cmd = parseCommand(args);
   const directory = join(root, "account-" + cmd.profile);
+  if (cmd.action === "archive-list") return updateBackups(directory, cmd.action);
+  if (cmd.action === "archive-retry" || cmd.action === "archive-delete" || cmd.action === "archive-restore") {
+    await updateBackups(directory, cmd.action, cmd.path);
+    if (cmd.action === "archive-restore") return console.log("All completed clips in this local recording are available.");
+    return console.log(cmd.action === "archive-delete" ? "Backup deleted. Local audio kept." : "No pending backups remain.");
+  }
   const session = new ChatGPTSession(directory, root);
   const billing = () => billingFor(cmd.billing, session, () => key("OPENAI_API_KEY"));
   const models = async () => {
@@ -94,10 +101,21 @@ async function run() {
   }
   const book = await importBook(cmd.path!, cmd);
   const library = await openLibrary(directory, book);
+  if (cmd.action === "archive-saved") {
+    const saved = savedSelection(library);
+    if (!saved.count) return console.log("No unqueued recordings for this edition. Use archive-retry for pending backups.");
+    console.log(`This backs up all ${saved.count} previously saved clips of this EPUB edition without calling the AI providers.`);
+    console.log(`You and Katari’s operator can access the audio, title, language, cast IDs, timing and fingerprints at ${archiveOrigin()}.`);
+    console.log("Confirm you have permission to store this material. Backup gives no permission to share it with other readers.");
+    const phrase = `BACK UP ${saved.count} SAVED ${saved.count === 1 ? "CLIP" : "CLIPS"}`;
+    if (await prompt(`Type ${phrase} to proceed or press Return to cancel · `) !== phrase) return console.log("Cancelled.");
+    await saved.backUp();
+    return console.log("Saved recordings backed up.");
+  }
   if (cmd.action === "reconcile") {
     if (!library.pending) return console.log("No interrupted request for this work.");
     console.log(`An earlier ${library.pending} request may have counted. Check OpenAI and ElevenLabs usage before allowing a retry.`);
-    if (await answer("Type CHECKED to clear the hold without generating anything · ") !== "CHECKED") return;
+    if (await prompt("Type CHECKED to clear the hold without generating anything · ") !== "CHECKED") return;
     await library.reconcile();
     return console.log("Hold cleared. Run a new estimate before recording.");
   }
@@ -115,6 +133,7 @@ async function run() {
     await render(library, resolve(cmd.output!));
     return console.log("Saved your recording. No provider requests were needed.");
   }
+  const origin = cmd.action === "render" ? archiveOrigin() : undefined;
   const send = needsDirector(library.production) ? await connectDirector(await billing(), book.model) : undefined;
   if (send) console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
   else console.log("Directions are saved. No OpenAI access is needed.");
@@ -133,15 +152,19 @@ async function run() {
   console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
   console.log("Katari sends the title, excerpts and voice styles to OpenAI and spoken text with context to ElevenLabs.");
   console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");
+  console.log(`Katari backs up this entire selection, including reused clips and partial work, in Convex at ${origin}.`);
+  console.log("Katari’s operator can access the audio, title, book and passage hashes, language, timing, model and cast IDs.");
+  console.log("Approval includes this private backup. It does not authorize a transfer to another reader.");
   const approval = approvalText(quote, cmd.billing);
-  if (await answer(`Type ${approval} to proceed or press Return to cancel · `) !== approval)
+  if (await prompt(`Type ${approval} to proceed or press Return to cancel · `) !== approval)
     return console.log("Cancelled before submitting book text.");
   await privateDirectory(directory);
-  await render(library, resolve(cmd.output!), { send, voices, elevenKey }, n => console.log(`Saved part ${n} of ${quote.parts}`));
+  const onPending = (id: string) => console.log(`Backup ${id} pending. Run scripts/katari-voices archive-retry --profile ${cmd.profile} when connected.`);
+  await render(library, resolve(cmd.output!), { send, voices, elevenKey, onPending }, n => console.log(`Saved part ${n} of ${quote.parts}`));
   console.log("Recording saved. In Katari on iPhone, open the same EPUB and choose Premium voice → From Mac → Import recording.");
 }
 
-exclusive(root, run).catch(error => {
+if (process.argv[1] === fileURLToPath(import.meta.url)) exclusive(root, () => run(process.argv.slice(2), root)).catch(error => {
   let message = "Katari stopped. Check disk space, file access and provider usage before trying again.";
   if (error instanceof LocalError || error instanceof ChatGPTAuthError || error instanceof PlanError) message = error.message;
   if (error instanceof DirectorError || error instanceof SynthesisError) {

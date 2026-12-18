@@ -125,6 +125,12 @@ actor PremiumDownloads {
         return (verified, saved.identity == nil ? metadata : nil)
     }
 
+    func savedRequestIDs() -> Set<String> {
+        guard permitsPlayback,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
+        return Set(names.filter { $0.utf8.count == 64 })
+    }
+
     func verifiedSizes(for quote: PremiumChapterQuote, excluding sessionKeys: Set<String>) throws -> [String: Int] {
         guard sessionKeys.count < quote.chunks.count, permitsPlayback else { return [:] }
         var sizes: [String: Int] = [:]

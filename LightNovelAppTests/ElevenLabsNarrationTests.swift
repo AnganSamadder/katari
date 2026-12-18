@@ -165,6 +165,156 @@ final class ElevenLabsNarrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: clip.url), NarrationFixtureAudio.wave())
     }
 
+    func testArchivePreflightPrecedesSpendAndBackupRetriesNeverCallElevenLabs() async throws {
+        var edition = book()
+        edition.id = String(repeating: "d", count: 64)
+        edition.passages[0].spokenText = "Private chapter text"
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appending(path: "authorization.json")
+        let service = ArchiveFixture(.disabled)
+        let archive = PremiumArchive(service: service, root: root.appending(path: "outbox"))
+        let client = ElevenLabsNarration(fixtureProtocol: NarrationFixtureProtocol.self, archive: archive)
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Approved", model: .flash)
+        let connection = PremiumConnection(vault: FixturePremiumVault()) { _ in }
+        try await connection.connect("fixture-key")
+        try connection.setCloudTextAllowed(true)
+        var started = 0
+        func generate() async throws -> PremiumGeneratedChapter {
+            try await client.generate(approved: quote, edition: edition, connection: connection, ledger: ledger,
+                                      keyWithConsent: { "fixture-key" }, isOffline: { false },
+                                      didStart: { started += 1 }, checkSelection: {})
+        }
+        for mode in [ArchiveFixture.Mode.disabled, .wrongOwner] {
+            await service.setMode(mode)
+            do { _ = try await generate(); XCTFail("Generated without a verified private archive") }
+            catch PremiumArchiveError.unavailable {}
+            XCTAssertEqual(started, 0)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: ledger.path))
+        }
+        await service.setMode(.offline)
+        let chapter = try await generate()
+        XCTAssertEqual(chapter.clips.count, 1)
+        await archive.retry()
+        let queued = try await archive.queue().pendingCount
+        XCTAssertEqual(queued, 1)
+        let first = await service.uploads.first
+        let payload = try XCTUnwrap(first)
+        XCTAssertNil(payload.range(of: Data("fixture-key".utf8)))
+        XCTAssertNil(payload.range(of: Data("Private chapter text".utf8)))
+        XCTAssertEqual(try ArchiveFixture.split(payload).audio, NarrationFixtureAudio.wave())
+        let spent = try Data(contentsOf: ledger)
+        await service.setMode(.accepted)
+        await archive.retry()
+        let pending = try await archive.queue().pendingCount
+        XCTAssertEqual(pending, 0)
+        let restored = try await archive.restoreChapter(quote, edition: edition).clips
+        XCTAssertEqual(restored.map(\.requestID), quote.requestIDs)
+        let file = try XCTUnwrap(restored.first)
+        XCTAssertEqual(try Data(contentsOf: file.clip.url), NarrationFixtureAudio.wave())
+        let newSession = PremiumSessionAudio()
+        newSession.remember(file)
+        let estimate = try await newSession.estimate(edition: edition, position: 0, voice: "Approved", model: .flash,
+                                                     history: .init(attempts: Set(quote.requestIDs)))
+        XCTAssertTrue(estimate.missingIndices.isEmpty)
+        XCTAssertFalse(estimate.hasRecordedAttempt)
+        XCTAssertEqual(estimate.microdollars, 0)
+        let older = ArchiveFixture(.accepted)
+        let migration = PremiumArchive(service: older, root: root.appending(path: "migration"))
+        let files = try await newSession.verifiedClips(for: estimate)
+        // A different damaged envelope must not block this chapter's backup.
+        let foreign = try await migration.begin(quote: quote, edition: edition)
+        await older.setMode(.offline)
+        try await foreign.enqueue(chunk: quote.chunks[0], audio: Data([1, 2, 3, 4]), duration: 1, starts: [0])
+        await migration.retry()
+        let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root.appending(path: "migration"),
+                                                                          includingPropertiesForKeys: nil).first)
+        let damaged = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        try Data([0]).write(to: damaged)
+        let clean = ArchiveFixture(.accepted)
+        let fresh = PremiumArchive(service: clean, root: root.appending(path: "migration"))
+        let added = try await fresh.backUpSaved(estimate, edition: edition, files: files)
+        XCTAssertEqual(added, 1)
+        await fresh.retry()
+        let alreadySaved = try await fresh.backUpSaved(estimate, edition: edition, files: files)
+        XCTAssertEqual(alreadySaved, 0)
+        let savedUploads = await clean.uploads
+        XCTAssertEqual(savedUploads.count, 1)
+        XCTAssertEqual(try ArchiveFixture.split(XCTUnwrap(savedUploads.first)).audio, NarrationFixtureAudio.wave())
+        let other = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Other", model: .flash)
+        let unrelated = try await archive.restoreChapter(other, edition: edition).clips
+        XCTAssertTrue(unrelated.isEmpty)
+        for mode in [ArchiveFixture.Mode.wrongEdition, .corrupted] {
+            await service.setMode(mode)
+            do { _ = try await archive.restoreChapter(quote, edition: edition); XCTFail("Restored a mismatched clip") }
+            catch AudiobookServiceError.invalidResponse {}
+        }
+        XCTAssertEqual(started, 1)
+        XCTAssertEqual(try Data(contentsOf: ledger), spent)
+    }
+
+    func testInterruptedChapterBacksUpFinishedClipAndResumesWithOnlyNewAudio() async throws {
+        try await interruptedChapter(stopDuringFirstRequest: false)
+    }
+
+    func testStoppingAnApprovedRequestBacksItUpAndSkipsTheNextCharge() async throws {
+        try await interruptedChapter(stopDuringFirstRequest: true)
+    }
+
+    private func interruptedChapter(stopDuringFirstRequest: Bool) async throws {
+        var edition = book()
+        edition.id = String(repeating: "d", count: 64)
+        edition.passages[0].spokenText = String(repeating: "a", count: 1_201)
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appending(path: "authorization.json")
+        let service = ArchiveFixture(.accepted)
+        let archive = PremiumArchive(service: service, root: root.appending(path: "outbox"))
+        let client = ElevenLabsNarration(fixtureProtocol: NarrationFixtureProtocol.self, archive: archive)
+        let connection = PremiumConnection(vault: FixturePremiumVault()) { _ in }
+        try await connection.connect("fixture-key")
+        try connection.setCloudTextAllowed(true)
+        let quote = try await PremiumChapterQuote.estimate(edition: edition, position: 0, voice: "Approved", model: .flash)
+        var started = 0
+        let generation = PremiumGeneration()
+        do {
+            _ = try await client.generate(approved: quote, edition: edition, connection: connection, ledger: ledger,
+                                          keyWithConsent: { "fixture-key" }, isOffline: { !stopDuringFirstRequest && started == 1 },
+                                          didStart: {
+                                              started += 1
+                                              if stopDuringFirstRequest { generation.stop() }
+                                          }, checkSelection: { try generation.check() })
+            XCTFail("Expected interrupted generation")
+        } catch PremiumTransportError.offline where !stopDuringFirstRequest {
+        } catch is CancellationError where stopDuringFirstRequest {}
+        XCTAssertEqual(started, 1)
+        await archive.retry()
+        let finished = await service.uploads
+        XCTAssertEqual(finished.count, 1)
+        let first = try ArchiveFixture.split(XCTUnwrap(finished.first)).header
+        XCTAssertEqual(first["count"] as? Int, 2)
+        XCTAssertEqual(first["index"] as? Int, 0)
+        guard case let .available(_, history) = await PremiumLocalBudget.read(from: ledger) else {
+            return XCTFail("Expected saved spend")
+        }
+        XCTAssertEqual(history.attempts, [quote.requestIDs[0]])
+        let retry = try await connection.sessionAudio.estimate(edition: edition, position: 0, voice: "Approved",
+                                                               model: .flash, history: history)
+        XCTAssertEqual(retry.missingIndices, [1])
+        _ = try await client.generate(approved: retry, edition: edition, connection: connection, ledger: ledger,
+                                      keyWithConsent: { "fixture-key" }, isOffline: { false },
+                                      didStart: { started += 1 }, checkSelection: {})
+        await archive.retry()
+        let all = await service.uploads
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(started, 2)
+        let last = try ArchiveFixture.split(XCTUnwrap(all.last)).header
+        XCTAssertEqual(last["count"] as? Int, 1)
+        XCTAssertEqual(last["index"] as? Int, 0)
+        XCTAssertEqual(last["scalarOffset"] as? Int, 1_200)
+        XCTAssertNotEqual(first["creation"] as? String, last["creation"] as? String)
+    }
+
     func testWithdrawingConsentCancelsTheActiveTransferAndKeepsItsReservation() async throws {
         let book = book(), root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

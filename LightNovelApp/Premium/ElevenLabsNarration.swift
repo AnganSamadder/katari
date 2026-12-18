@@ -61,11 +61,15 @@ private final class NarrationResponse: NSObject, URLSessionDataDelegate, @unchec
 }
 
 struct ElevenLabsNarration {
+    private let archive: PremiumArchive?
     #if READER_QA
     private let fixtureProtocol: URLProtocol.Type
-    init(fixtureProtocol: URLProtocol.Type) { self.fixtureProtocol = fixtureProtocol }
+    init(fixtureProtocol: URLProtocol.Type, archive: PremiumArchive? = nil) {
+        self.fixtureProtocol = fixtureProtocol
+        self.archive = archive
+    }
     #else
-    private init() {}
+    private init(archive: PremiumArchive) { self.archive = archive }
 
     @MainActor static func generate(approved: PremiumChapterQuote, edition: Edition,
                                     saving: PremiumDownloads.GenerationSave? = nil,
@@ -73,6 +77,7 @@ struct ElevenLabsNarration {
                                     checkSelection: @escaping @MainActor @Sendable () throws -> Void) async throws -> PremiumGeneratedChapter {
         // The environment is disabled for test runners and synthetic launches in Release.
         guard let connection = PremiumEnvironment.connection else { throw PremiumConnectionError.unavailable }
+        guard let archive = PremiumEnvironment.archive else { throw PremiumArchiveError.unavailable }
         try checkSelection()
         guard connection.status == .connected, connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
         let revision = connection.authorizationRevision
@@ -86,7 +91,7 @@ struct ElevenLabsNarration {
         let first: Void? = await iterator.next()
         try Task.checkCancellation()
         guard first != nil, connection.authorizationRevision == revision else { throw PremiumConnectionError.unavailable }
-        return try await Self().generate(approved: approved, edition: edition, connection: connection,
+        return try await Self(archive: archive).generate(approved: approved, edition: edition, connection: connection,
                                          ledger: PremiumEnvironment.budgetURL, keyWithConsent: vault.authorizedNarrationKey,
                                          isOffline: { monitor.currentPath.status == .unsatisfied }, saving: saving, didStart: didStart, checkSelection: checkSelection)
     }
@@ -106,8 +111,9 @@ struct ElevenLabsNarration {
         let credentialRevision = connection.credentialRevision
         do {
             return try await connection.duringNarration { [self] in
+                let creation = try await archive?.begin(quote: approved, edition: edition)
                 return try await PremiumGeneratedChapter.generate(approved: approved, edition: edition, ledger: ledger,
-                                                              cache: connection.sessionAudio, saving: saving, checkAuthorization: {
+                                                              cache: connection.sessionAudio, saving: saving, creation: creation, checkAuthorization: {
                     try checkSelection()
                     guard connection.authorizationRevision == revision, connection.status == .connected,
                           connection.allowsCloudText else { throw PremiumConnectionError.unavailable }
@@ -162,10 +168,9 @@ struct ElevenLabsNarration {
         return Task {
             try await withTaskCancellationHandler {
                 var iterator = stream.makeAsyncIterator()
-                let response = try await iterator.next()
+                if let response = try await iterator.next() { return response }
                 try Task.checkCancellation()
-                guard let response else { throw PremiumTransportError.uncertain }
-                return response
+                throw PremiumTransportError.uncertain
             } onCancel: {
                 transport.cancel()
             }

@@ -14,6 +14,7 @@ export const selection = z.strictObject({
 });
 export const order = selection.extend({
   request: z.uuid(), token: digest, approved: z.literal(true), maxCredits: z.int().nonnegative(),
+  archiveConsent: z.literal("private-archive-v1").optional(),
   title: z.string().max(512).optional(), texts: z.array(z.string().min(1).max(3200)).max(30_000).optional(),
 });
 export type Selection = z.infer<typeof selection>;

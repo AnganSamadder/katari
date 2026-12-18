@@ -2,7 +2,7 @@
 
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
 import { digest, enabled, version, voicesFor } from "./config";
 import { directBook, directScene, DirectorError, type Cast } from "./director";
@@ -35,6 +35,7 @@ export const perform = internalAction({
         sha256: string; frames: number; starts: number[]; cuts: (number | null)[];
         hashes: string[]; contextual: boolean[]; providerId?: string; providerCost?: number; license?: Id<"books">;
         previousHash?: string; nextHash?: string; speakers?: string[][];
+        origin: Doc<"parts">["origin"];
       };
       if (scene.rest && scene.hashes) {
         // The importer preserves standalone scene breaks as EPUB anchors.
@@ -42,7 +43,8 @@ export const perform = internalAction({
         const starts = scene.hashes.map((_, i) => i * 12_000);
         const frames = scene.count * 12_000;
         bytes = wav(new Uint8Array(frames * 2));
-        clip = { sha256: "", frames, hashes: scene.hashes, contextual: starts.map(() => false), starts, cuts: starts };
+        clip = { sha256: "", frames, hashes: scene.hashes, contextual: starts.map(() => false), starts, cuts: starts,
+          origin: { kind: "pause" } };
       } else if (scene.source) {
         const { id, from } = scene.source;
         const source = await ctx.runQuery(internal.jobs.source, { ...ticket, part: id });
@@ -56,6 +58,7 @@ export const perform = internalAction({
           previousHash: p.hashes[from - 1] ?? p.previousHash, nextHash: p.hashes[end] ?? p.nextHash,
           speakers: p.speakers?.slice(from, end),
           license: source.license,
+          origin: { kind: "slice", part: p._id, sha256: p.sha256, offset: from },
           starts: slice(p.starts).map((x, i) => i ? x - startFrame : 0),
           cuts: slice(p.cuts).map(x => x === null ? null : x - startFrame),
         };
@@ -87,7 +90,9 @@ export const perform = internalAction({
           ...config, passages: texts, cast, previousText: previous, nextText: next,
         });
         cast = directed.cast;
-        await check();
+        if (!enabled() || !await ctx.runMutation(internal.jobs.dispatchSpeech, ticket)) {
+          throw new ConvexError("access_denied");
+        }
         dispatched = true;
         const rendered = await renderScene(
           process.env.ELEVENLABS_API_KEY!, directed.spans, book.language, previous, next,
@@ -97,6 +102,7 @@ export const perform = internalAction({
         bytes = wav(pcm);
         clip = {
           sha256: "", frames, hashes, starts: timings.map((t, i) => i ? t.startFrame : 0),
+          origin: { kind: "generated" },
           previousHash: scene.previousHash, nextHash: scene.nextHash,
           speakers: texts.map((_, i) => [...new Set(directed.spans.filter(s => s.passageIndex === i).map(s => s.roleId))]),
           cuts: timings.map(t => t.cutBefore),

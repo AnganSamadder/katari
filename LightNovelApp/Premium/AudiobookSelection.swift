@@ -45,11 +45,7 @@ struct AudiobookSelection: Sendable, Equatable {
             passages.append(Fingerprint(hash: Self.digest(text), count: count))
         }
 
-        // Only work metadata is normalized. Audio reuse requires byte-exact spoken text.
-        func normalized(_ value: String) -> String {
-            value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased().precomposedStringWithCanonicalMapping
-        }
-        work = Self.digest("katari-work-v1\n\(normalized(edition.title))\n\(normalized(edition.author))")
+        work = Self.workID(edition)
         self.range = range
         self.language = String(language.prefix(2))
         title = edition.title
@@ -60,12 +56,24 @@ struct AudiobookSelection: Sendable, Equatable {
         self.passages = passages
     }
 
+    // Only work metadata is normalized. Audio reuse requires byte-exact spoken text.
+    static func workID(_ edition: Edition) -> String {
+        func normalized(_ value: String) -> String {
+            value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased().precomposedStringWithCanonicalMapping
+        }
+        return digest("katari-work-v1\n\(normalized(edition.title))\n\(normalized(edition.author))")
+    }
+
     private static let hex = Array("0123456789abcdef".utf8)
 
-    private static func digest(_ value: String) -> String {
+    static func digest(_ value: String) -> String {
+        digest(Data(value.utf8))
+    }
+
+    static func digest(_ data: Data) -> String {
         var bytes = [UInt8]()
         bytes.reserveCapacity(64)
-        for byte in SHA256.hash(data: Data(value.utf8)) {
+        for byte in SHA256.hash(data: data) {
             bytes.append(hex[Int(byte >> 4)])
             bytes.append(hex[Int(byte & 15)])
         }

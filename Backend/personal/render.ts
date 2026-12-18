@@ -6,12 +6,13 @@ import {
   castSchema, directBook, directScene, DirectorError, voice,
   type DirectorTransport, type Voice,
 } from "../convex/director";
-import { plan, selection, type Candidate } from "../convex/planning";
+import { plan, type Candidate } from "../convex/planning";
 import { renderScene, SynthesisError, wav } from "../convex/synthesis";
 import { LocalError, needsDirector, prepareBook, sceneKey, sha, type Production, type Transcript } from "./book";
 import { checkDestination, clip, exportRecording, privateDirectory, readAudio, save, type Clip } from "./storage";
 import { PlanError } from "./inference";
 import { ChatGPTAuthError } from "./chatgpt";
+import { deleteBackup, flushBackup, listBackups, matches, openArchive, queueSaved, restoreBackup, startTake, takeSchema } from "./archive";
 
 // Only fingerprints, editorial decisions and verified audio persist. A stopped job
 // can resume without repeating its casting or completed speech requests.
@@ -19,9 +20,7 @@ const stateSchema = z.strictObject({
   version: z.literal(1),
   voices: z.array(voice).max(64).optional(),
   cast: castSchema.optional(),
-  takes: z.array(z.object({
-    work: selection.shape.work, editionID: selection.shape.work, offset: z.int().nonnegative(), clips: z.array(clip),
-  })),
+  takes: z.array(takeSchema),
   pending: z.enum(["casting", "direction", "speech"]).optional(),
   directed: z.object({
     key: z.string(),
@@ -43,6 +42,62 @@ async function readState(directory: string) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       throw new LocalError("Cannot verify the local recording index. Restore it before continuing.");
   }
+}
+
+function saveState(directory: string, state: State) {
+  return save(join(directory, "index.json"), JSON.stringify(state));
+}
+
+// Never infer upload permission from the existence of a recording. Only process
+// queue entries committed by an approved render under this exact identity.
+export async function updateBackups(profile: string, action: "archive-delete" | "archive-retry" | "archive-restore" | "archive-list", creation?: string) {
+  // The server can confirm previously committed clips even with uploads paused.
+  const archive = await openArchive(profile, action === "archive-list" ? "list" : "manage");
+  const pending = new Map<string, number>();
+  const root = join(profile, "recordings");
+  await privateDirectory(root);
+  const problems = new Set<string>();
+  for (const name of await readdir(root)) {
+    if (!/^[a-z]{2}-[a-f0-9]{64}$/.test(name)) continue;
+    const directory = join(root, name);
+    const state = await readState(directory).catch(() => {
+      console.log("Skipped unreadable recording index", name);
+      problems.add("Check the unreadable recording index before retrying.");
+    });
+    if (!state) continue;
+    const persist = () => saveState(directory, state);
+    for (const take of state.takes) {
+      if (!take.backup) continue;
+      if (!matches(archive, take)) {
+        if (take.backup.creation === creation) throw new LocalError("This backup has a different origin or owner. Restore the original URL and profile key.");
+        if (take.backup.pending.length) problems.add("Skipped backups for a different origin or owner. Restore the original URL and profile key.");
+        continue;
+      }
+      if (action === "archive-list") {
+        if (take.backup.pending.length) pending.set(take.backup.creation, take.backup.pending.length);
+      } else if (action === "archive-restore") {
+        if (take.backup.creation === creation) return restoreBackup(archive, take, directory);
+      } else if (action === "archive-delete") {
+        if (take.backup.creation !== creation) continue;
+        await deleteBackup(archive, creation, true);
+        delete take.backup;
+        return persist();
+      } else if (take.backup.pending.length) {
+        const id = take.backup.creation;
+        try {
+          if (await flushBackup(archive, take, directory, persist)) continue;
+          problems.add("Backups pending. Run archive-retry again when connected.");
+        } catch (error) {
+          problems.add(error instanceof LocalError ? error.message : "Could not save the local backup index.");
+        }
+        console.log("Check backup", id);
+      }
+    }
+  }
+  if (action === "archive-list") return listBackups(archive, pending);
+  if (action === "archive-delete") return deleteBackup(archive, creation, false);
+  if (action === "archive-restore") throw new LocalError("No matching index for this profile and private archive.");
+  if (action === "archive-retry" && problems.size) throw new LocalError([...problems].join(" "));
 }
 
 function availableTakes(state: State, book: Transcript) {
@@ -90,11 +145,11 @@ async function findLibrary(profile: string, book: Transcript): Promise<{ directo
 
 export async function openLibrary(profile: string, book: Transcript) {
   const { directory, state } = await findLibrary(profile, book);
-  const persist = () => save(join(directory, "index.json"), JSON.stringify(state));
+  const persist = () => saveState(directory, state);
   const { indexed, takes } = availableTakes(state, book);
   const production = prepareBook(book, takes, state.cast, state.directed);
   return {
-    directory, production, state, persist, indexed,
+    profile, directory, production, state, persist, indexed,
     get voices() { return state.cast ? state.voices : undefined; },
     get requiredVoices() { return state.cast?.roles.map(role => role.voiceId); },
     get pending() { return state.pending; },
@@ -106,7 +161,27 @@ export async function openLibrary(profile: string, book: Transcript) {
   };
 }
 type Library = Awaited<ReturnType<typeof openLibrary>>;
-type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string };
+
+export function savedSelection({ profile, production: { book }, state, persist, directory }: Library) {
+  const takes = state.takes.filter(t => !t.backup && t.editionID === book.editionID && t.clips.length);
+  return {
+    count: takes.reduce((total, t) => total + t.clips.length, 0),
+    async backUp() {
+      const archive = await openArchive(profile);
+      const voices = state.cast?.roles.map(({ roleId, voiceId }) => ({ roleId, voiceId })) ?? [];
+      for (const take of takes) {
+        for (const part of take.clips) await readAudio(directory, part);
+        queueSaved(archive, take, book, voices);
+      }
+      await persist();
+      for (const take of takes) {
+        if (!await flushBackup(archive, take, directory, persist))
+          throw new LocalError("Backups pending. Run archive-retry when connected.");
+      }
+    },
+  };
+}
+type Approved = { voices: Voice[]; send?: DirectorTransport; elevenKey: string; onPending?: (id: string) => void };
 type Script = Production["scenes"][number];
 
 async function reuse(library: Library, scene: Script): Promise<Clip> {
@@ -187,21 +262,30 @@ export async function render(library: Library, output: string, approved?: Approv
     throw new LocalError("An assigned voice is missing from the approved cast.");
   await privateDirectory(directory);
   if (approved) state.voices = approved.voices;
-  const take: Clip[] = [];
   // Check all reused files before spending anything on missing audio.
   const reusable = new Map<number, Clip>();
   for (const s of scenes) if (s.source) reusable.set(s.first, await reuse(library, s));
-  if (needsSpeech) state.takes.unshift({ work: book.work, editionID: book.editionID, offset: book.offset, clips: take });
-  for (const scene of scenes) {
+  const archive = needsSpeech ? await openArchive(library.profile) : undefined;
+  const take = archive && startTake(archive, library.production, state.takes);
+  const clips = take?.clips ?? [];
+  let connected = true;
+  for (const scene of scenes.slice(clips.length)) {
     try {
       const part = reusable.get(scene.first) ?? await createPart(library, scene, approved);
-      take.push(part);
-      if (needsSpeech) {
+      clips.push(part);
+      if (take?.backup && archive) {
         delete state.pending;
         if (!scene.source && !scene.rest) delete state.directed;
+        // Commit the clip and its queue entry together before the first upload attempt.
+        const voices = state.cast?.roles.map(({ roleId, voiceId }) => ({ roleId, voiceId })) ?? [];
+        take.backup.pending.push({ index: clips.length - 1, first: book.offset + scene.first, voices });
         await persist();
+        if (connected && !await flushBackup(archive, take, directory, persist)) {
+          connected = false;
+          approved?.onPending?.(take.backup.creation);
+        }
       }
-      progress?.(take.length);
+      progress?.(clips.length);
     } catch (error) {
       if ((error instanceof DirectorError && error.code === "rejected") ||
           error instanceof ChatGPTAuthError || (error instanceof PlanError && error.rejected) ||
@@ -213,5 +297,5 @@ export async function render(library: Library, output: string, approved?: Approv
     }
   }
   if (!state.cast || !state.voices) throw new LocalError("Cannot export without a cast.");
-  await exportRecording(directory, output, book, take, state.cast, state.voices);
+  await exportRecording(directory, output, book, clips, state.cast, state.voices);
 }

@@ -1,14 +1,19 @@
 // @vitest-environment node
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import schema from "../convex/schema";
 import type { DirectorRequest } from "../convex/director";
 import { needsDirector, readTranscript, sha } from "../personal/book";
 import { openLibrary, render } from "../personal/render";
 import { measure } from "../personal/estimate";
 import { exclusive } from "../personal/storage";
-import { connectDirector } from "../personal/inference";
+import * as inference from "../personal/inference";
+import * as roster from "../personal/voices";
+import * as books from "../personal/book";
+import { run } from "../personal/cli";
 
 const voices = [{ voiceId: "n", language: "en", style: "Warm and low" }, { voiceId: "a", language: "en", style: "Upbeat" }];
 const cast = { roles: [
@@ -45,6 +50,25 @@ function wave(order: { inputs: { text: string; voice_id: string }[] }) {
     alignment: { characters, character_start_times_seconds: starts, character_end_times_seconds: ends } });
 }
 const synth = vi.fn<typeof fetch>(async (_url, init) => wave(JSON.parse(String(init?.body))));
+const origin = "https://example.test";
+function decode(init?: RequestInit) {
+  const data = Buffer.from(init!.body as Uint8Array);
+  const end = 4 + data.readUInt32LE();
+  return { header: JSON.parse(data.subarray(4, end).toString()), audio: data.subarray(end) };
+}
+const upload = vi.fn<typeof fetch>(async (_, init) => {
+  const { creation, index, sha256 } = decode(init).header;
+  return Response.json({ archived: true, creation, index, sha256 });
+});
+function withArchive(provider: typeof fetch): typeof fetch {
+  return async (url, init) => {
+    if (!String(url).startsWith(origin + "/")) return provider(url, init);
+    if (String(url) === origin + "/v1/audiobooks/archiveStatus") return Response.json({
+      owner: sha(new Headers(init?.headers).get("X-Katari-Key")!), enabled: true,
+    });
+    return upload(url, init);
+  };
+}
 let dir: string;
 let output: string;
 function book(texts = ["A paper boat moved.", "“Hello!”", "She waved."], chapters = [0]) {
@@ -55,12 +79,312 @@ const options = { voices, send, elevenKey: "private-voice-key" };
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "katari-test-"));
   output = join(dir, "Demo.katariaudio");
-  vi.stubGlobal("fetch", synth);
+  vi.stubEnv("KATARI_AUDIOBOOK_URL", origin);
+  vi.stubGlobal("fetch", withArchive(synth));
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
   await rm(dir, { recursive: true, force: true });
+});
+
+it("resumes a committed Mac upload through Convex HTTP after losing the first receipt", async () => {
+  const backend = convexTest(schema, import.meta.glob("../convex/**/*.{ts,js}"));
+  vi.stubEnv("KATARI_ARCHIVE_DAILY_BYTES", "10000000");
+  let loseReceipt = true;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (!String(url).startsWith(origin + "/")) return synth(url, init);
+    const path = new URL(url).pathname;
+    const response = await backend.fetch(path, init);
+    if (loseReceipt && path.endsWith("/archive") && response.ok) {
+      loseReceipt = false;
+      throw new Error("lost receipt");
+    }
+    return response;
+  });
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(books, "importBook").mockResolvedValue(book(["One.", "☆", "End of the tale."]));
+  vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 500, balance: "500", tier: "free" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  await run(["render", "test.epub", "--output", output], dir, async () => "RECORD AND BACK UP CHATGPT gpt-6.3-astra 3-5");
+  const rows = () => backend.run(ctx => ctx.db.query("recordings").collect());
+  expect(await rows()).toMatchObject([{ source: "mac", saved: 1, count: 3 }]);
+  vi.stubEnv("KATARI_ARCHIVE_DAILY_BYTES", "0");
+  await expect(run(["archive-retry"], dir)).rejects.toThrow(/Backups pending/);
+  const root = join(dir, "account-personal", "recordings");
+  const directory = join(root, (await readdir(root))[0]);
+  const index = JSON.parse(await readFile(join(directory, "index.json"), "utf8"));
+  expect(index.takes[0].backup.pending).toHaveLength(2);
+  vi.stubEnv("KATARI_ARCHIVE_DAILY_BYTES", "10000000");
+  await run(["archive-retry"], dir);
+  const saved = await rows();
+  expect(saved).toMatchObject([{ saved: 3, count: 3 }]);
+  const parts = await backend.run(ctx => ctx.db.query("recordingParts").collect());
+  expect(parts.map(p => p.first)).toEqual([2, 3, 4]);
+  expect(parts.map(p => p.sha256)).toEqual((await manifest()).parts.map((p: { sha256: string }) => p.sha256));
+  expect(synth).toHaveBeenCalledTimes(2);
+  vi.stubEnv("KATARI_ARCHIVE_DAILY_BYTES", "0");
+  log.mockClear();
+  await run(["archive-list", "--profile", "other"], dir);
+  expect(log.mock.calls.flat().join("\n")).toContain("No private backups");
+  expect(log.mock.calls.flat().join("\n")).not.toContain(saved[0].creation);
+  await run(["archive-list"], dir);
+  expect(log.mock.calls.flat().join("\n")).toContain(saved[0].creation);
+  const file = join(directory, parts[0].sha256 + ".wav");
+  const original = await readFile(file);
+  await rm(file);
+  const restore = ["archive-restore", saved[0].creation];
+  await expect(run([...restore, "--profile", "other"], dir)).rejects.toThrow(/index/);
+  await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+  await run(restore, dir);
+  expect(await readFile(file)).toEqual(original);
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
+  await writeFile(file, "unrelated");
+  const gap = join(directory, parts[1].sha256 + ".wav");
+  const last = join(directory, parts[2].sha256 + ".wav");
+  const expected = await readFile(last);
+  await rm(gap);
+  await rm(last);
+  await backend.run(async ctx => {
+    await ctx.storage.delete(parts[1].file);
+    await ctx.db.delete(parts[1]._id);
+  });
+  await expect(run(restore, dir)).rejects.toThrow(/damaged.*missing/i);
+  expect(await readFile(file, "utf8")).toBe("unrelated");
+  await expect(stat(gap)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(last)).toEqual(expected);
+  expect(synth).toHaveBeenCalledTimes(2);
+});
+
+it("discloses the archive before CLI approval and retries an interrupted backup without new provider access", async () => {
+  const source = book(["First.", "Last."], [0, 1]);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const imported = vi.spyOn(books, "importBook").mockResolvedValue(source);
+  vi.spyOn(inference, "connectDirector").mockResolvedValue(send);
+  vi.spyOn(roster, "checkRoster").mockResolvedValue({ voices, remaining: 500, balance: "500", tier: "free" });
+  vi.stubEnv("ELEVENLABS_API_KEY", "private-voice-key");
+  const args = ["render", "private.epub", "--output", output];
+  const client = vi.fn(withArchive(synth));
+  vi.stubGlobal("fetch", client);
+  await run(["estimate", "private.epub"], dir);
+  await run(args, dir, async () => {
+    const disclosure = log.mock.calls.flat().join("\n");
+    expect(disclosure).toContain(origin);
+    expect(disclosure).toMatch(/operator.*access/i);
+    expect(disclosure).toMatch(/reused/i);
+    return "";
+  });
+  expect(client).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  upload.mockRejectedValueOnce(new Error("lost acknowledgment"));
+  await run(args, dir, async () => "RECORD AND BACK UP CHATGPT gpt-6.3-astra 3-4");
+  expect(log.mock.calls.flat().join("\n")).toContain("archive-retry");
+  expect((await manifest()).parts).toHaveLength(2);
+  expect(upload).toHaveBeenCalledTimes(1);
+  const original = upload.mock.calls[0][1]!;
+  const { creation, sha256 } = decode(original).header;
+  client.mockClear();
+  await run([...args.slice(0, -1), output + ".katariaudio"], dir);
+  expect(client).not.toHaveBeenCalled();
+  imported.mockClear();
+  const retry = () => run(["archive-retry"], dir);
+  upload.mockResolvedValueOnce(Response.json({ archived: true, creation, sha256, index: 1 }));
+  await expect(retry()).rejects.toThrow(/pending/i);
+  await retry();
+  await retry();
+  expect(upload).toHaveBeenCalledTimes(4);
+  expect(upload.mock.calls[2][1]?.body).toEqual(original.body);
+  expect(upload.mock.calls[2][1]?.headers).toEqual(original.headers);
+  expect(decode(upload.mock.calls[3][1]).header).toMatchObject({ creation, index: 1, first: 3 });
+  expect(imported).not.toHaveBeenCalled();
+  expect(synth).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("a bad index and a missing clip do not prevent other saved clips from reaching the archive", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  const first = await openLibrary(profile, { ...book(["Short.", "A different duration."], [0, 1]), work: "1".repeat(64) });
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(first, output, options);
+  const second = await openLibrary(profile, { ...book(["Elsewhere."]), work: "2".repeat(64) });
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(second, output + ".katariaudio", options);
+  const [one, two] = [first, second].map(lib => lib.state.takes[0]);
+  const missing = join(first.directory, one.clips[0].sha256 + ".wav");
+  const bytes = await readFile(missing);
+  await rm(missing);
+  const damaged = join(profile, "recordings", "en-" + "0".repeat(64));
+  await mkdir(damaged);
+  await writeFile(join(damaged, "index.json"), "{");
+  upload.mockClear();
+  synth.mockClear();
+  send.mockClear();
+  const retry = () => run(["archive-retry"], dir);
+  await expect(retry()).rejects.toThrow(/index/);
+  const recovered = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(recovered).toEqual(expect.arrayContaining([
+    expect.objectContaining({ creation: one.backup!.creation, index: 1, sha256: one.clips[1].sha256 }),
+    expect.objectContaining({ creation: two.backup!.creation, index: 0 }),
+  ]));
+  expect(recovered).toHaveLength(2);
+  await run(["archive-restore", two.backup!.creation], dir);
+  await rm(damaged, { recursive: true });
+  await writeFile(missing, bytes);
+  await retry();
+  expect(upload).toHaveBeenCalledTimes(3);
+  expect(decode(upload.mock.calls[2][1]).header).toMatchObject({ creation: one.backup!.creation, index: 0 });
+  expect(synth).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("only an explicit approval backs up existing takes from the selected Mac edition", async () => {
+  const original = book(["First.", "Last."], [0, 1]);
+  vi.spyOn(books, "importBook").mockResolvedValue(original);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const library = await openLibrary(join(dir, "account-personal"), original);
+  await render(library, output, options);
+  const [take] = library.state.takes;
+  delete take.backup; // Previous Mac index format, without consent or model information.
+  library.state.takes.push({ ...take, editionID: sha("a different edition") });
+  await library.persist();
+  upload.mockClear();
+  synth.mockClear();
+  send.mockClear();
+  const args = ["archive-saved", "test.epub"];
+  await run(args, dir, async () => "");
+  expect(upload).not.toHaveBeenCalled();
+  const approval = vi.fn(async () => {
+    expect(log.mock.calls.flat().join("\n")).toContain("Katari’s operator");
+    return "BACK UP 2 SAVED CLIPS";
+  });
+  await run(args, dir, approval);
+  await run(args, dir, approval);
+  expect(approval).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledTimes(2);
+  const [a, b] = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(a).toMatchObject({ edition: original.editionID, index: 0, first: 2, count: 2, model: "unknown" });
+  expect(a.voices).toContainEqual({ roleId: "narrator", voiceId: "n" });
+  expect(b).toMatchObject({ creation: a.creation, index: 1, first: 3 });
+  expect(synth).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("lists a profile’s paginated backups and deletes just its selected backup, keeping local audio", async () => {
+  vi.spyOn(books, "importBook").mockRejectedValue(new Error("no EPUB"));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  upload.mockRejectedValueOnce(new Error("lost acknowledgment"));
+  await render(await openLibrary(profile, book()), output, options);
+  const { creation } = decode(upload.mock.calls[0][1]).header;
+  const item = { creation, source: "mac", title: "Demo", count: 1, saved: 1, updated: 100 };
+  upload.mockResolvedValueOnce(Response.json({ items: [], next: "next-page" }))
+    .mockResolvedValueOnce(Response.json({ items: [item], next: null }))
+    .mockResolvedValueOnce(Response.json({}));
+  await run(["archive-list"], dir);
+  expect(log.mock.calls.flat().join("\n")).toContain(creation);
+  await run(["archive-delete", creation], dir);
+  await run(["archive-retry"], dir);
+  expect(upload.mock.calls.slice(1).map(([url, init]) => [String(url).split("/").at(-1), JSON.parse(String(init?.body))]))
+    .toEqual([["archiveList", { cursor: null }], ["archiveList", { cursor: "next-page" }], ["archiveDelete", { creation }]]);
+  await render(await openLibrary(profile, book()), output + ".katariaudio");
+  expect(await readFile(output + ".katariaudio")).toEqual(await readFile(output));
+});
+
+it("lists locally queued takes even offline and never claims an unknown backup was deleted", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  upload.mockRejectedValueOnce(new Error("offline"));
+  await render(await openLibrary(profile, book()), output, options);
+  const { creation } = decode(upload.mock.calls[0][1]).header;
+  log.mockClear();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  await expect(run(["archive-list"], dir)).rejects.toThrow(/private archive/);
+  expect(log.mock.calls.flat()).toContain(creation);
+  vi.stubGlobal("fetch", withArchive(synth));
+  upload.mockResolvedValueOnce(Response.json({ items: [], next: null }));
+  await expect(run(["archive-delete", "8aee2d96-17fe-4ee9-a08e-5135a0098f09"], dir)).rejects.toThrow(/No matching/);
+  expect(upload.mock.calls.every(([url]) => !String(url).endsWith("archiveDelete"))).toBe(true);
+  upload.mockResolvedValueOnce(Response.json({}));
+  await run(["archive-delete", creation], dir);
+  await run(["archive-retry"], dir);
+  expect(upload).toHaveBeenCalledTimes(3);
+});
+
+it("confirms a remote-only backup under the current profile before deleting it", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const creation = "673e9237-730d-4455-9673-442e1776ad8d";
+  const item = { creation, source: "mac", title: "Earlier book", count: 1, saved: 1 };
+  upload.mockResolvedValueOnce(Response.json({ items: [], next: "next" }))
+    .mockResolvedValueOnce(Response.json({ items: [item], next: null }))
+    .mockResolvedValueOnce(Response.json({}));
+  await run(["archive-delete", creation], dir);
+  expect(upload.mock.calls.map(([url]) => String(url).split("/").at(-1))).toEqual(["archiveList", "archiveList", "archiveDelete"]);
+});
+
+it("keeps keys and pending clips private to their profile, owner and original HTTPS origin", async () => {
+  vi.spyOn(books, "importBook").mockRejectedValue(new Error("no EPUB"));
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const profile = join(dir, "account-personal");
+  upload.mockRejectedValueOnce(new Error("offline"));
+  const library = await openLibrary(profile, book());
+  await render(library, output, options);
+  const key = new Headers(upload.mock.calls[0][1]?.headers).get("X-Katari-Key")!;
+  const keyFile = join(profile, (await readdir(profile)).find(file => file.endsWith(".key"))!);
+  const index = join(library.directory, "index.json");
+  for (const file of [keyFile, index]) expect((await stat(file)).mode & 0o077).toBe(0);
+  const state = await readFile(index, "utf8");
+  for (const secret of [key, options.elevenKey, ...book().texts]) expect(state).not.toContain(secret);
+  const identities = new Set([key]);
+  const remove = () => run(["archive-delete", decode(upload.mock.calls[0][1]).header.creation], dir);
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+    if (!String(url).endsWith("/archiveStatus")) return upload(url, init);
+    const id = new Headers(init?.headers).get("X-Katari-Key")!;
+    identities.add(id);
+    return Response.json({ owner: sha(id), enabled: true });
+  }));
+  const retry = () => run(["archive-retry"], dir);
+  await run(["archive-retry", "--profile", "work"], dir);
+  vi.stubEnv("KATARI_AUDIOBOOK_URL", "https://other.example.test");
+  await expect(retry()).rejects.toThrow(/different origin or owner/);
+  await expect(remove()).rejects.toThrow(/different origin or owner/);
+  vi.stubEnv("KATARI_AUDIOBOOK_URL", origin);
+  await chmod(keyFile, 0o644);
+  await expect(retry()).rejects.toThrow(/owner-only/);
+  await chmod(keyFile, 0o600);
+  await writeFile(keyFile, sha("new key"));
+  await expect(retry()).rejects.toThrow(/different origin or owner/);
+  await expect(remove()).rejects.toThrow(/different origin or owner/);
+  expect(identities.size).toBe(4);
+  expect(upload).toHaveBeenCalledTimes(1);
+  await writeFile(keyFile, key);
+  upload.mockResolvedValueOnce(Response.json({ error: "archive_deleted" }, { status: 409 }));
+  await expect(retry()).rejects.toThrow(/deleted/);
+  await retry();
+  expect(upload).toHaveBeenCalledTimes(2);
+});
+
+it("requires a configured HTTPS private archive, matching owner and enabled deployment before paid work", async () => {
+  const library = await openLibrary(dir, book());
+  for (const origin of [undefined, "http://example.test", "https://name@example.test", "https://example.test/other"]) {
+    vi.stubEnv("KATARI_AUDIOBOOK_URL", origin);
+    await expect(render(library, output, options)).rejects.toThrow(/KATARI_AUDIOBOOK_URL/);
+  }
+  vi.stubEnv("KATARI_AUDIOBOOK_URL", "https://example.test");
+  const status = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ owner: sha("other"), enabled: true }))
+    .mockImplementationOnce(async (_, init) => Response.json({
+      owner: sha(new Headers(init?.headers).get("X-Katari-Key")!), enabled: false,
+    }))
+    .mockRejectedValueOnce(new Error("private diagnostics"));
+  vi.stubGlobal("fetch", status);
+  for (let i = 0; i < 3; i++) await expect(render(library, output, options)).rejects.toThrow(/private archive/i);
+  expect(status).toHaveBeenCalledTimes(3);
+  expect(send).not.toHaveBeenCalled();
+  expect(synth).not.toHaveBeenCalled();
 });
 
 async function manifest(file = output) {
@@ -92,13 +416,32 @@ it("writes a private, aligned cast recording and can export it again without eit
     passageHashes: book().passages.map(p => p.hash),
     cast: [{ id: "narrator", name: "Narrator", voice: "Warm and low" }, { id: "visitor", name: "Aya", voice: "Upbeat" }] });
   expect(header.parts[0].starts).toEqual([0, 6960, 11280]);
+  expect(upload).toHaveBeenCalledTimes(1);
+  const [url, request] = upload.mock.calls[0];
+  expect(url).toBe(origin + "/v1/audiobooks/archive");
+  expect(request).toMatchObject({ method: "POST", redirect: "error" });
+  const headers = new Headers(request?.headers);
+  expect(headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(headers.get("X-Katari-Key")).toMatch(/^[a-f0-9]{64}$/);
+  expect(headers.has("xi-api-key")).toBe(false);
+  const archived = decode(request);
+  expect(archived.header).toEqual({
+    consent: "private-archive-v1", source: "mac", creation: expect.stringMatching(/^[a-f0-9-]{36}$/), index: 0, count: 1,
+    work: book().work, edition: book().editionID, language: "en", title: "Demo", model: book().model,
+    first: 2, scalarOffset: 0, hashes: header.passageHashes, starts: [0, 0.29, 0.47], duration: header.parts[0].frames / 24000,
+    voices: [{ roleId: "narrator", voiceId: "n" }, { roleId: "visitor", voiceId: "a" }], sha256: header.parts[0].sha256,
+  });
+  expect(sha(archived.audio)).toBe(header.parts[0].sha256);
+  expect(archived.audio.subarray(0, 4).toString()).toBe("RIFF");
   expect((await stat(output)).mode & 0o077).toBe(0);
   const next = await openLibrary(dir, book());
   expect((await measure(next.production, next.voices)).directorCalls).toBe(0);
+  vi.stubEnv("KATARI_AUDIOBOOK_URL", undefined);
   await render(next, output + ".katariaudio");
   expect(await readFile(output + ".katariaudio")).toEqual(await readFile(output));
   expect(synth).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledTimes(2);
+  expect(upload).toHaveBeenCalledTimes(1);
 });
 
 it("charges only for the inserted line and preserves the actor and quiet edits in a revised EPUB", async () => {
@@ -114,6 +457,10 @@ it("charges only for the inserted line and preserves the actor and quiet edits i
   expect(synth).toHaveBeenCalledTimes(2);
   expect(JSON.parse(String(synth.mock.calls[1][1]?.body)).inputs).toEqual([{ text: "“Late?”", voice_id: "a" }]);
   expect((await manifest(second)).parts.map((p: {first:number}) => p.first)).toEqual([0,2,3]);
+  const parts = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(parts.slice(1).map(p => [p.first, p.count])).toEqual([[2,3], [4,3], [5,3]]);
+  expect(parts[1].creation).not.toBe(parts[0].creation);
+  expect(new Set(parts.slice(1).map(p => p.creation)).size).toBe(1);
 });
 
 it("synthesizes no ornamental separators, and preserves all anchors and chapter boundaries", async () => {
@@ -156,6 +503,9 @@ it("resumes the right occurrence of identical chapters and uses the saved direct
   const first = await openLibrary(dir, { ...book(["“Yes.”"]), editionID: source.editionID });
   expect(first.production.reused).toBe(1);
   await render(second, output, { voices, elevenKey: options.elevenKey });
+  const parts = upload.mock.calls.map(([, init]) => decode(init).header);
+  expect(parts.map(p => [p.index, p.count, p.first])).toEqual([[0, 2, 2], [1, 2, 3]]);
+  expect(parts[1].creation).toBe(parts[0].creation);
   expect(send).toHaveBeenCalledTimes(3);
   expect(synth).toHaveBeenCalledTimes(3);
 });
@@ -228,9 +578,9 @@ it("can resume a clearly refused ChatGPT plan request without charging an API ke
   const models = Response.json({ models: [{ slug: "gpt-6.3-astra", display_name: "Astra", visibility: "list" }] });
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(models)
     .mockResolvedValueOnce(Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded" } }, { status: 429 }));
-  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("fetch", withArchive(fetcher));
   const plan = { accessToken: async () => "plan" };
-  const direct = await connectDirector({ plan }, "gpt-6.3-astra");
+  const direct = await inference.connectDirector({ plan }, "gpt-6.3-astra");
   await expect(render(await openLibrary(dir, book()), output, { ...options, send: direct })).rejects.toThrow(/paused/);
   expect((await openLibrary(dir, book())).pending).toBeUndefined();
   expect(fetcher).toHaveBeenCalledTimes(2);

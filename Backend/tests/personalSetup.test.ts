@@ -154,3 +154,15 @@ it("normalizes local profile names on a case-insensitive Mac and refuses contrad
   expect(parseCommand(["status", "--profile", "My-Name"]).profile).toBe("my-name");
   expect(() => parseCommand(["check", "file.epub", "--billing", "chatgpt", "--billing", "api"])).toThrow();
 });
+
+it("accepts only scoped archive commands with a single creation UUID for deletion", () => {
+  const id = "635c53f4-bd15-45ea-93c3-a7badc4afc70";
+  expect(parseCommand(["archive-delete", id, "--profile", "Work"])).toMatchObject({ path: id, profile: "work" });
+  for (const action of ["archive-retry", "archive-list"]) {
+    expect(parseCommand([action]).action).toBe(action);
+    expect(() => parseCommand([action, id])).toThrow();
+  }
+  for (const args of [["archive-delete"], ["archive-delete", "all"], ["archive-transfer", id],
+    ["archive-list", "--billing", "api"], ["archive-retry", "--scope", "book"]])
+    expect(() => parseCommand(args)).toThrow();
+});

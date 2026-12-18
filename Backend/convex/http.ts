@@ -4,8 +4,9 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { digest, enabled, version, voicesFor } from "./config";
+import { catalogTransfersEnabled, digest, enabled, version, voicesFor } from "./config";
 import { landmarks, related } from "./editions";
+import { uploadLimit } from "./localArchive";
 import { order, Planner, scripts, selection, validateSelection, type Order, type Selection } from "./planning";
 
 const http = httpRouter();
@@ -13,6 +14,7 @@ const prefix = "/v1/audiobooks/";
 const limit = 4 * 1024 * 1024;
 const objectID = z.string().regex(/^[0-9a-zA-Z_-]{1,128}$/);
 const job = z.strictObject({ id: objectID });
+const backup = z.strictObject({ creation: z.uuidv4().lowercase() });
 const headers = { "Cache-Control": "private, no-store" };
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -40,6 +42,7 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
     if (value) planner.include(value);
   }
   for (const access of ["personal", "global", "entitled"] as const) {
+    if (access !== "personal" && !catalogTransfersEnabled()) break;
     let cursor: string | null = null;
     while (!planner.full) {
       const args = { owner, work, language, cursor };
@@ -127,12 +130,47 @@ async function start(ctx: ActionCtx, owner: string, input: Order) {
   }
   return await ctx.runMutation(internal.jobs.enqueue, {
     owner, request, token, work, language, model, total: quote.total, credits, latest, config,
+    // Earlier clients approved casting with a title but did not disclose keeping it.
+    title: verified.archiveConsent ? verified.title : undefined, archiveConsent: verified.archiveConsent,
+    selection: await digest(JSON.stringify(["katari-selection-v1", language, input.chapters, input.passages.map(p => p.hash)])),
     narrator: result.narrator, parent: result.parent, cast: result.cast, pages, landmarks: keys, related: alternatives,
   });
 }
 
 async function handle(ctx: ActionCtx, route: string, owner: string, body: unknown) {
   switch (route) {
+    case "archiveStatus":
+      parse(z.strictObject({}), body);
+      return await ctx.runQuery(internal.localArchive.status, { owner });
+    case "archiveList": {
+      const { cursor } = parse(z.strictObject({ cursor: z.string().max(4096).nullable() }), body);
+      return await ctx.runQuery(internal.localArchive.mine, { owner, cursor });
+    }
+    case "archiveHistory": {
+      const chapter = parse(z.strictObject({
+        edition: selection.shape.work, model: z.enum(["eleven_flash_v2_5", "eleven_multilingual_v2"]),
+        voice: z.string().regex(/^[a-zA-Z0-9]{1,64}$/), first: z.int().nonnegative(), end: z.int().positive(),
+      }).refine(x => x.end > x.first && x.end - x.first <= 14_400), body);
+      return await ctx.runQuery(internal.localArchive.history, { owner, ...chapter });
+    }
+    case "archiveMatch": {
+      const { requests } = parse(z.strictObject({ requests: z.array(selection.shape.work).min(1).max(12) }), body);
+      return await ctx.runQuery(internal.localArchive.match, { owner, requests });
+    }
+    case "archiveAudio": {
+      const input = parse(backup.extend({ index: z.int().min(0).max(2999) }), body);
+      const { file, source } = await ctx.runQuery(internal.localArchive.audio, { owner, ...input });
+      const blob = await ctx.storage.get(file);
+      if (!blob) throw new ConvexError("not_ready");
+      return new Response(blob, { headers: {
+        ...headers, "Content-Type": source === "mac" ? "audio/wav" : "audio/mpeg", "X-Content-Type-Options": "nosniff",
+      } });
+    }
+    case "archiveDelete": {
+      const { creation } = parse(backup, body);
+      await ctx.runMutation(internal.localArchive.remove, { owner, creation });
+      return {};
+    }
     case "account":
       parse(z.strictObject({}), body);
       return await ctx.runQuery(internal.credits.account, { owner });
@@ -193,6 +231,7 @@ async function handle(ctx: ActionCtx, route: string, owner: string, body: unknow
 }
 
 const codes = new Set([
+  "archive_conflict", "archive_deleted",
   "access_denied", "insufficient_credits", "invalid_input", "stale", "not_ready", "busy", "too_large",
   "disabled", "invalid_transaction", "wrong_account", "store_unavailable", "invalid_vote", "rate_limited", "no_speech",
 ]);
@@ -203,20 +242,29 @@ http.route({
       const route = new URL(request.url).pathname.slice(prefix.length);
       const key = request.headers.get("X-Katari-Key");
       if (route !== "notifications" && !/^[a-f0-9]{64}$/.test(key ?? "")) throw new ConvexError("access_denied");
-      if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+      const uploading = route === "archive";
+      const type = uploading ? "application/octet-stream" : "application/json";
+      if (request.headers.get("Content-Type")?.split(";")[0].trim() !== type) {
         throw new ConvexError("invalid_input");
       }
-      if (Number(request.headers.get("Content-Length")) > limit) throw new ConvexError("too_large");
+      const maximum = uploading ? uploadLimit : limit;
+      if (Number(request.headers.get("Content-Length")) > maximum) throw new ConvexError("too_large");
       const bytes = await request.arrayBuffer();
-      if (bytes.byteLength > limit) throw new ConvexError("too_large");
+      if (bytes.byteLength > maximum) throw new ConvexError("too_large");
+      const owner = await digest(key ?? "");
+      if (uploading) {
+        const receipt = await ctx.runMutation(internal.localArchive.store, { owner, packet: bytes });
+        return Response.json(receipt, { headers });
+      }
       let body;
       try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
       catch { throw new ConvexError("invalid_input"); }
-      const result = await handle(ctx, route, await digest(key ?? ""), body);
+      const result = await handle(ctx, route, owner, body);
       return result instanceof Response ? result : Response.json(result, { headers });
     } catch (error) {
       const code = error instanceof ConvexError && codes.has(error.data) ? error.data : "unavailable";
       const status = code === "access_denied" ? 403 : code === "too_large" ? 413 :
+        code === "archive_conflict" || code === "archive_deleted" ? 409 :
         code === "unavailable" || code === "store_unavailable" ? 503 : 400;
       return Response.json({ error: code }, { status, headers });
     }

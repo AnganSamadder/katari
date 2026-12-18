@@ -9,6 +9,7 @@
  */
 
 import type * as apple from "../apple.js";
+import type * as archive from "../archive.js";
 import type * as catalog from "../catalog.js";
 import type * as config from "../config.js";
 import type * as credits from "../credits.js";
@@ -16,6 +17,7 @@ import type * as director from "../director.js";
 import type * as editions from "../editions.js";
 import type * as http from "../http.js";
 import type * as jobs from "../jobs.js";
+import type * as localArchive from "../localArchive.js";
 import type * as matching from "../matching.js";
 import type * as planning from "../planning.js";
 import type * as synthesis from "../synthesis.js";
@@ -29,6 +31,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   apple: typeof apple;
+  archive: typeof archive;
   catalog: typeof catalog;
   config: typeof config;
   credits: typeof credits;
@@ -36,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   editions: typeof editions;
   http: typeof http;
   jobs: typeof jobs;
+  localArchive: typeof localArchive;
   matching: typeof matching;
   planning: typeof planning;
   synthesis: typeof synthesis;

@@ -56,6 +56,15 @@ for name in ("Assets.car", "LanternFerry.epub", "LanternFerryJA.epub", "PrivacyI
     if not resource.is_file() or not resource.stat().st_size:
         raise SystemExit(f"Missing or empty bundled resource: {name}")
 
+privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
+collected = {entry["NSPrivacyCollectedDataType"]: entry for entry in privacy.get("NSPrivacyCollectedDataTypes", [])}
+for category in ("AudioData", "OtherUserContent", "UserID"):
+    entry = collected.get("NSPrivacyCollectedDataType" + category, {})
+    if (entry.get("NSPrivacyCollectedDataTypeLinked") is not True
+            or entry.get("NSPrivacyCollectedDataTypeTracking") is not False
+            or "NSPrivacyCollectedDataTypePurposeAppFunctionality" not in entry.get("NSPrivacyCollectedDataTypePurposes", [])):
+        raise SystemExit(f"Missing private narration disclosure for {category}")
+
 # Release recognizes some test launch arguments to disable Premium. Look for
 # controls specific to the fixture implementations instead.
 qa_controls = (
@@ -69,6 +78,7 @@ qa_controls = (
     b"--audiobook-qa",
     b"--qa-audiobook-catalog",
     b"--qa-audiobook-expire-on-vote",
+    b"--qa-private-backups",
 )
 executable = app / info["CFBundleExecutable"]
 for binary in [executable, *app.glob("*.debug.dylib")]:
