@@ -102,6 +102,7 @@ final class AudiobookLibrary {
     @ObservationIgnored private var removing = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var revision = UUID()
+    @ObservationIgnored private var importRevision = UUID()
 
     convenience init(defaults: UserDefaults, files: AudiobookFiles = .shared) {
         self.init(storage: .defaults(defaults), files: files)
@@ -149,6 +150,18 @@ final class AudiobookLibrary {
 
     func entries(for edition: Edition) -> [Entry] {
         (index.jobs[edition.id] ?? []).compactMap { entry($0, in: edition) }
+    }
+
+    func recordings(for edition: Edition) -> [Recording] {
+        Recording.group(entries(for: edition))
+    }
+
+    private func recording(_ id: String, in edition: Edition) -> Recording? {
+        if id.hasPrefix(AudiobookImport.prefix) {
+            return recordings(for: edition).first { $0.contains(id) }
+        }
+        guard let ref = index.jobs[edition.id]?.first(where: { $0.id == id }) else { return nil }
+        return entry(ref, in: edition).map(Recording.init)
     }
 
     private func entry(_ ref: Reference, in edition: Edition) -> Entry? {
@@ -202,7 +215,7 @@ final class AudiobookLibrary {
         try commit(next)
     }
 
-    func importRecording(_ source: URL, edition: Edition) async throws {
+    func importRecording(_ source: URL, edition: Edition, preserving passage: () -> Int? = { nil }) async throws {
         try Task.checkCancellation()
         guard readable else { throw CocoaError(.fileReadCorruptFile) }
         guard !removing, !importing else { throw CocoaError(.fileWriteUnknown) }
@@ -217,14 +230,22 @@ final class AudiobookLibrary {
         do {
             try Task.checkCancellation()
             guard !removing, revision == started else { throw CancellationError() }
-            // Publish the timeline and download together. Importing again repairs missing files.
+            // Pin the file under the playhead in the same commit. A partial
+            // overlap can split a group and leave its first file in another row.
             var next = index
+            if let position = passage(), let playing = selectedRecording(for: edition)?.segment(at: position),
+               playing.isImported {
+                next.selected[edition.id] = playing.id
+            }
             next.jobs[edition.id]?.removeAll { $0.id == entry.id }
             next.jobs[edition.id, default: []].insert(Reference(id: entry.id, offset: entry.offset), at: 0)
             next.downloads.insert(entry.id)
             try storage.write(JSONEncoder().encode(entry.status), to: filename(entry.id))
             try commit(next)
             cached[entry.id] = entry.status
+            // Discard prefetched excerpts without interrupting a running read
+            // or an unrelated managed download.
+            importRevision = UUID()
         } catch {
             if !existed { try? storage.write(nil, to: filename(entry.id)) }
             try? await files.remove(result.added)
@@ -276,10 +297,13 @@ final class AudiobookLibrary {
         return (try? commit(next)) != nil
     }
 
+    func selectedRecording(for edition: Edition) -> Recording? {
+        guard let id = index.selected[edition.id] else { return nil }
+        return recording(id, in: edition)
+    }
+
     func selected(for edition: Edition) -> Entry? {
-        guard let id = index.selected[edition.id],
-              let ref = index.jobs[edition.id]?.first(where: { $0.id == id }) else { return nil }
-        return entry(ref, in: edition)
+        selectedRecording(for: edition)?.primary
     }
 
     func loader(_ entry: Entry, edition: Edition, api: AudiobookAPI?) -> PlaybackCoordinator.AudiobookLoader {
@@ -289,7 +313,8 @@ final class AudiobookLibrary {
         return { [self] passage in
             try Task.checkCancellation()
             let generation = revision
-            let (chapter, prepared) = try await buffer.read(passage, revision: generation, load: load)
+            let buffered = entry.isImported ? importRevision : generation
+            let (chapter, prepared) = try await buffer.read(passage, revision: buffered, load: load)
             if prepared, chapter != nil, entry.status.shared {
                 // Prepare the large file while the current take plays. Retain no
                 // offline copy and check its grant again at the transition.
@@ -302,9 +327,10 @@ final class AudiobookLibrary {
             }
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
+            if entry.isImported, buffered != importRevision { return try await load(passage) }
             if let last = chapter?.clips.last?.timings.last?.passage,
-               let known = try? status(entry.id), last + 1 < entry.offset + known.completed {
-                buffer.prepare(last + 1, revision: generation, load: load)
+               let known = recording(entry.id, in: edition), known.range.contains(last + 1) {
+                buffer.prepare(last + 1, revision: buffered, load: load)
             }
             return chapter
         }
@@ -313,9 +339,8 @@ final class AudiobookLibrary {
     private func loadPart(_ entry: Entry, edition: Edition, api: AudiobookAPI?) -> PlaybackCoordinator.AudiobookLoader {
         { [self] passage in
             try Task.checkCancellation()
-            guard !removing, let ref = index.jobs[edition.id]?.first(where: { $0.id == entry.id }),
-                  let current = self.entry(ref, in: edition),
-                  passage >= current.offset, passage - current.offset < current.status.total else { return nil }
+            guard !removing, let recording = recording(entry.id, in: edition),
+                  let current = recording.segment(at: passage) else { return nil }
             let started = revision
             let target = passage - current.offset
             var job = current.status
@@ -399,11 +424,42 @@ final class AudiobookLibrary {
     }
 
     @discardableResult func remove(_ entry: Entry, edition: Edition) async -> Bool {
-        await removeUnused { next in
-            next.jobs[edition.id]?.removeAll { $0.id == entry.id }
-            if next.selected[edition.id] == entry.id { next.selected[edition.id] = nil }
-            if !next.ids.contains(entry.id) { next.downloads.remove(entry.id) }
+        await remove(Recording(entry), edition: edition)
+    }
+
+    @discardableResult func remove(_ recording: Recording, edition: Edition,
+                                   player: PlaybackCoordinator? = nil) async -> Bool {
+        let ids = Set(recording.files.map(\.id))
+        var previous: Recording?
+        let saved = await removeUnused { next in
+            // Removing a longer, overlapping take in another row can uncover
+            // a chapter here, or move the selected file to a different group.
+            previous = selectedRecording(for: edition)
+            if let previous, previous.primary.isImported && recording.primary.isImported {
+                let playing = player.flatMap { previous.segment(at: $0.position) }
+                if let playing {
+                    next.selected[edition.id] = ids.contains(playing.id) ? nil : playing.id
+                } else if let id = next.selected[edition.id], ids.contains(id) {
+                    next.selected[edition.id] = ids.contains(previous.id) ? nil : previous.id
+                }
+            } else if let id = next.selected[edition.id], ids.contains(id) {
+                next.selected[edition.id] = nil
+            }
+            next.jobs[edition.id]?.removeAll { ids.contains($0.id) }
+            next.downloads.subtract(ids.subtracting(next.ids))
         }
+        guard saved else { return false }
+        if recording.primary.isImported { importRevision = UUID() }
+        guard let player, player.isUsingAudiobook, let previous else { return true }
+        if previous.primary.isImported, recording.primary.isImported,
+           let current = selectedRecording(for: edition), current.primary.isImported {
+            player.updateRecording(from: previous, to: current,
+                                   loader: loader(current.primary, edition: edition, api: nil))
+        } else if previous.contains(recording.id) {
+            player.pause()
+            player.useDeviceNarration()
+        }
+        return true
     }
 
     @discardableResult func removeEdition(_ edition: Edition) async -> Bool {

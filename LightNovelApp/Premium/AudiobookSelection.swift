@@ -90,6 +90,38 @@ struct AudiobookVoice: Codable, Sendable, Equatable {
     }
 }
 
+extension Edition {
+    /// Keep production clips small at document boundaries, but let a listener
+    /// ask for a whole chapter or seek across the publisher's page breaks.
+    var audiobookChapterStarts: [Int] {
+        if let starts = contentsStarts {
+            return starts.count > 1 ? starts : []
+        }
+        // Pre-contents indexes hold the resolved titles only. In a book with
+        // numbered chapter headings, ignore running titles and section numbers.
+        let headings = chapters.filter {
+            $0.title.range(of: #"(?i)^\s*chapter\s+\d+\b"#, options: .regularExpression) != nil
+        }
+        guard headings.count >= 2 else { return [] }
+        return chapters.compactMap { chapter in
+            let label = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty, !title.lowercased().hasPrefix(label.lowercased()),
+                  label.range(of: #"(?i)^(section\s+)?\d+$"#, options: .regularExpression) == nil
+            else { return nil }
+            return spokenStart(for: chapter)
+        }
+    }
+
+    func audiobookRange(containing position: Int) -> Range<Int>? {
+        guard passages.indices.contains(position) else { return nil }
+        let starts = audiobookChapterStarts
+        guard !starts.isEmpty else { return spokenRange(containing: position) }
+        let start = starts.last(where: { $0 <= position }) ?? 0
+        let end = starts.first(where: { $0 > position }) ?? passages.count
+        return max(0, start)..<min(passages.count, end)
+    }
+}
+
 enum AudiobookScope: String, CaseIterable, Identifiable {
     case preview = "Preview"
     case chapter = "Chapter"
@@ -100,7 +132,7 @@ enum AudiobookScope: String, CaseIterable, Identifiable {
         guard edition.passages.indices.contains(position) else { return nil }
         switch self {
         case .book: return edition.passages.indices
-        case .chapter: return edition.spokenRange(containing: position)
+        case .chapter: return edition.audiobookRange(containing: position)
         case .preview:
             guard let end = edition.spokenChapterEnd(at: position) else { return nil }
             var index = position, size = 0

@@ -23,7 +23,7 @@ struct AudiobookScreen: View {
     @State private var polling = 0
     @State private var workLabel: String?
     @State private var picking = false
-    @State private var importing = false
+    @State private var importProgress: String?
     private let library = AudiobookLibrary.shared
 
     private struct Estimate {
@@ -31,32 +31,44 @@ struct AudiobookScreen: View {
         let quote: AudiobookQuote
     }
 
-    private var entries: [AudiobookLibrary.Entry] { library.entries(for: edition) }
-    private var active: AudiobookLibrary.Entry? { entries.first { $0.status.isActive } }
+    private var recordings: [AudiobookLibrary.Recording] { library.recordings(for: edition) }
+    private var active: AudiobookLibrary.Entry? { recordings.first { $0.primary.status.isActive }?.primary }
 
     var body: some View {
         List {
-            if importing {
-                ProgressView("Checking and saving recording")
+            if let importProgress {
+                ProgressView(importProgress)
                 Button("Cancel import", role: .cancel) { job?.cancel() }
             } else {
                 contents.disabled(job != nil)
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
+            case .success(let urls):
                 run("Importing recording") {
-                    importing = true
-                    defer { importing = false }
-                    try await library.importRecording(url, edition: edition)
+                    defer { importProgress = nil }
                     estimate = nil
+                    var started = 0
+                    do {
+                        try await Self.importFiles(urls, edition: edition, library: library,
+                                                   player: player, position: position) { number in
+                            started = number
+                            importProgress = urls.count > 1 ? "Checking file \(number) of \(urls.count)" : "Checking and saving recording"
+                        }
+                    } catch is CancellationError {
+                        if started > 1 { message = "Stopped. The first \(started - 1) of \(urls.count) files are saved." }
+                    } catch {
+                        message = urls.count > 1
+                            ? "Imported \(max(0, started - 1)) of \(urls.count). Stopped at file \(started). \(error.localizedDescription)"
+                            : error.localizedDescription
+                    }
                 }
             case .failure(let error):
                 message = error.localizedDescription
             }
         }
-        .onDisappear { if importing { job?.cancel() } }
+        .onDisappear { if importProgress != nil { job?.cancel() } }
         .onAppear { if anchor == nil { anchor = position } }
         .onChange(of: scope) { invalidate() }
         .onChange(of: model) { invalidate() }
@@ -69,6 +81,22 @@ struct AudiobookScreen: View {
         .task(id: (active?.id ?? "") + String(polling)) {
             guard let active, let api else { return }
             await poll(active, api: api)
+        }
+    }
+
+    // Verify each file separately so a failed or cancelled selection keeps the
+    // completed chapters, including any that extended the current recording.
+    static func importFiles(_ urls: [URL], edition: Edition, library: AudiobookLibrary,
+                            player: PlaybackCoordinator?, position: Int? = nil, starting: (Int) -> Void) async throws {
+        for (index, url) in urls.enumerated() {
+            starting(index + 1)
+            let previous = library.selectedRecording(for: edition)
+            try await library.importRecording(url, edition: edition, preserving: { player?.position ?? position })
+            if let player, player.isUsingAudiobook, let previous, previous.primary.isImported,
+               let current = library.selectedRecording(for: edition), current.primary.isImported {
+                player.updateRecording(from: previous, to: current,
+                                       loader: library.loader(current.primary, edition: edition, api: nil))
+            }
         }
     }
 
@@ -85,10 +113,23 @@ struct AudiobookScreen: View {
                     Text("A request for up to \(pending.credits) credits may have started. Checking won’t submit it again.")
                 }
             }
-            if let entry = active ?? entries.first {
-                recording(entry)
+            let items = recordings
+            let preparing = items.first { $0.primary.status.isActive }
+            if let preparing { recording(preparing) }
+            ForEach(items.filter { $0.id != preparing?.id }) { item in
+                recording(item)
             }
-            if let api, active == nil, library.pending(for: edition) == nil {
+            Section {
+                Button("Import recording", systemImage: "folder") { picking = true }
+                    .accessibilityIdentifier("audiobook.import")
+            } footer: {
+                if items.contains(where: { $0.primary.isImported }) {
+                    Text("Select one or more .katariaudio files for this EPUB. Matching chapters play together. A longer recording takes the place of excerpts it covers.")
+                } else {
+                    Text("Use the same EPUB with Katari on your Mac. Sign in with ChatGPT or use an OpenAI API key to direct the cast. ElevenLabs bills separately for the voices. Save the .katariaudio file to Files and import it here to listen offline.")
+                }
+            }
+            if let api, preparing == nil, library.pending(for: edition) == nil {
                 selection(api)
                 if let estimate { approval(estimate, api: api) }
             }
@@ -109,17 +150,6 @@ struct AudiobookScreen: View {
                         }
                     }
                 }
-            }
-            Section {
-                Button("Import recording", systemImage: "folder") { picking = true }
-                    .accessibilityIdentifier("audiobook.import")
-            } header: {
-                Text("From Mac")
-            } footer: {
-                Text("Use the same EPUB with Katari on your Mac. Sign in with ChatGPT or use an OpenAI API key to direct the cast. ElevenLabs bills separately for the voices. Save the .katariaudio file to Files and import it here to listen offline.")
-            }
-            if entries.count > 1 {
-                ForEach(entries.filter { $0.id != (active ?? entries.first)?.id }) { recording($0) }
             }
             if let player, player.isUsingAudiobook {
                 Button("Use device voice", systemImage: "speaker.wave.2") {
@@ -162,7 +192,7 @@ struct AudiobookScreen: View {
                 .accessibilityIdentifier("audiobook.check")
             }
         } header: {
-            Text(entries.isEmpty ? "Listen with a cast" : "Prepare another selection")
+            Text(recordings.isEmpty ? "Listen with a cast" : "Prepare another selection")
         } footer: {
             if estimate == nil {
                 Text("Check your recordings for a match. Katari sends fingerprints of the book and passages, their lengths and language. These can identify a book. No book text goes to an AI service during this check.")
@@ -172,6 +202,7 @@ struct AudiobookScreen: View {
 
     @ViewBuilder private func approval(_ estimate: Estimate, api: AudiobookAPI) -> some View {
         let quote = estimate.quote
+        let overlap = recordings.contains { $0.primary.isImported && $0.range.overlaps(estimate.selection.range) }
         Section {
             LabeledContent("Passages already recorded", value: "\(quote.reused) of \(quote.total)")
                 .accessibilityIdentifier("audiobook.coverage")
@@ -193,6 +224,12 @@ struct AudiobookScreen: View {
             } else {
                 LabeledContent("Maximum cost", value: "\(quote.credits.formatted()) credits")
                     .accessibilityIdentifier("audiobook.price")
+                if overlap {
+                    Label("You already have imported audio for this selection. Online generation can charge for those passages again. Choose a missing chapter to avoid recording it twice.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .accessibilityIdentifier("audiobook.overlap")
+                }
                 if quote.audioReview != nil {
                     Text("Three AI listeners check each new scene for missing words, pronunciation, voice consistency, expression and timing. Katari can retry a scene once at no extra cost.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -207,7 +244,8 @@ struct AudiobookScreen: View {
                             Button("Approve \(quote.credits.formatted()) credits") { submit(estimate, api: api) }
                         } message: {
                             let review = quote.audioReview == nil ? "" : " OpenAI also receives new audio to check it against the book. One retake per scene is included."
-                            Text("I have permission to narrate and save this selection. Katari sends the title and text to OpenAI for casting, and speech with nearby context to ElevenLabs.\(review) You and Katari’s operator can access the title, cast, timing and audio in private storage. Other readers can’t. Only completed new passages cost credits.")
+                            let notice = overlap ? "This can charge for passages already imported on this device. " : ""
+                            Text("\(notice)I have permission to narrate and save this selection. Katari sends the title and text to OpenAI for casting, and speech with nearby context to ElevenLabs.\(review) You and Katari’s operator can access the title, cast, timing and audio in private storage. Other readers can’t. Only completed new passages cost credits.")
                         }
                 }
             }
@@ -224,18 +262,19 @@ struct AudiobookScreen: View {
 
     private func style(_ id: String?) -> String? { voices.first { $0.voiceId == id }?.style }
 
-    private func recording(_ entry: AudiobookLibrary.Entry) -> some View {
-        AudiobookRecording(entry: entry, edition: edition, api: entry.isImported ? nil : api, player: player, play: { play(entry) },
-                           refresh: { message = nil; polling += 1 })
-            .id(entry.id)
+    private func recording(_ recording: AudiobookLibrary.Recording) -> some View {
+        AudiobookRecording(recording: recording, edition: edition, api: recording.primary.isImported ? nil : api,
+                           player: player, play: { play(recording) }, refresh: { message = nil; polling += 1 })
+            .id(recording.id)
     }
 
-    private func play(_ entry: AudiobookLibrary.Entry) {
+    private func play(_ recording: AudiobookLibrary.Recording) {
+        let entry = recording.primary
         guard let player, entry.status.completed > 0 else { return }
         player.pause()
         let parts = entry.status.parts.filter { entry.status.catalogUnavailable != true || $0.licensed == false }
         guard let first = parts.first else { message = "Catalog access has ended."; return }
-        let inRecording = parts.contains { part in
+        let inRecording = entry.isImported ? recording.range.contains(player.position) : parts.contains { part in
             let start = entry.offset + part.first
             return (start..<(start + part.starts.count)).contains(player.position)
         }
@@ -247,7 +286,8 @@ struct AudiobookScreen: View {
             message = "Couldn’t save the audiobook selection. Check device storage and try again."
             return
         }
-        player.useAudiobook(loader: library.loader(entry, edition: edition, api: api))
+        player.useAudiobook(timeline: AudiobookTimeline(recording, edition: edition),
+                            loader: library.loader(entry, edition: edition, api: api))
         guard player.isPlaying else {
             message = player.message ?? "Unable to start playback."
             return
@@ -301,7 +341,7 @@ struct AudiobookScreen: View {
             while !Task.isCancelled {
                 let status = try await api.status(entry.id)
                 try Task.checkCancellation()
-                guard entries.contains(where: { $0.id == entry.id }) else { return }
+                guard recordings.contains(where: { $0.id == entry.id }) else { return }
                 try library.record(status, offset: entry.offset, edition: edition)
                 if !status.isActive { return }
                 try await Task.sleep(for: .seconds(3))

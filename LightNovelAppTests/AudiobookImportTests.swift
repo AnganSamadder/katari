@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MediaPlayer
 import SwiftUI
 import Testing
 import WebKit
@@ -150,9 +151,10 @@ struct MacRecordingImportTests {
         }
     }
 
+    private func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
     private func writeRecording(offset: Int = 1, starts: [Int] = [0, 6_000], model: String = "gpt-6.2-sol",
                                 wrongRate: Bool = false) throws {
-        func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
         func wave(_ frames: Int) -> Data {
             var data = NarrationFixtureAudio.wave(samples: frames)
             if !wrongRate { data.replaceSubrange(24..<32, with: [0xc0, 0x5d, 0, 0, 0x80, 0xbb, 0, 0]) }
@@ -258,6 +260,435 @@ struct MacRecordingImportTests {
         #expect(player.currentClip?.timings == [.init(passage: 3, start: 0)])
         #expect(saved == [2, 3])
         #expect(output.spoken.isEmpty)
+    }
+
+    private func add(_ range: Range<Int>, to library: AudiobookLibrary, book: Edition,
+                     voice: String = "Warm", extraRole: Bool = false, voiceKey: String? = nil) async throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try recordingData(range, book: book, voice: voice, extraRole: extraRole, voiceKey: voiceKey).write(to: source)
+        try await library.importRecording(source, edition: book)
+    }
+
+    private func recordingData(_ range: Range<Int>, book: Edition,
+                               voice: String = "Warm", extraRole: Bool = false, voiceKey: String? = nil) throws -> Data {
+        let frames = 12_000 * range.count
+        var bytes = NarrationFixtureAudio.wave(samples: frames)
+        bytes.replaceSubrange(24..<32, with: [0xc0, 0x5d, 0, 0, 0x80, 0xbb, 0, 0])
+        var cast = [["id": "narrator", "name": "Narrator", "voice": voice]]
+        cast[0]["voiceKey"] = voiceKey
+        if extraRole { cast.append(["id": "guide", "name": "Guide", "voice": "Bright"]) }
+        let manifest: [String: Any] = [
+            "editionID": book.id, "offset": range.lowerBound, "model": "gpt-6.3-astra",
+            "passageHashes": book.passages[range].map { digest(Data($0.spokenText.utf8)) },
+            "parts": [["sha256": digest(bytes), "frames": frames, "first": 0,
+                       "starts": (0..<range.count).map { $0 * 12_000 }]], "cast": cast
+        ]
+        let header = try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys)
+        var file = Data("KatariAudio1\n".utf8)
+        withUnsafeBytes(of: UInt32(header.count).littleEndian) { file.append(contentsOf: $0) }
+        file.append(header)
+        file.append(bytes)
+        return file
+    }
+
+    @Test func filesSelectionExtendsPlaybackOutOfOrderAndKeepsValidatedChaptersOnFailure() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(1..<2, to: library, book: edition, voice: "First audition")
+        let preview = try #require(library.recordings(for: edition).first)
+        #expect(library.select(preview.primary, edition: edition))
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: PlaybackTests.Output(), selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: AudiobookTimeline(preview, edition: edition),
+                                loader: library.loader(preview.primary, edition: edition, api: nil))
+        let first = root.appending(path: "first.katariaudio")
+        let second = root.appending(path: "second.katariaudio")
+        let damaged = root.appending(path: "incomplete.katariaudio")
+        try recordingData(0..<3, book: edition).write(to: first)
+        try recordingData(3..<5, book: edition).write(to: second)
+        try Data("KatariAudio1".utf8).write(to: damaged)
+        var started = [Int]()
+        do {
+            try await AudiobookScreen.importFiles([second, first, damaged, second], edition: edition, library: library,
+                                                  player: player) { started.append($0) }
+            Issue.record("Expected the invalid file to stop the batch")
+        } catch is AudiobookImportError {}
+        #expect(started == [1, 2, 3])
+        #expect(library.recordings(for: edition).count == 1)
+        #expect(library.selectedRecording(for: edition)?.included.map(\.id) == [preview.id])
+        #expect(player.audiobookTimeline?.passages == 0..<5)
+        #expect(player.position == 1)
+        #expect(!player.isPlaying)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+    }
+
+    @Test func aPartialOverlapKeepsTheSelectedFileUnderThePlayheadAfterRelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(1..<3, to: library, book: edition)
+        try await add(3..<5, to: library, book: edition)
+        let previous = try #require(library.recordings(for: edition).first)
+        #expect(library.select(previous.primary, edition: edition))
+        let player = PlaybackCoordinator(edition: edition, position: 4, output: PlaybackTests.Output(), selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: AudiobookTimeline(previous, edition: edition),
+                                loader: library.loader(previous.primary, edition: edition, api: nil))
+        try recordingData(0..<4, book: edition).write(to: source)
+        try await AudiobookScreen.importFiles([source], edition: edition, library: library, player: player) { _ in }
+        #expect(library.recordings(for: edition).map(\.range) == [0..<4, 3..<5])
+        #expect(player.audiobookTimeline?.passages == 3..<5)
+        #expect(player.position == 4)
+        let reopened = AudiobookLibrary(directory: index, files: files)
+        let active = try #require(reopened.selected(for: edition))
+        #expect(active.id == previous.segment(at: 4)?.id)
+        #expect(try await reopened.loader(active, edition: edition, api: nil)(4) != nil)
+
+        let overlap = try #require(library.recordings(for: edition).first?.primary)
+        #expect(await library.remove(.init(overlap), edition: edition, player: player))
+        #expect(library.selectedRecording(for: edition)?.range == 1..<5)
+        let timeline = try #require(player.audiobookTimeline)
+        #expect(timeline.passages == 1..<5)
+        #expect(player.position == 4)
+        #expect(player.seekAudiobook(toFrame: 0, in: timeline.id))
+        #expect(player.position == 1)
+    }
+
+    @Test func uncoveringAnAlternateTakeInAnotherGroupKeepsThePlayingFileSelected() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(1..<2, to: library, book: edition, voice: "Other")
+        try await add(2..<4, to: library, book: edition, voice: "Other")
+        try await add(0..<3, to: library, book: edition, voice: "Third")
+        try await add(2..<4, to: library, book: edition)
+        try await add(4..<5, to: library, book: edition)
+        let rows = library.recordings(for: edition)
+        try #require(rows.map(\.range) == [0..<3, 2..<5])
+        let selected = rows[1]
+        #expect(library.select(selected.primary, edition: edition))
+        let player = PlaybackCoordinator(edition: edition, position: 4, output: PlaybackTests.Output(), selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: AudiobookTimeline(selected, edition: edition),
+                                loader: library.loader(selected.primary, edition: edition, api: nil))
+        #expect(await library.remove(.init(rows[0].primary), edition: edition, player: player))
+        #expect(library.recordings(for: edition).map(\.range) == [1..<4, 4..<5])
+        #expect(player.audiobookTimeline?.passages == 4..<5)
+        #expect(player.position == 4)
+        #expect(AudiobookLibrary(directory: index, files: files).selected(for: edition)?.id == selected.segment(at: 4)?.id)
+        let last = try #require(library.selectedRecording(for: edition))
+        #expect(await library.remove(last, edition: edition, player: player))
+        #expect(!player.isUsingAudiobook)
+        #expect(library.selectedRecording(for: edition) == nil)
+    }
+
+    @Test func longerImportWinsInEitherOrderEvenAfterRelaunchAndKeepsTheOriginalFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(1..<4, to: library, book: edition, voice: "Old cast")
+        let preview = try #require(library.entries(for: edition).first)
+        #expect(library.select(preview, edition: edition))
+        let load = library.loader(preview, edition: edition, api: AudiobookAPI(service: Offline()))
+        try await add(2..<3, to: library, book: edition)
+        try await add(0..<5, to: library, book: edition)
+        try await add(2..<3, to: library, book: edition)
+        let reopened = AudiobookLibrary(directory: index, files: files)
+        let presentations = reopened.recordings(for: edition)
+        #expect(presentations.count == 1)
+        let book = try #require(presentations.first)
+        #expect(book.range == 0..<5)
+        #expect(book.included.count == 2)
+        #expect(book.cast.map(\.voice) == ["Warm"])
+        #expect(reopened.selected(for: edition) == book.primary)
+        let beyond = try await load(4)
+        #expect(beyond?.clips.first?.timings.last?.passage == 4)
+        #expect(await reopened.remove(book.primary, edition: edition))
+        #expect(reopened.recordings(for: edition).map(\.range) == [1..<4])
+        #expect(await reopened.downloaded(preview))
+        #expect(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test func joiningAdjacentFilesPreservesBoundariesAndSeeksAcrossPartsWithoutPlayingWhilePaused() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = edition
+        book.passages[3].anchor.href = "two"
+        book.passages[4].anchor.href = "two"
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        try await add(3..<5, to: library, book: book, extraRole: true)
+        let tail = try #require(library.entries(for: book).first)
+        #expect(library.select(tail, edition: book))
+        try await add(1..<3, to: library, book: book)
+        let before = try await files.storedBytes()
+        let reopened = AudiobookLibrary(directory: index, files: files)
+        let recording = try #require(reopened.selectedRecording(for: book))
+        #expect(recording.range == 1..<5)
+        #expect(recording.cast.map(\.id) == ["narrator", "guide"])
+        #expect(recording.segments.map(\.offset) == [1, 3])
+        let timeline = try #require(AudiobookTimeline(recording, edition: book))
+        #expect(timeline.bounds(.chapter, at: 2) == 0..<24_000)
+        #expect(timeline.bounds(.chapter, at: 3) == 24_000..<48_000)
+        #expect(timeline.bounds(.book, at: 3) == 0..<48_000)
+        #expect(timeline.bounds(.passage, at: 2) == 12_000..<24_000)
+        #expect(timeline.bounds(.book, at: 0) == nil)
+        #expect(timeline.target(at: 23_999).passage == 2)
+        #expect(timeline.target(at: 24_000) == .init(passage: 3, secondsInClip: 0))
+        #expect(timeline.target(at: .max).passage == 4)
+        let output = PlaybackTests.Output()
+        var saved = [Int]()
+        let player = PlaybackCoordinator(edition: book, position: 1, output: output, selectVoice: { nil }) {
+            saved.append($0)
+            return true
+        }
+        defer { player.close() }
+        player.restoreAudiobook(timeline: timeline, loader: reopened.loader(tail, edition: book, api: AudiobookAPI(service: Offline())))
+        func waitForClip() async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(player.currentClip != nil)
+        }
+
+        player.seekAudiobook(toFrame: 42_000, in: UUID())
+        #expect(saved.isEmpty)
+        player.seekAudiobook(toFrame: 42_000, in: timeline.id)
+        #expect(saved == [4])
+        #expect(player.audiobookFrame == 42_000)
+        #expect(!player.isPlaying && output.clipStarts.isEmpty)
+        player.play()
+        try await waitForClip()
+        #expect(output.clipStarts == [0.75])
+        player.seekAudiobook(toFrame: 6_000, in: timeline.id)
+        try await waitForClip()
+        #expect(output.clipStarts == [0.75, 0.25])
+        output.clipProgress?(0.9)
+        #expect(player.position == 2)
+        #expect(player.audiobookFrame == 21_600)
+        output.clipFinished?(true)
+        try await waitForClip()
+        #expect(player.position == 3)
+        #expect(player.audiobookFrame == 24_000)
+        #expect(output.clipStarts == [0.75, 0.25, 0])
+        #expect(saved == [4, 1, 2, 3])
+        #expect(output.spoken.isEmpty)
+        #expect(try await files.storedBytes() == before)
+        #expect(await reopened.remove(recording, edition: book))
+        #expect(reopened.selected(for: book) == nil)
+        #expect(reopened.recordings(for: book).isEmpty)
+        #expect(try await files.storedBytes() == 0)
+    }
+
+    @Test func sliderPreviewsOnlyDuringTrackingAndCommitsTheReleasePositionOnce() {
+        let slider = AudiobookSlider()
+        slider.maximumValue = 240
+        slider.value = 25
+        var previews = [Double]()
+        var finishes = [Double?]()
+        slider.preview = { previews.append($0) }
+        slider.finish = { finishes.append($0) }
+        slider.sendActions(for: .touchDown)
+        slider.value = 87
+        slider.sendActions(for: .valueChanged)
+        #expect(previews == [25, 87])
+        #expect(finishes.isEmpty)
+        slider.value = 59
+        slider.sendActions(for: .touchUpOutside)
+        #expect(!slider.dragging)
+        #expect(finishes == [59])
+        slider.sendActions(for: .touchDown)
+        slider.value = 187
+        slider.sendActions(for: .touchUpInside)
+        slider.sendActions(for: .touchDown)
+        slider.sendActions(for: .touchCancel)
+        #expect(finishes == [59, 187, nil])
+        #expect(!slider.dragging)
+        slider.value = 2
+        slider.accessibilityDecrement()
+        slider.value = 238
+        slider.accessibilityIncrement()
+        slider.value = 105
+        slider.sendActions(for: .valueChanged)
+        #expect(finishes == [59, 187, nil, 0, 240, 105])
+    }
+
+    @Test func coveringAnActivePreviewAndThenExtendingTheChapterKeepsThePlayhead() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        let output = PlaybackTests.Output()
+        let player = PlaybackCoordinator(edition: edition, position: 2, output: output, selectVoice: { nil }) { _ in true }
+        defer { player.close() }
+        func waitForClip() async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(player.currentClip != nil)
+        }
+        try await add(1..<3, to: library, book: edition)
+        let preview = try #require(library.recordings(for: edition).first)
+        #expect(library.select(preview.primary, edition: edition))
+        player.useAudiobook(timeline: AudiobookTimeline(preview, edition: edition),
+                            loader: library.loader(preview.primary, edition: edition, api: nil))
+        try await waitForClip()
+        let oldFinish = try #require(output.clipFinished)
+        let oldClock = try #require(player.audiobookTimeline)
+        try await add(0..<4, to: library, book: edition)
+        let chapter = try #require(library.selectedRecording(for: edition))
+        player.updateRecording(from: preview, to: chapter, loader: library.loader(chapter.primary, edition: edition, api: nil))
+        try await waitForClip()
+        oldFinish(true)
+        player.seekAudiobook(toFrame: 0, in: oldClock.id)
+        #expect(player.isPlaying && player.position == 2)
+        #expect(output.clipStarts == [0.5, 1])
+        #expect(await library.remove(preview, edition: edition, player: player))
+        let kept = try #require(library.selectedRecording(for: edition))
+        #expect(player.isPlaying && output.clipStarts.count == 2)
+        output.clipFinished?(true)
+        #expect(!player.isPlaying && player.position == 3)
+        #expect(player.message == "End of recording")
+        #expect(player.audiobookFrame == 48_000)
+        try await add(4..<5, to: library, book: edition)
+        let all = try #require(library.selectedRecording(for: edition))
+        player.updateRecording(from: kept, to: all, loader: library.loader(all.primary, edition: edition, api: nil))
+        #expect(!player.isPlaying && player.position == 4)
+        #expect(player.message == nil)
+        #expect(player.audiobookFrame == 48_000)
+        player.play()
+        try await waitForClip()
+        #expect(output.clipStarts.last == 0)
+        output.clipFinished?(true)
+        #expect(player.message == "End of book")
+        #expect(player.audiobookFrame == 60_000)
+        #expect(output.spoken.isEmpty)
+    }
+
+    @Test func matchingVoiceIdentitySurvivesLabelChangesButAnIdenticalDescriptionCannotHideARecast() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = AudiobookFiles(directory: downloads)
+        let library = AudiobookLibrary(directory: index, files: files)
+        let original = digest(Data("first".utf8))
+        try await add(0..<1, to: library, book: edition, voiceKey: original)
+        try await add(1..<2, to: library, book: edition, voice: "Quiet", voiceKey: original)
+        try await add(2..<3, to: library, book: edition, voiceKey: digest(Data("second".utf8)))
+        let groups = library.recordings(for: edition)
+        #expect(groups.map(\.range) == [0..<2, 2..<3])
+        let bytes = try await files.storedBytes()
+        #expect(bytes == 24_044)
+        #expect(await library.remove(groups[0], edition: edition))
+        #expect(try await files.storedBytes() == bytes)
+        let remaining = library.loader(groups[1].primary, edition: edition, api: nil)
+        #expect(try await remaining(2) != nil)
+        await #expect(throws: AudiobookImportError.self) {
+            try await add(3..<4, to: library, book: edition, voiceKey: "invalid")
+        }
+    }
+
+    @Test func lockScreenUsesTheFullRecordingBeforeAndAfterAChapterJoin() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition)
+        let first = try #require(library.recordings(for: edition).first)
+        let player = PlaybackCoordinator(edition: edition, position: 1, output: PlaybackTests.Output(), selectVoice: { nil }) { $0 != 4 }
+        player.connectSystem(title: "Private title", privateLockScreen: true)
+        defer { player.close() }
+        let system = try #require(player.system)
+        let info = MPNowPlayingInfoCenter.default()
+        let command = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
+        #expect(!command.isEnabled)
+        player.restoreAudiobook(timeline: AudiobookTimeline(first, edition: edition), loader: { _ in nil })
+        #expect(command.isEnabled)
+        #expect(info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double == 1)
+        #expect(info.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 0.5)
+        try await add(2..<5, to: library, book: edition)
+        let both = try #require(library.recordings(for: edition).first)
+        player.updateRecording(from: first, to: both, loader: { _ in nil })
+        #expect(info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double == 2.5)
+        #expect(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == BrandConfig.displayName)
+        #expect(system.perform(.position(1.75)) == .success)
+        #expect(player.position == 3)
+        #expect(player.audiobookFrame == 42_000)
+        #expect(info.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 1.75)
+        #expect(!player.isPlaying)
+        #expect(system.perform(.position(2.25)) == .commandFailed)
+        #expect(system.perform(.position(.nan)) == .noSuchContent)
+        #expect(system.perform(.position(2.51)) == .noSuchContent)
+        #expect(player.position == 3)
+        player.useDeviceNarration()
+        #expect(!command.isEnabled)
+        #expect(info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] == nil)
+        #expect(system.perform(.position(0)) == .noSuchContent)
+    }
+
+    @Test func aShorterOpeningCanCompleteTheBookWhenALongerOneWouldBlockTheJoin() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition)
+        try await add(2..<5, to: library, book: edition)
+        try await add(0..<4, to: library, book: edition)
+        let files = library.entries(for: edition)
+        for order in [files, Array(files.reversed())] {
+            let groups = AudiobookLibrary.Recording.group(order)
+            #expect(groups.map(\.range) == [0..<5])
+            #expect(groups.first?.segments.map(\.offset) == [0, 2])
+            #expect(groups.first?.included.map(\.status.total) == [4])
+        }
+        try await add(0..<5, to: library, book: edition)
+        #expect(library.recordings(for: edition).first?.segments.map(\.status.total) == [5])
+    }
+
+    @Test func aNewAuditionCannotBreakACompleteRecordingWithAMatchingCast() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        let a = digest(Data("A".utf8))
+        let b = digest(Data("B".utf8))
+        try await add(0..<2, to: library, book: edition, voiceKey: a)
+        try await add(2..<4, to: library, book: edition, voiceKey: a)
+        try await add(4..<5, to: library, book: edition, voiceKey: a)
+        for range in [0..<2, 0..<4] {
+            try await add(range, to: library, book: edition, voiceKey: b)
+            let entries = library.entries(for: edition)
+            for order in [entries, Array(entries.reversed())] {
+                let groups = AudiobookLibrary.Recording.group(order)
+                #expect(groups.map(\.range) == [0..<5])
+                #expect(groups.first?.segments.map(\.offset) == [0, 2, 4])
+                #expect(groups.first?.cast.first?.voiceKey == a)
+            }
+        }
+    }
+
+    @Test func differentRoleIDsCannotClaimTheSameNormalizedCharacterName() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition, extraRole: true)
+        try await add(2..<5, to: library, book: edition)
+        var entries = library.entries(for: edition)
+        var recast = entries[0].status
+        recast.cast?.append(.init(id: "lead", name: "ＧＵＩＤＥ", voice: "Low"))
+        entries[0] = .init(status: recast, offset: 2)
+        #expect(AudiobookLibrary.Recording.group(entries).map(\.range) == [0..<2, 2..<5])
+        // A combined file on the Mac can carry a later display name as an alias.
+        var first = entries[1].status
+        first.cast?[1] = .init(id: "guide", name: "Ferrywoman", voice: "Bright", aliases: ["Alice"])
+        recast.cast?[1] = .init(id: "lead", name: "ＡＬＩＣＥ", voice: "Low")
+        entries = [.init(status: first, offset: 0), .init(status: recast, offset: 2)]
+        #expect(AudiobookLibrary.Recording.group(entries).map(\.range) == [0..<2, 2..<5])
+        first.cast?[1].aliases = [String(repeating: "a", count: 65)]
+        #expect(throws: AudiobookServiceError.self) { try first.validate() }
+    }
+
+    @Test func gapsMismatchedCastsAndPartialOverlapsDoNotSpliceSpeech() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<2, to: library, book: edition)
+        try await add(3..<5, to: library, book: edition)
+        let head = try #require(library.recordings(for: edition).first?.primary)
+        let load = library.loader(head, edition: edition, api: AudiobookAPI(service: Offline()))
+        #expect(try await load(3) == nil)
+        try await add(1..<4, to: library, book: edition)
+        try await add(2..<3, to: library, book: edition, voice: "Different narrator")
+        #expect(library.recordings(for: edition).map(\.range) == [0..<2, 1..<4, 3..<5])
+        #expect(try await load(2) == nil)
+        try await add(2..<3, to: library, book: edition)
+        #expect(library.recordings(for: edition).map(\.range) == [0..<5])
+        #expect(try await load(4) != nil)
     }
 
     @Test func missingPrivateFileNeverUsesIdenticalManagedAudioOrContactsService() async throws {

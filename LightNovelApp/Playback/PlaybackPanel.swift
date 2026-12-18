@@ -9,6 +9,7 @@ struct PlaybackPanel: View {
     let player: PlaybackCoordinator
     let continueReading: (Int) -> Void
     @State private var choosingVoice = false
+    @State private var previewPassage: Int?
     @State private var showingPremium = false
     @State private var showingNightstand = false
     @AccessibilityFocusState private var nightstandButtonFocused: Bool
@@ -27,12 +28,16 @@ struct PlaybackPanel: View {
     private var listenPanel: some View {
         NavigationStack {
             ScrollView {
-                if edition.passages.indices.contains(player.position) {
+                let passage = previewPassage ?? player.position
+                if edition.passages.indices.contains(passage) {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Passage \(player.position + 1) of \(edition.passages.count)")
+                        Text("Passage \(passage + 1) of \(edition.passages.count)")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Text(edition.passages[player.position].anchor.quote).font(.title2).fontDesign(.serif)
-                        if player.premiumChapter != nil {
+                        Text(edition.passages[passage].anchor.quote).font(.title2).fontDesign(.serif)
+                            .accessibilityIdentifier("player.passageText")
+                        if player.audiobookFrame != nil {
+                            Text("Premium narration").accessibilityIdentifier("player.premium")
+                        } else if player.premiumChapter != nil {
                             Text("Premium narration").accessibilityIdentifier("player.premium")
                             if let clip = player.currentClip {
                                 ClipScrubber(player: player, clip: clip)
@@ -53,6 +58,11 @@ struct PlaybackPanel: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
+                    if let timeline = player.audiobookTimeline, player.audiobookFrame != nil {
+                        AudiobookScrubber(player: player, timeline: timeline, previewPassage: $previewPassage)
+                            .id(timeline.id)
+                            .padding(.horizontal)
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 20) { playbackOptions(for: player) }
                         VStack { playbackOptions(for: player) }

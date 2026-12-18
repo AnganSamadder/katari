@@ -19,6 +19,7 @@ import { openLibrary, render, savedSelection, updateBackups } from "./render";
 import { exclusive, privateDirectory } from "./storage";
 import { openSeries } from "./series";
 import { workshop } from "./workshop";
+import { combine } from "./combine";
 import { session as progress } from "./progress";
 import { checkRoster } from "./voices";
 
@@ -59,6 +60,11 @@ async function openBrowser(url: URL) {
 export async function run(args: string[], root: string, prompt = answer) {
   if (!args.length || args[0] === "--help") return console.log(usage);
   const cmd = parseCommand(args);
+  if (cmd.action === "combine") {
+    const book = await importBook(cmd.path!, cmd);
+    const { offset, passageHashes } = await combine(book, cmd.files, resolve(cmd.output!));
+    return console.log(`Saved passages ${offset + 1}–${offset + passageHashes.length} in one recording. No provider requests were needed.`);
+  }
   const directory = join(root, "account-" + cmd.profile);
   if (cmd.action === "archive-list") return updateBackups(directory, cmd.action);
   if (cmd.action === "archive-retry" || cmd.action === "archive-delete" || cmd.action === "archive-restore") {

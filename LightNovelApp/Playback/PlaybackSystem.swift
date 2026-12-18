@@ -2,7 +2,7 @@ import MediaPlayer
 
 @MainActor
 final class PlaybackSystem {
-    enum Command: Sendable { case play, pause, toggle, previous, next }
+    enum Command: Sendable, Equatable { case play, pause, toggle, previous, next, position(Double) }
 
     private weak var player: PlaybackCoordinator?
     private let title: String
@@ -26,7 +26,12 @@ final class PlaybackSystem {
             }
             registrations.append((control, target))
         }
-        remote.changePlaybackPositionCommand.isEnabled = false
+        let seek = remote.changePlaybackPositionCommand
+        let target = seek.addTarget { @Sendable [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            return self?.dispatch(.position(event.positionTime)) ?? .noActionableNowPlayingItem
+        }
+        registrations.append((seek, target))
         remote.skipForwardCommand.isEnabled = false
         remote.skipBackwardCommand.isEnabled = false
         publish()
@@ -50,6 +55,12 @@ final class PlaybackSystem {
             player.pause()
         case .toggle:
             return perform(player.isPlaying || player.hasPreview ? .pause : .play)
+        case let .position(seconds):
+            guard let timeline = player.audiobookTimeline, player.audiobookFrame != nil,
+                  seconds.isFinite, seconds >= 0, seconds <= Double(timeline.frames) / Double(AudiobookTimeline.rate)
+            else { return .noSuchContent }
+            let frame = Int((seconds * Double(AudiobookTimeline.rate)).rounded())
+            return player.seekAudiobook(toFrame: frame, in: timeline.id) ? .success : .commandFailed
         case .previous, .next:
             let next = player.position + (command == .previous ? -1 : 1)
             guard player.edition.passages.indices.contains(next) else { return .noSuchContent }
@@ -73,7 +84,14 @@ final class PlaybackSystem {
             MPNowPlayingInfoPropertyDefaultPlaybackRate: player.rate,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
-        if let clip = player.currentClip {
+        // Control Center has one track. Always use the full available recording
+        // there, independent of the reader's preferred slider resolution.
+        let frame = player.audiobookFrame
+        remote.changePlaybackPositionCommand.isEnabled = frame != nil
+        if let timeline = player.audiobookTimeline, let frame {
+            info[MPMediaItemPropertyPlaybackDuration] = Double(timeline.frames) / Double(AudiobookTimeline.rate)
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(frame) / Double(AudiobookTimeline.rate)
+        } else if let clip = player.currentClip {
             info[MPMediaItemPropertyPlaybackDuration] = clip.duration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = player.clipOffset
         }

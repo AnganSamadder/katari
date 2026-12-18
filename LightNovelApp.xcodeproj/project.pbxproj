@@ -41,6 +41,7 @@
 		3CC3AB1C7431D98EDAD50223 /* ShelfDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE3425BD417DACF6F9678258 /* ShelfDetails.swift */; };
 		3DF5E755506ECDDEB8C451C3 /* AudiobookTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BC9BB40003930ADDE986E1 /* AudiobookTransport.swift */; };
 		4A32F84CB0F0C1172D84D6BE /* ReadingSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFDDE24EC8CB46A1DD087E14 /* ReadingSearchTests.swift */; };
+		4DC57B9FBA72D16FC7219CA6 /* AudiobookScrubber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1391219CC9BD68395E802BD0 /* AudiobookScrubber.swift */; };
 		5235613D20DD45748274B1B1 /* PremiumRequestReservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF1458626C26127B403D0075 /* PremiumRequestReservationTests.swift */; };
 		53104F79784E43D61EC8E296 /* EPUBPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483A470A1994DF016882A6E1 /* EPUBPackage.swift */; };
 		57F78A70FC3E9C3F47F99482 /* FilesBatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1350567BB8A470E082740AA3 /* FilesBatchTests.swift */; };
@@ -87,6 +88,7 @@
 		C11B5E64B9F7DB20AB9708BB /* EPUBReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC302CFBFB85A61F015B963D /* EPUBReader.swift */; };
 		C180D87B0DC44C5DD04C06C0 /* ReadiumZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 96F41C37AEB956FB38DCFAC5 /* ReadiumZIPFoundation */; };
 		C1948A4C7B53A0AD1BD60250 /* PremiumSessionAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF94F0D4E4E9DBD6B506338 /* PremiumSessionAudio.swift */; };
+		C377379B1144C6B646127F59 /* AudiobookTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B329620C209CC48DA8A8DFE /* AudiobookTimeline.swift */; };
 		C58F700D3722F983C8201E64 /* ReadiumAdapterGCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 9A1FF1987239082F8E10D45D /* ReadiumAdapterGCDWebServer */; };
 		C5EC6A8ECBA6A58103BC475A /* AudiobookLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D362FA4D86D2B10317BB9A /* AudiobookLibraryTests.swift */; };
 		C8E2E0F7821CDE8520229136 /* Acknowledgements.txt in Resources */ = {isa = PBXBuildFile; fileRef = B672877F504A9B3263D2BE13 /* Acknowledgements.txt */; };
@@ -160,6 +162,7 @@
 		07747B13FF9A4C802D4C2A7E /* EPUBTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBTimeline.swift; sourceTree = "<group>"; };
 		10A182BEB0CC43515C3B41F3 /* AudiobookRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookRecording.swift; sourceTree = "<group>"; };
 		1350567BB8A470E082740AA3 /* FilesBatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesBatchTests.swift; sourceTree = "<group>"; };
+		1391219CC9BD68395E802BD0 /* AudiobookScrubber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookScrubber.swift; sourceTree = "<group>"; };
 		14283F5728672449FB60772F /* ReadingPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingPreferences.swift; sourceTree = "<group>"; };
 		154E4DC492D9D0A315F685A3 /* PremiumTestNarration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumTestNarration.swift; sourceTree = "<group>"; };
 		170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlaybackOutput.swift; sourceTree = "<group>"; };
@@ -167,6 +170,7 @@
 		1ADFFFD59DBF37999CC13B1F /* ArtImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtImageLoader.swift; sourceTree = "<group>"; };
 		1AF0778F78AF8C579937934F /* PaperFerry-en-revised.epub */ = {isa = PBXFileReference; path = "PaperFerry-en-revised.epub"; sourceTree = "<group>"; };
 		1B1AC835D0DA02531796E3C2 /* ArtworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkTests.swift; sourceTree = "<group>"; };
+		1B329620C209CC48DA8A8DFE /* AudiobookTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookTimeline.swift; sourceTree = "<group>"; };
 		1CFA1665610ACEBB3919D4A3 /* BrandConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandConfig.swift; sourceTree = "<group>"; };
 		1D830340E9DD16DC094687E1 /* ReaderPerformanceTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ReaderPerformanceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F20499C75CB74A88D2E577F /* PremiumDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumDownloads.swift; sourceTree = "<group>"; };
@@ -292,6 +296,7 @@
 		025A57744698B8B7B8E3987D /* Playback */ = {
 			isa = PBXGroup;
 			children = (
+				1391219CC9BD68395E802BD0 /* AudiobookScrubber.swift */,
 				170DBDB5F0B72CC580DC3C1C /* NativePlaybackOutput.swift */,
 				75AD2ED6B57D04725C49C874 /* PlaybackCoordinator.swift */,
 				E71C53F69C5DE5F989D992E0 /* PlaybackPanel.swift */,
@@ -432,6 +437,7 @@
 				10A182BEB0CC43515C3B41F3 /* AudiobookRecording.swift */,
 				0020C5C1CDAEE44AE11DA404 /* AudiobookScreen.swift */,
 				D7E13363CC73F4C268A35064 /* AudiobookSelection.swift */,
+				1B329620C209CC48DA8A8DFE /* AudiobookTimeline.swift */,
 				F6BC9BB40003930ADDE986E1 /* AudiobookTransport.swift */,
 				571CD081BD041FD63D5EB9C3 /* ElevenLabsConnection.swift */,
 				CA73AC354BDC3D35CDE16B45 /* ElevenLabsNarration.swift */,
@@ -867,7 +873,9 @@
 				672181884970C9705E22DA5F /* AudiobookLibrary.swift in Sources */,
 				7848BC3475593C4C3677674F /* AudiobookRecording.swift in Sources */,
 				17D6D197BF155D9C7C72F61F /* AudiobookScreen.swift in Sources */,
+				4DC57B9FBA72D16FC7219CA6 /* AudiobookScrubber.swift in Sources */,
 				22078714916ECAF5282AFDFA /* AudiobookSelection.swift in Sources */,
+				C377379B1144C6B646127F59 /* AudiobookTimeline.swift in Sources */,
 				3DF5E755506ECDDEB8C451C3 /* AudiobookTransport.swift in Sources */,
 				D2F2CA040BD7C957103C60F2 /* BookJacket.swift in Sources */,
 				F1860AE862866F9F326A3981 /* BrandConfig.swift in Sources */,

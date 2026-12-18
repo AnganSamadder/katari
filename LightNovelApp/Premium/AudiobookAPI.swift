@@ -34,10 +34,18 @@ struct AudiobookQuote: Codable, Sendable, Equatable {
 }
 
 struct AudiobookStatus: Codable, Sendable, Equatable {
-    struct Role: Codable, Sendable, Equatable, Identifiable {
+    struct Role: Codable, Sendable, Hashable, Identifiable {
         let id: String
         let name: String
         let voice: String
+        var voiceKey: String? = nil
+        // Other display names already present in the original chapter files.
+        var aliases: [String]? = nil
+
+        var hasValidAliases: Bool {
+            guard let aliases else { return true }
+            return aliases.count <= 8 && aliases.allSatisfy { (1...64).contains($0.utf16.count) }
+        }
     }
     let id: String
     let state: String
@@ -67,8 +75,9 @@ struct AudiobookStatus: Codable, Sendable, Equatable {
         }
         if let cast {
             guard cast.count <= 40, Set(cast.map(\.id)).count == cast.count,
-                  cast.allSatisfy({ AudiobookVoice.validID($0.id) && (1...64).contains($0.name.utf16.count)
-                      && (1...200).contains($0.voice.utf16.count) }) else { throw AudiobookServiceError.invalidResponse }
+                  cast.allSatisfy({ AudiobookVoice.validID($0.id) && $0.hasValidAliases && (1...64).contains($0.name.utf16.count)
+                      && (1...200).contains($0.voice.utf16.count)
+                      && ($0.voiceKey?.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil || $0.voiceKey == nil) }) else { throw AudiobookServiceError.invalidResponse }
         }
         var next = 0
         for part in parts {

@@ -25,6 +25,7 @@ export const usage = `Katari personal narration · Mac
   scripts/katari-voices estimate BOOK.epub      Offline. No provider requests
   scripts/katari-voices check BOOK.epub         Check models, quota and voices only
   scripts/katari-voices render BOOK.epub --output VOICES.katariaudio
+  scripts/katari-voices combine BOOK.epub PART1.katariaudio PART2.katariaudio ... --output BOOK.katariaudio
   scripts/katari-voices reconcile BOOK.epub     Review an interrupted request
   scripts/katari-voices archive-list            List this profile’s private backups
   scripts/katari-voices archive-saved BOOK.epub Back up previously saved audio for this edition
@@ -55,7 +56,7 @@ export function isSeriesAction(action: string) {
 const file = z.string().min(1).optional();
 const passage = z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).optional();
 const command = z.strictObject({
-  action: z.enum([...seriesActions, "login", "status", "models", "voices", "logout", "estimate", "check", "render", "reconcile",
+  action: z.enum([...seriesActions, "login", "status", "models", "voices", "logout", "estimate", "check", "render", "combine", "reconcile",
     "archive-list", "archive-saved", "archive-retry", "archive-restore", "archive-delete"]),
   path: z.string().min(1).optional(), output: z.string().endsWith(".katariaudio").optional(),
   billing: z.enum(["chatgpt", "api"]).default("chatgpt"),
@@ -94,9 +95,15 @@ export function parseCommand(args: string[]) {
     } });
     const names = tokens.filter(t => t.kind === "option").map(t => t.name);
     if (new Set(names).size !== names.length) throw new Error();
-    const [action, path] = positionals;
+    const [action, path, ...files] = positionals;
     const { "review-audio": reviewAudio, "retake-characters": retakeCharacters, "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, "from-series": fromSeries, ...options } = values;
     const result = command.parse({ action, path, reviewAudio, retakeCharacters, skipQuota, checkOnly, replacementOnly, fromSeries, ...options });
+    if (action === "combine") {
+      if (names.length !== 1 || !result.output || !path || files.length < 2 ||
+          files.some(f => !f.endsWith(".katariaudio"))) throw new Error();
+      result.scope = "book";
+      return { ...result, files };
+    }
     const series = isSeriesAction(action);
     if (series) result.scope = "book";
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
@@ -126,7 +133,7 @@ export function parseCommand(args: string[]) {
         (checkOnly && (action !== "audition" || values.json)) ||
         (skipQuota && !checkOnly && !["voices", "check"].includes(action)) ||
         (values.billing && !["models", "estimate", "check", "render", "prepare", "research", "review"].includes(action))) throw new Error();
-    return result;
+    return { ...result, files };
   } catch {
     throw new LocalError(usage);
   }
