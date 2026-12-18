@@ -3,6 +3,9 @@ import SwiftUI
 struct LibraryStorage: View {
     let files: [EditionFiles]
     @State private var measurement = Measurement.loading
+    @State private var audiobookBytes: Int?
+    @State private var confirmPurge = false
+    @State private var purgeFailed = false
 
     private enum Measurement {
         case loading, ready(LibraryStorageTotals), unavailable
@@ -25,8 +28,27 @@ struct LibraryStorage: View {
             NavigationLink("Manage downloaded narration") {
                 PremiumDownloadsScreen(store: PremiumEnvironment.downloads)
             }
+            if let audiobookBytes, audiobookBytes > 0 {
+                Section("Audiobooks") {
+                    row("Offline recordings", value: Int64(audiobookBytes).formatted(.byteCount(style: .file)))
+                    Button("Remove audiobook downloads", role: .destructive) { confirmPurge = true }
+                        .alert("Remove offline audiobook files?", isPresented: $confirmPurge) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Remove", role: .destructive) {
+                                Task {
+                                    purgeFailed = !(await AudiobookLibrary.shared.purgeDownloads())
+                                    self.audiobookBytes = try? await AudiobookFiles.shared.storedBytes()
+                                }
+                            }
+                        } message: {
+                            Text("You’ll need the original .katariaudio files to import Mac recordings again. Recordings and credits in your account stay there.")
+                        }
+                }
+            }
+            if purgeFailed { Text("Some offline audio could not be removed. Try again.") }
         }
         .navigationTitle("On-device storage")
+        .task { audiobookBytes = try? await AudiobookFiles.shared.storedBytes() }
         .task(id: files.map(\.directory), priority: .utility) {
             measurement = .loading
             do {

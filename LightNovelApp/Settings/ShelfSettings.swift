@@ -44,6 +44,10 @@ struct ShelfSettings: View {
                                 Text("Device narration reads passages aloud using a voice installed on this device.")
                             }
                             Section("Premium narration") {
+                                if AudiobookEnvironment.api != nil {
+                                    Text("Checking for an audiobook sends book and passage fingerprints, language and lengths to Katari. They can identify a book. A free match plays without sending the original text.")
+                                    Text("If you approve new audio, Katari sends your title and selected text to OpenAI to direct the cast. ElevenLabs receives the lines to speak and nearby context. Katari stores your cast, passage fingerprints and recordings. Delete a recording in Premium voice. Only the narrator choice is shared when you vote.")
+                                }
                                 Text("Turn on Allow cloud text submission in Premium voice, then review the passage range and estimated cost for each chapter. When you approve the chapter, Katari sends the passage text to ElevenLabs to generate audio.")
                                 Text("To disconnect your key, choose Disconnect in Premium voice. To manage saved audio, choose Manage downloaded narration in On-device storage.")
                             }

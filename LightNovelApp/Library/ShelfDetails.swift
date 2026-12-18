@@ -89,6 +89,9 @@ struct BookDetails: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This deletes the imported EPUB, its reading position, bookmarks, local edits, voice override, and collection memberships. The source file in Files is kept.")
+                if !AudiobookLibrary.shared.entries(for: edition).isEmpty || AudiobookLibrary.shared.pending(for: edition) != nil {
+                    Text("Offline audio is removed. Approved requests keep running. Import the same EPUB again to manage your recordings. For recordings from your Mac, import the .katariaudio file again too.")
+                }
             }
             .alert("Library", isPresented: Binding(
                 get: { error != nil || store.message != nil },
@@ -102,7 +105,7 @@ struct BookDetails: View {
     }
 
     private func selectVoice(_ id: String?) {
-        guard id != store.voice(in: edition) else { return }
+        guard id != store.voice(in: edition) || AudiobookLibrary.shared.selected(for: edition) != nil else { return }
         if let id {
             refreshVoices()
             guard voices.contains(where: { $0.identifier == id }) else {

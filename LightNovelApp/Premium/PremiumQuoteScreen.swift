@@ -6,27 +6,40 @@ struct PremiumQuoteScreen: View {
     let player: PlaybackCoordinator?
     var didStartPlayback: () -> Void = {}
     @State private var job: Task<Void, Never>?
+    @State private var showingAudiobooks: Bool?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let hasAudiobooks = AudiobookEnvironment.api != nil || !AudiobookLibrary.shared.entries(for: edition).isEmpty
+        let audiobooks = showingAudiobooks ?? (hasAudiobooks || PremiumEnvironment.connection == nil)
         NavigationStack {
             Group {
-                if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
+                if audiobooks {
+                    AudiobookScreen(edition: edition, position: position, player: player, didStartPlayback: didStartPlayback,
+                                    api: AudiobookEnvironment.api, job: $job)
+                } else if let connection = PremiumEnvironment.connection, let store = PremiumEnvironment.preferenceStore {
                     ChapterEstimate(edition: edition, position: position, player: player, connection: connection, didStartPlayback: didStartPlayback, job: $job)
                         .defaultAppStorage(store)
                 } else {
                     Text("Premium voice connection is unavailable in this build.").padding()
                 }
             }
-            .navigationTitle("Premium voice")
+            .navigationTitle(audiobooks && hasAudiobooks ? "Audiobook" : "Premium voice")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if PremiumEnvironment.connection != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(audiobooks ? "Personal key" : hasAudiobooks ? "Audiobook" : "From Mac") { showingAudiobooks = !audiobooks }
+                            .disabled(job != nil)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         job?.cancel()
                         player?.stopCachedPreview()
                         dismiss()
                     }
+                    .disabled(audiobooks && job != nil)
                 }
             }
             .interactiveDismissDisabled(job != nil)

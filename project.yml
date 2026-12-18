@@ -51,6 +51,7 @@ targets:
         CFBundleDisplayName: $(APP_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KatariAudiobookURL: $(KATARI_AUDIOBOOK_URL)
         CFBundleDocumentTypes:
           - CFBundleTypeName: EPUB Book
             LSHandlerRank: Alternate
@@ -75,7 +76,11 @@ targets:
   LightNovelAppTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [LightNovelAppTests]
+    sources:
+      - LightNovelAppTests
+      - path: Fixtures/narration
+        excludes: [README.md]
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.local.lightnovel.reader.tests

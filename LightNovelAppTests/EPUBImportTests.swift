@@ -1319,12 +1319,15 @@ extension EPUBImportTests {
             [Array.from(CSS.highlights.get('katari-current') ?? [], String).join(''),
              String(!!document.querySelector('[data-katari-ruby-current],[data-katari-ruby-bands]'))]
             """
-        func expectMark(_ quote: String, ruby: Bool, href: String? = nil, line: UInt = #line) async throws {
+        func expectMark(_ quote: String, ruby: Bool, href: String? = nil, afterInitialFollow: Bool = false,
+                        line: UInt = #line) async throws {
+            // The first follow render assigns the document ID in the same WebKit turn that updates the mark.
+            let script = afterInitialFollow ? "document.katariFollowDocumentID == null ? null : \(marks)" : marks
             var seen: [String]?
             let deadline = ContinuousClock.now + .seconds(10)
             repeat {
                 if let pane = readerPane(in: host), let page = VisiblePassage.settledPage(in: pane) {
-                    seen = try? await page.evaluateJavaScript(marks) as? [String]
+                    seen = try? await page.evaluateJavaScript(script) as? [String]
                     let chapter = try? await page.evaluateJavaScript("window.readium?.link?.href") as? String
                     if seen == [quote, String(ruby)], href == nil || chapter == href { return }
                 }
@@ -1333,7 +1336,8 @@ extension EPUBImportTests {
             XCTFail("Expected the passage and ruby marks to match playback; observed \(String(describing: seen))", line: line)
         }
 
-        try await expectMark("First landing.", ruby: false)
+        XCTAssertFalse(player.isPlaying)
+        try await expectMark("", ruby: false, href: edition.passages[0].anchor.href, afterInitialFollow: true)
         player.seek(to: target)
         player.play()
         let spoken = edition.passages[target].anchor.quote
@@ -1400,6 +1404,35 @@ extension EPUBImportTests {
         XCTAssertEqual(remaining, [spoken, "true"])
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.position, target)
+    }
+
+    @MainActor
+    func testFollowIdentifiesTheLoadedDocumentAcrossRoundedClockReadings() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        func load(_ text: String) async {
+            let navigation = EPUBTestNavigation()
+            web.navigationDelegate = navigation
+            web.loadHTMLString("<p>\(text)</p>", baseURL: nil)
+            await fulfillment(of: [navigation.ready], timeout: 10)
+        }
+        func viewport(reporting time: Int) async throws -> [Double] {
+            // WebKit returned different rounded time origins on consecutive reads of a stationary page.
+            _ = try await web.evaluateJavaScript("""
+                Object.defineProperty(performance, "timeOrigin", {value: \(time), configurable: true}); true
+                """)
+            let result = try await web.evaluateJavaScript(ReaderAudioFollow.viewportScript)
+            return try XCTUnwrap(result as? [Double])
+        }
+
+        await load("First chapter")
+        let initial = try await viewport(reporting: 1000)
+        let rounded = try await viewport(reporting: 1001)
+        XCTAssertEqual(initial, rounded, "A clock reading must not detach the reader from its document")
+
+        await load("Second chapter")
+        let replacement = try await viewport(reporting: 1000)
+        XCTAssertEqual(initial.prefix(4), replacement.prefix(4))
+        XCTAssertNotEqual(initial.last, replacement.last, "A replacement document can occupy the same viewport")
     }
 
     @MainActor

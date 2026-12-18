@@ -1,6 +1,8 @@
 .artifacts/
 DerivedData/
 *.xcuserstate
+*.katariaudio
+*.katariaudio.*.tmp
 xcuserdata/
 Config/Local.xcconfig
 .DS_Store

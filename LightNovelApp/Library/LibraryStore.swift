@@ -310,8 +310,9 @@ final class LibraryStore {
     @discardableResult
     func setVoice(_ value: String?, in edition: Edition) -> Bool {
         guard let book = books[edition.id] else { return false }
-        guard book.voice != value else { return true }
-        return change { book.voice = value }
+        guard book.voice == value || change({ book.voice = value }) else { return false }
+        AudiobookLibrary.shared.deselect(edition)
+        return true
     }
 
     func markOpened(_ edition: Edition) {
@@ -395,6 +396,11 @@ final class LibraryStore {
         books.removeValue(forKey: edition.id)
         editions.removeAll { $0.id == edition.id }
         clearTemporaryFile(directory(bookDirectoryID))
+        Task { [weak self] in
+            if !(await AudiobookLibrary.shared.removeEdition(edition)) {
+                self?.message = "Some downloaded audio could not be removed. Check On-device storage."
+            }
+        }
     }
 
     private func clearTemporaryFile(_ url: URL) {

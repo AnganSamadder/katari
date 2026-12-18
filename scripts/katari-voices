@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if [ ! -x "$root/Backend/node_modules/.bin/tsx" ]; then
+    echo 'Install dependencies first with npm ci --prefix Backend from the Katari checkout.' >&2
+    exit 1
+fi
+exec "$root/Backend/node_modules/.bin/tsx" "$root/Backend/personal/cli.ts" "$@"

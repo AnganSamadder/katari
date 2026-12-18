@@ -1,0 +1,156 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+import { checkVoices, checkRoster } from "../personal/voices";
+import { parseCommand, approvalText, billingFor, describe, requireVoiceBalance } from "../personal/commands";
+import { prepareBook, readTranscript, sha } from "../personal/book";
+import { measure } from "../personal/estimate";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+const quota = () => Response.json({ tier: "free", character_limit: 10000, character_count: 700 });
+const example = { voice_id: "narrator", category: "generated", name: "Sensitive actor name",
+  labels: { language: "en", accent: "British", gender: "female", age: "young" } };
+
+it("checks user and voice metadata only and keeps the director away from cloned or unidentified voices", async () => {
+  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({ voices: [
+    example, { voice_id: "unlabeled" }, { ...example, voice_id: "clone", category: "cloned" },
+    { ...example, voice_id: "de", labels: { language: "de" } },
+    { ...example, voice_id: "high", available_for_tiers: ["business"] },
+    { ...example, voice_id: "bad", sharing: { rate: 2 } },
+  ], has_more: true, next_page_token: "two" })).mockResolvedValueOnce(Response.json({
+    voices: [{ ...example, voice_id: "second", category: "premade" }], has_more: false,
+  }));
+  vi.stubGlobal("fetch", requests);
+  const result = await checkVoices("voice-key", "en");
+  expect(result.remaining).toBe(9300);
+  expect(result.voices.map(v => v.voiceId)).toEqual(["narrator","second"]);
+  expect(result.voices[0].style).toContain("British");
+  expect(JSON.stringify(result)).not.toContain("Sensitive");
+  expect(requests.mock.calls[2][0].toString()).toContain("next_page_token=two");
+  for (const [url, options] of requests.mock.calls) {
+    expect(new URL(url.toString()).origin).toBe("https://api.elevenlabs.io");
+    expect(options?.method).toBe("GET");
+    expect(options?.redirect).toBe("error");
+    expect(options?.body).toBeUndefined();
+    expect(new Headers(options?.headers).get("xi-api-key")).toBe("voice-key");
+  }
+});
+
+it("will not substitute a different voice or expose a provider error", async () => {
+  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [example], has_more: false,
+  })).mockResolvedValueOnce(Response.json({ message: "Private error" }, { status: 401 }));
+  vi.stubGlobal("fetch", requests);
+  await expect(checkVoices("key", "en", [{ voiceId: "lost", style: "voice", language: "en" }])).rejects.toThrow(/voice/i);
+  await expect(checkVoices("key", "en")).rejects.toThrow(/User read.*--skip-quota.*voices.*check/);
+});
+
+it("defaults to ChatGPT and an Astra preview, and requires an explicit API choice", async () => {
+  const defaults = parseCommand(["estimate", "file.epub"]);
+  expect(defaults).toMatchObject({ action: "estimate", scope: "preview", model: "gpt-6.3-astra", billing: "chatgpt", from: 0 });
+  const session = { accessToken: vi.fn() };
+  const key = vi.fn().mockResolvedValue("api-test");
+  expect(await billingFor(defaults.billing, session, key)).toEqual({ plan: session });
+  expect(key).not.toHaveBeenCalled();
+  expect(await billingFor(parseCommand(["check", "file.epub", "--billing", "api"]).billing, session, key))
+    .toEqual({ apiKey: "api-test" });
+  expect(session.accessToken).not.toHaveBeenCalled();
+  for (const args of [["check"], ["render", "file.epub"], ["login", "--billing", "api"],
+    ["render","file.epub","--output","book.wav"], ["check", "file.epub", "--profile", "../other"],
+    ["check", "file.epub", "--billing", "auto"], ["estimate", "file.epub", "--approve"],
+    ["check", "file.epub", "--scope", "book", "--from", "9"], ["check", "file.epub", "--from", "0"]])
+    expect(() => parseCommand(args)).toThrow();
+});
+
+it("binds explicit approval to model, billing and selected range, with no prose in estimates", async () => {
+  const text = "This paragraph stays private.";
+  const book = readTranscript({ work: sha("work"), language: "en", editionID: sha("edition"), title: "Private",
+    model: "gpt-6.3-astra", passages: [{ hash: sha(text), count: [...text].length }], texts: [text], offset: 5, chapters: [0] });
+  const quote = await measure(prepareBook(book));
+  const plan = approvalText(quote, "chatgpt");
+  expect(plan).toContain("CHATGPT");
+  expect(plan).not.toBe(approvalText(quote, "api"));
+  expect(plan).not.toBe(approvalText({ ...quote, model: "gpt-6.2-sol" }, "chatgpt"));
+  expect(plan).not.toBe(approvalText({ ...quote, start: 4 }, "chatgpt"));
+  expect(describe(quote,"chatgpt")).toContain("6");
+  expect(describe(quote,"chatgpt")).not.toContain(text);
+});
+
+it("can check voice availability alone without choosing a book or starting a generation", () => {
+  expect(parseCommand(["voices"])).toMatchObject({ action: "voices", billing: "chatgpt" });
+  expect(() => parseCommand(["voices", "file.epub"])).toThrow();
+});
+
+it("checks voices without User access and never treats an unknown balance as permission to record", async () => {
+  vi.stubEnv("KATARI_VOICES", undefined);
+  expect(parseCommand(["check", "file.epub", "--skip-quota"]).skipQuota).toBe(true);
+  expect(parseCommand(["voices", "--skip-quota"]).skipQuota).toBe(true);
+  for (const args of [["render", "file.epub", "--output", "test.katariaudio"], ["estimate", "file.epub"], ["login"]])
+    expect(() => parseCommand([...args, "--skip-quota"])).toThrow();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ voices: [example], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  const check = await checkRoster("key", "en", { skipQuota: true });
+  expect(check.tier).toBeUndefined();
+  expect(check.balance).toContain("dashboard");
+  expect(check.voices.length).toBe(1);
+  expect(() => requireVoiceBalance(check.remaining)).toThrow(/balance/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0][0])).toContain("/v2/voices?");
+  expect(fetcher.mock.calls[0][1]?.method).toBe("GET");
+});
+
+it("reports remaining quota even for a new account with no automatic voice choices", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [], has_more: false,
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(checkVoices("key", "en")).rejects.toThrow(/free.*9300.*No suitable voices/);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("stops an unfunded render before calling either paid service", () => {
+  expect(() => requireVoiceBalance(0)).toThrow(/balance/);
+  expect(() => requireVoiceBalance(500)).not.toThrow();
+});
+
+it("can drop an unavailable unused candidate but keeps every assigned voice pinned", async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => String(url).includes("subscription")
+    ? quota() : Response.json({ voices: [example], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  const selected = ["narrator", "missing"].map(voiceId => ({ voiceId, language: "en", style: "Warm" }));
+  expect((await checkVoices("key", "en", selected, ["narrator"])).voices).toEqual(selected.slice(0, 1));
+  await expect(checkVoices("key", "en", selected, ["missing"])).rejects.toThrow(/missing/);
+});
+
+it("keeps voice labels decodable when a non-BMP character would cross the iPhone length limit", async () => {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [{ ...example, labels: { description: "x".repeat(199) + "🛶" } }], has_more: false,
+  })));
+  expect((await checkVoices("key", "en")).voices[0].style).toBe("x".repeat(199));
+});
+
+it("applies a narrowed roster before reusing saved choices and refuses to cast around a removed actor", async () => {
+  const selected = ["narrator", "guest"].map(voiceId => ({ voiceId, language: "en", style: "Warm" }));
+  const fetcher = vi.fn<typeof fetch>(async url => String(url).includes("subscription")
+    ? quota() : Response.json({ voices: [example, { ...example, voice_id: "guest" }], has_more: false }));
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubEnv("KATARI_VOICES", JSON.stringify(selected.slice(0, 1)));
+  const options = { saved: selected, assigned: ["narrator"] };
+  expect((await checkRoster("key", "en", options)).voices).toEqual(selected.slice(0, 1));
+  await expect(checkRoster("key", "en", { ...options, assigned: ["guest"] })).rejects.toThrow(/missing/);
+  vi.stubEnv("KATARI_VOICES", "");
+  await expect(checkRoster("key", "en", options)).rejects.toThrow();
+});
+
+it("revalidates automatic voice sources when reopening a cast", async () => {
+  vi.stubEnv("KATARI_VOICES", undefined);
+  const saved = [{ voiceId: "narrator", language: "en", style: "Warm" }];
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(quota()).mockResolvedValueOnce(Response.json({
+    voices: [{ ...example, sharing: { rate: 3 } }], has_more: false,
+  })));
+  await expect(checkRoster("key", "en", { saved, assigned: ["narrator"] })).rejects.toThrow(/missing/);
+});
+
+it("normalizes local profile names on a case-insensitive Mac and refuses contradictory billing flags", () => {
+  expect(parseCommand(["status", "--profile", "My-Name"]).profile).toBe("my-name");
+  expect(() => parseCommand(["check", "file.epub", "--billing", "chatgpt", "--billing", "api"])).toThrow();
+});

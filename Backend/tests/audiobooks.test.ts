@@ -1,0 +1,576 @@
+import auditions from "../../Fixtures/narration/expected-roles.json";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { convexTest, type TestConvex } from "convex-test";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { internal } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import schema from "../convex/schema";
+
+const modules = import.meta.glob("../convex/**/*.{ts,js}");
+const key = randomBytes(32).toString("hex");
+const reader = randomBytes(32).toString("hex");
+const hash = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
+const original = ["A lantern rose. 🏮", "Mira ran."];
+const price = [...original.join("")].length;
+const initial = 500;
+const voices = [{ voiceId: "n", style: "warm", language: "*" }, { voiceId: "m", style: "dry", language: "*" }];
+
+function direct(body: { input: string }) {
+  const { spans } = JSON.parse(body.input);
+  const reply = {
+    roles: [{ roleId: "narrator", voiceId: "n", description: "Warm", aliases: [] },
+      { roleId: "mira", voiceId: "m", description: "Quick", aliases: ["Mira"] }],
+    pronunciations: [],
+    spans: spans?.map(({ id, text }: { id: string; text: string }) => ({
+      id, roleId: /^[“「]/.test(text) ? "mira" : "narrator", kind: /^[“「]/.test(text) ? "dialogue" : "narration",
+      delivery: "neutral", pause: "none", uncertain: false, dependsOnContext: text === "“Wait!”",
+    })),
+  };
+  return Response.json({ status: "completed", output: [{
+    type: "message", role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: JSON.stringify(reply) }],
+  }] });
+}
+
+// Ten milliseconds per Unicode scalar, with a 100 ms silent splice between turns.
+function recording(inputs: { text: string; voice_id: string }[]) {
+  const characters: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let pcm = "";
+  const voice_segments = inputs.map(({ text, voice_id }, i) => {
+    if (i) pcm += "\0".repeat(2400 * 2);
+    const first = characters.length;
+    for (const character of text) {
+      characters.push(character);
+      starts.push(pcm.length / 48000);
+      pcm += "\x10\x10".repeat(240);
+      ends.push(pcm.length / 48000);
+    }
+    return {
+      voice_id, dialogue_input_index: i, character_start_index: first, character_end_index: characters.length,
+      start_time_seconds: starts[first], end_time_seconds: ends.at(-1),
+    };
+  });
+  return Response.json({
+    audio_base64: btoa(pcm), voice_segments,
+    alignment: { characters, character_start_times_seconds: starts, character_end_times_seconds: ends },
+  }, { headers: { "request-id": "take", "character-cost": String(characters.length) } });
+}
+
+let t: TestConvex<typeof schema>;
+const render = vi.fn(recording);
+const provider = vi.fn<typeof fetch>(async (url, options) => {
+  const body = JSON.parse(String(options?.body));
+  if (url === "https://api.openai.com/v1/responses") return direct(body);
+  if (url === "https://api.elevenlabs.io/v1/text-to-dialogue/with-timestamps?output_format=pcm_24000") {
+    return render(body.inputs);
+  }
+  throw new Error("Unexpected outbound request");
+});
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubEnv("APPLE_ENVIRONMENT", undefined);
+  vi.stubEnv("TEST_CREDIT_CAP", String(initial));
+  vi.stubEnv("KATARI_GENERATION_ENABLED", "true");
+  vi.stubEnv("KATARI_VOICES", JSON.stringify(voices));
+  vi.stubEnv("KATARI_CATALOG_OWNER", hash(key));
+  vi.stubEnv("OPENAI_API_KEY", "fixture");
+  vi.stubEnv("ELEVENLABS_API_KEY", "fixture");
+  vi.stubGlobal("fetch", provider);
+  t = convexTest(schema, modules);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+function grant() {
+  return t.mutation(internal.credits.grant, { owner: hash(key), key: "test", amount: initial });
+}
+
+async function balance() {
+  return (await call("account", {})).balance;
+}
+
+function post(route: string, body: object, secret = key) {
+  return t.fetch("/v1/audiobooks/" + route, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", ...(secret && { "X-Katari-Key": secret }) },
+  });
+}
+
+type Job = {
+  id: Id<"books">; state: string; used: number;
+  parts: { id: Id<"parts">; sha256: string; frames: number; starts: number[] }[];
+};
+type Quote = { token: string; credits: number; balance: number; reused: number; uploads: number[] };
+type Routes = {
+  account: { balance: number }; quote: Quote; start: Job; cancel: Job; status: Job; delete: object; vote: object;
+};
+
+async function call<R extends keyof Routes>(route: R, body: object, secret = key): Promise<Routes[R]> {
+  const response = await post(route, body, secret);
+  const result = await response.json();
+  expect(response.status, route + " " + JSON.stringify(result)).toBe(200);
+  return result;
+}
+
+async function denied(route: string, body: object, secret = key) {
+  const response = await post(route, body, secret);
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(response.status).toBeLessThan(500);
+  const result = await response.json();
+  expect(result).toEqual({ error: expect.stringMatching(/^[a-z_]+$/) });
+  return result.error;
+}
+
+function selection(texts = original) {
+  return {
+    work: hash("The Lantern"), language: "en", model: "gpt-6.3-astra", narrator: "n",
+    passages: texts.map(text => ({ hash: hash(text), count: [...text].length })), chapters: [0],
+  };
+}
+
+async function prepare(texts = original, secret = key, chapters = [0], language = "en") {
+  const input = { ...selection(texts), chapters, language };
+  const quote = await call("quote", input, secret);
+  const order = {
+    ...input, token: quote.token, request: randomUUID(), approved: true, maxCredits: quote.credits,
+    ...(quote.credits && { title: "The Lantern", texts: quote.uploads.map(i => texts[i]) }),
+  };
+  return { quote, order };
+}
+
+async function finish({ id }: Job, secret = key) {
+  // Drain immediate workers without jumping ahead to their 12-minute watchdogs.
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10));
+  return call("status", { id }, secret);
+}
+
+async function audio(part: Job["parts"][number], secret = key) {
+  const response = await post("audio", { id: part.id }, secret);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("audio/wav");
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("RIFF");
+  expect(bytes.length).toBe(44 + 2 * part.frames);
+  expect(hash(bytes)).toBe(part.sha256);
+  return bytes;
+}
+
+test("one paid start, free replay without uploading prose, and a paid single-passage edit", async () => {
+  await grant();
+  const { quote, order } = await prepare();
+  expect(quote).toMatchObject({ credits: price, balance: initial, reused: 0, total: 2 });
+  expect(provider).not.toHaveBeenCalled();
+
+  const started = await call("start", order);
+  expect(started.state).toBe("queued");
+  expect((await call("start", order)).id).toBe(started.id);
+  expect(await balance()).toBe(initial - price);
+  const book = await finish(started);
+  expect(book).toMatchObject({ state: "ready", completed: 2, used: price, narrator: "n", shared: false });
+  expect(book).toMatchObject({ cast: [
+    { id: "narrator", name: "Narrator", voice: "warm" },
+    { id: "mira", name: "Mira", voice: "dry" },
+  ] });
+  expect(book.parts).toHaveLength(1);
+  const firstFrames = [...original[0]].length * 240;
+  expect(book.parts[0]).toMatchObject({ first: 0, starts: [0, firstFrames + 2400] });
+  const bytes = await audio(book.parts[0]);
+  expect((await call("start", order)).id).toBe(started.id);
+  expect(render).toHaveBeenCalledOnce();
+
+  provider.mockClear();
+  const replay = await prepare();
+  expect(replay.quote).toMatchObject({ credits: 0, balance: initial - price, reused: 2 });
+  expect(replay.order).not.toHaveProperty("texts");
+  expect(await denied("start", { ...replay.order, texts: original })).toBe("invalid_input");
+  const copy = await call("start", replay.order);
+  expect(copy).toMatchObject({ state: "ready", used: 0 });
+  expect((await audio(copy.parts[0])).length).toBe(bytes.length);
+  expect(copy.parts[0].sha256).toBe(book.parts[0].sha256);
+  expect(provider).not.toHaveBeenCalled();
+
+  const replacement = "Mira waited.";
+  const edit = await prepare([original[0], replacement]);
+  expect(edit.quote).toMatchObject({ credits: replacement.length, reused: 1, balance: initial - price });
+  const revision = await finish(await call("start", edit.order));
+  expect(revision).toMatchObject({ state: "ready", used: replacement.length, completed: 2 });
+  expect(render).toHaveBeenCalledTimes(2);
+  expect(render).toHaveBeenLastCalledWith([{ text: replacement, voice_id: "n" }]);
+  expect(await balance()).toBe(initial - price - replacement.length);
+  const reused = await audio(revision.parts[0]);
+  expect(revision.parts[0].frames).toBe(firstFrames + 1200);
+  expect(hash(reused.subarray(44))).toBe(hash(bytes.subarray(44, reused.length)));
+  expect(await t.query(ctx => ctx.db.query("scripts").first())).toBeNull();
+
+  // A replay retains the shared file even after the first private manifest is erased.
+  await call("delete", { id: book.id });
+  await denied("audio", { id: book.parts[0].id });
+  await audio(copy.parts[0]);
+});
+
+test("authentication, approval, exact text and an affordable bound precede any paid provider request", async () => {
+  await denied("quote", selection(), "");
+  await denied("quote", selection(), "malformed");
+  const { order } = await prepare();
+  expect(await denied("start", order)).toBe("insufficient_credits");
+  await grant();
+  const { order: approved } = await prepare();
+  expect(await denied("start", { ...approved, approved: undefined })).toBe("invalid_input");
+  expect(await denied("start", { ...approved, maxCredits: price - 1 })).toBe("stale");
+  expect(await denied("start", { ...approved, texts: [original[0], "Mira sat."] })).toBe("invalid_input");
+  expect(await denied("start", { ...approved, texts: undefined })).toBe("invalid_input");
+  expect(await denied("start", { ...approved, token: hash("stale") })).toBe("stale");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await balance()).toBe(initial);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+test("an active order cannot be skipped while quoting the same work on another device", async () => {
+  await grant();
+  const { order } = await prepare();
+  const running = await call("start", order);
+  expect(await denied("quote", selection())).toBe("busy");
+  const second = { ...order, request: randomUUID() };
+  expect(await denied("start", second)).toBe("busy");
+  await finish(running);
+  expect(await denied("start", second)).toBe("stale");
+  expect((await prepare()).quote.credits).toBe(0);
+  expect(await balance()).toBe(initial - price);
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("cancelling before dispatch releases the hold and scheduled work cannot restart it", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { id } = await call("start", order);
+  expect(await balance()).toBe(initial - price);
+  await denied("cancel", { id }, reader);
+  expect((await call("cancel", { id })).state).toBe("cancelled");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await call("status", { id })).state).toBe("cancelled");
+  expect(await balance()).toBe(initial);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+test("private recordings, votes, audio and deletion stay with the buyer", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { id, parts } = await finish(await call("start", order));
+  const clip = { id: parts[0].id };
+  expect((await prepare(original, reader)).quote).toMatchObject({ credits: price, reused: 0, shared: false });
+  await denied("status", { id }, reader);
+  expect(await denied("audio", clip, reader)).toBe("access_denied");
+  await denied("vote", { id, recommend: true }, reader);
+  await denied("delete", { id }, reader);
+  expect(await call("vote", { id, recommend: true })).toEqual({});
+  expect(await call("status", { id })).toMatchObject({ recommended: true });
+  expect(await call("vote", { id, recommend: false })).toEqual({});
+  await audio(parts[0]);
+  expect(await call("delete", { id })).toEqual({});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await denied("status", { id });
+  await denied("audio", clip);
+  expect((await prepare()).quote.credits).toBe(price);
+});
+
+test("a licensed master becomes free only for an entitled reader and revocation blocks existing clips", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { id: jobId } = await finish(await call("start", order));
+  const proof = { evidence: "review-42", expiresAt: Date.now() + 86_400_000 };
+  const ticket = { jobId, owner: hash(reader) };
+  await t.mutation(internal.catalog.grant, { editions: [{ ...proof, jobId, access: "entitled" }] });
+  expect((await prepare(original, reader)).quote.credits).toBe(price);
+  await t.mutation(internal.catalog.entitle, { ...proof, ...ticket });
+  const entitled = await prepare(original, reader);
+  expect(entitled.quote).toMatchObject({ credits: 0, reused: 2, shared: true, balance: 0 });
+  provider.mockClear();
+  const shared = await call("start", entitled.order, reader);
+  expect(shared).toMatchObject({ state: "ready", shared: true, used: 0 });
+  expect(await (await post("authorize", { id: shared.parts[0].id }, reader)).json()).toEqual({});
+  await denied("authorize", { id: shared.parts[0].id });
+  await audio(shared.parts[0], reader);
+  await t.mutation(internal.catalog.revoke, ticket);
+  expect(await denied("authorize", { id: shared.parts[0].id }, reader)).toBe("access_denied");
+  await denied("audio", { id: shared.parts[0].id }, reader);
+  expect(await call("status", { id: shared.id }, reader)).toMatchObject({ catalogUnavailable: true, cast: [] });
+  const { request, token } = entitled.order;
+  expect(await (await post("receipt", { request, token }, reader)).json())
+    .toMatchObject({ status: { id: shared.id, catalogUnavailable: true, used: 0 } });
+  await denied("status", { id: shared.id });
+  expect((await prepare(original, reader)).quote.credits).toBe(price);
+  await t.mutation(internal.catalog.entitle, { ...proof, ...ticket });
+  expect(await call("status", { id: shared.id }, reader)).toMatchObject({ catalogUnavailable: false });
+  await audio(shared.parts[0], reader);
+  const beforeWithdrawal = await prepare(original, reader);
+  await t.mutation(internal.catalog.withdraw, { jobIds: [jobId] });
+  await denied("start", beforeWithdrawal.order, reader);
+  await denied("audio", { id: shared.parts[0].id }, reader);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+test.each([[422, "failed"], [502, "uncertain"]] as const)(
+  "a provider HTTP %i is %s and replaying the request never dispatches again",
+  async (status, state) => {
+    await grant();
+    render.mockReturnValueOnce(new Response("private provider diagnostics", { status }));
+    const { order } = await prepare();
+    const book = await finish(await call("start", order));
+    expect(book).toMatchObject({ state, completed: 0, parts: [] });
+    expect(JSON.stringify(book)).not.toContain("private provider diagnostics");
+    expect(await call("start", order)).toMatchObject({ id: book.id, state });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(render).toHaveBeenCalledOnce();
+    expect(await balance()).toBe(initial);
+  },
+);
+
+test("a failed second chapter charges only delivered audio and a fresh quote reuses the first", async () => {
+  await grant();
+  render.mockImplementationOnce(recording).mockReturnValueOnce(new Response(null, { status: 502 }));
+  const { order } = await prepare(original, key, [0, 1]);
+  const book = await finish(await call("start", order));
+  const used = [...original[0]].length;
+  expect(book).toMatchObject({ state: "uncertain", completed: 1, used });
+  await audio(book.parts[0]);
+  expect(await balance()).toBe(initial - used);
+  const retry = await prepare(original, key, [0, 1]);
+  expect(retry.quote).toMatchObject({ reused: 1, credits: price - used });
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test("a lost acknowledgement can be recovered without another submission", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { request, token } = order;
+  const book = await finish(await call("start", order));
+  expect(await (await post("receipt", { request, token })).json()).toEqual({ status: book });
+  expect(await (await post("receipt", { request, token }, reader)).json()).toEqual({ status: null });
+  expect(await denied("receipt", { request, token: hash("other") })).toBe("stale");
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("a paid chapter survives a new title after the following chapter failed", async () => {
+  await grant();
+  const chapter = Array.from({ length: 10 }, (_, i) => "The lantern passed landing " + i + ".");
+  const text = [...chapter, "Another chapter."];
+  const { order } = await prepare(text, key, [0, chapter.length]);
+  render.mockImplementationOnce(recording).mockReturnValueOnce(new Response(null, { status: 502 }));
+  const book = await finish(await call("start", order));
+  expect(book).toMatchObject({ state: "uncertain", completed: chapter.length });
+  const changed = { ...selection(text), chapters: order.chapters, work: hash("Corrected title") };
+  expect(await call("quote", changed)).toMatchObject({ credits: text.at(-1)!.length, reused: 10 });
+  expect(await call("quote", changed, reader)).toMatchObject({ reused: 0 });
+});
+
+test("an empty receipt closes the exact late request before releasing the phone's pending order", async () => {
+  await grant();
+  const { order } = await prepare();
+  const { request, token } = order;
+  for (let i = 0; i < 2; i++) {
+    expect(await (await post("receipt", { request, token })).json()).toEqual({ status: null });
+  }
+  expect(await denied("start", order)).toBe("stale");
+  expect(await balance()).toBe(initial);
+  expect(provider).not.toHaveBeenCalled();
+  const completed = await finish(await call("start", { ...order, request: randomUUID() }));
+  expect(completed.used).toBe(price);
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("the deployment-wide daily limit counts dispatched scenes even on a provider failure", async () => {
+  vi.stubEnv("KATARI_DAILY_SCENES", "1");
+  await grant();
+  render.mockImplementationOnce(() => new Response("private", { status: 502 }));
+  const first = await finish(await call("start", (await prepare()).order));
+  expect(first.state).toBe("uncertain");
+  const next = await finish(await call("start", (await prepare()).order));
+  expect(next).toMatchObject({ state: "failed", error: "rate_limited", used: 0 });
+  expect(await balance()).toBe(initial);
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("a private addition remains available and reusable after revoking the catalog master", async () => {
+  await grant();
+  const source = await finish(await call("start", (await prepare()).order));
+  const proof = { evidence: "licensed 17", expiresAt: Date.now() + 86_400_000 };
+  const ticket = { jobId: source.id, owner: hash(reader) };
+  await t.mutation(internal.catalog.grant, { editions: [{ ...proof, jobId: source.id, access: "entitled" }] });
+  await t.mutation(internal.catalog.entitle, { ...proof, ...ticket });
+  await t.mutation(internal.credits.grant, { owner: hash(reader), key: "trial", amount: initial });
+  const addition = "“Wait!”";
+  const edition = [...original, addition];
+  const mixed = await prepare(edition, reader);
+  expect(mixed.quote).toMatchObject({ credits: addition.length, shared: true, reused: 2 });
+  const book = await finish(await call("start", mixed.order, reader), reader);
+  expect(book.parts).toMatchObject([{ licensed: true }, { licensed: false }]);
+  await t.mutation(internal.catalog.revoke, ticket);
+  await denied("audio", { id: book.parts[0].id }, reader);
+  expect(await call("status", { id: book.id }, reader)).toMatchObject({ catalogUnavailable: true });
+  await audio(book.parts[1], reader);
+  const next = await prepare([addition], reader);
+  expect(next.quote).toMatchObject({ credits: 0, reused: 1, shared: false });
+  const privateBook = await finish(await call("start", next.order, reader), reader);
+  await audio(privateBook.parts[0], reader);
+  expect((await prepare(edition, reader)).quote).toMatchObject({ credits: price, reused: 1, shared: false });
+  expect((await prepare(["A different speaker.", addition], reader)).quote.reused).toBe(0);
+});
+
+test("a failed scene does not invalidate its paid neighbor when the context stays the same", async () => {
+  await grant();
+  const passages = [...Array.from({ length: 31 }, (_, i) => "Line " + i + "."), "“Wait!”", "Mira called."];
+  render.mockImplementationOnce(recording).mockImplementationOnce(() => new Response("", { status: 502 }));
+  const partial = await finish(await call("start", (await prepare(passages)).order));
+  expect(partial).toMatchObject({ completed: 32, state: "uncertain" });
+  expect((await prepare(passages)).quote).toMatchObject({ reused: 32, credits: "Mira called.".length });
+  passages[32] = "He called.";
+  expect((await prepare(passages)).quote).toMatchObject({ reused: 31, credits: "“Wait!”He called.".length });
+});
+
+test("later chapters cannot push the first paid chapter out of a book estimate", async () => {
+  await grant();
+  const chapters = Array.from({ length: 35 }, (_, i) => "Chapter " + (i + 1));
+  for (const chapter of chapters) {
+    const book = await finish(await call("start", (await prepare([chapter])).order));
+    expect(book.state).toBe("ready");
+  }
+  const { order, quote } = await prepare(chapters);
+  expect(quote).toMatchObject({ credits: 0, reused: chapters.length });
+  provider.mockClear();
+  const replay = await call("start", order);
+  expect(replay).toMatchObject({ completed: 24, state: "queued", used: 0 });
+  expect(await finish(replay)).toMatchObject({ completed: chapters.length, state: "ready", used: 0 });
+  expect(provider).not.toHaveBeenCalled();
+  expect((await prepare([chapters[0]])).quote.credits).toBe(0);
+});
+
+test("an edition with different title metadata reuses only verified lines in the reader's scope", async () => {
+  await grant();
+  const source = Array.from({length: 10}, (_, i) => "A little lantern " + i + ".");
+  await finish(await call("start", (await prepare(source)).order));
+  const revised = [...source.slice(0, 4), "A bell rang.", ...source.slice(4)];
+  const body = { ...selection(revised), work: hash("A Different Title") };
+  expect((await call("quote", body, reader)).credits).toBe(revised.join("").length);
+  const quote = await call("quote", body);
+  expect(quote).toMatchObject({ credits: "A bell rang.".length, reused: 10 });
+  const book = await finish(await call("start", {
+    ...body, texts: quote.uploads.map(i => revised[i]), title: "A Different Title", request: randomUUID(),
+    approved: true, maxCredits: quote.credits, token: quote.token,
+  }));
+  expect(book).toMatchObject({ state: "ready", used: "A bell rang.".length });
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test("reader consent and independent review are both required, and withdrawing revokes reuse", async () => {
+  vi.stubEnv("KATARI_CATALOG_OWNER", undefined);
+  await grant();
+  const book = await finish(await call("start", (await prepare()).order));
+  const contribute = { id: book.id, enabled: true, consent: "reader-stream-v1" };
+  expect(await denied("contribute", contribute)).toBe("disabled");
+  vi.stubEnv("KATARI_CONTRIBUTIONS_ENABLED", "true");
+  expect(await denied("contribute", { id: book.id, enabled: true })).toBe("invalid_input");
+  expect(await denied("contribute", contribute, reader)).toBe("access_denied");
+  expect(await (await post("contribute", contribute)).json()).toMatchObject({ contribution: "pending" });
+  expect((await prepare(original, reader)).quote.credits).toBe(price);
+  const {offers} = await t.query(internal.catalog.submissions, {cursor: null});
+  expect(offers).toHaveLength(1);
+  const permit = { offerId: offers[0].offerId, access: "global" as const, evidence: "catalog grant 413",
+    expiresAt: Date.now() + 60000 };
+  await t.mutation(internal.catalog.approve, { editions: [permit] });
+  expect(await call("status", { id: book.id })).toMatchObject({ contribution: "published" });
+  const cleared = await prepare(original, reader);
+  expect(cleared.quote.credits).toBe(0);
+  const second = await finish(await call("start", cleared.order, reader), reader);
+  // The publisher's director knew Mira from a different chapter, but she never spoke in this offer.
+  expect(second).toMatchObject({ cast: [{ id: "narrator", name: "Narrator", voice: "warm" }] });
+  await audio(second.parts[0], reader);
+  await denied("contribute", { ...contribute, id: second.id }, reader);
+  expect(await (await post("contribute", { ...contribute, enabled:false })).json())
+    .toMatchObject({ contribution: "eligible", shared: false });
+  await denied("audio", { id: second.parts[0].id }, reader);
+  await audio(book.parts[0]);
+  expect((await prepare(original, reader)).quote.credits).toBe(price);
+});
+
+test("section ornaments are timed pauses, never a separate paid line of dialogue", async () => {
+  await grant();
+  const source = ["***", original[0], "◇", "＊＊＊", original[1]];
+  const book = await finish(await call("start", (await prepare(source)).order));
+  expect(book).toMatchObject({ state: "ready", completed: 5, credits: price, used: price });
+  expect(render.mock.calls.map(([spans]) => spans.map(s => s.text))).toEqual([[original[0]], [original[1]]]);
+  const beat = await audio(book.parts[2]);
+  expect(beat.subarray(44).every(n => n === 0)).toBe(true);
+  expect(book.parts[2].starts).toEqual([0, 12000]);
+  expect(await balance()).toBe(initial - price);
+});
+
+test("a repeated approval cannot double-reserve a paid job", async () => {
+  await grant();
+  const { order } = await prepare();
+  const [a,b] = await Promise.all([call("start", order), call("start", order)]);
+  expect(a.id).toBe(b.id);
+  expect(await balance()).toBe(initial - price);
+  await finish(a);
+  expect(render).toHaveBeenCalledOnce();
+});
+
+test("a repair uploads only the new material and one authorized neighbor on each side", async () => {
+  await grant();
+  const source = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."];
+  await finish(await call("start", (await prepare(source)).order));
+  const revised = [...source.slice(0,3), "One new line.", ...source.slice(3)];
+  const body = selection(revised);
+  const quote = await call("quote", body);
+  expect(quote).toMatchObject({ uploads: [2,3,4], credits: 13 });
+  const request = { ...body, title: "The Lantern", request: randomUUID(), approved: true,
+    token: quote.token, maxCredits: quote.credits };
+  expect(await denied("start", { ...request, texts: revised })).toBe("invalid_input");
+  const repair = await finish(await call("start", { ...request, texts: revised.slice(2,5) }));
+  expect(repair).toMatchObject({ state: "ready", completed: 7, used: 13 });
+  expect(render).toHaveBeenLastCalledWith([{text: "One new line.", voice_id: "n"}]);
+});
+
+test.each(["en", "ja"] as const)("Paper Ferry %s bills just the insertion before attributed speech", async language => {
+  await grant();
+  const { base, insertAfter, insertion } = auditions[language];
+  const spoken = base.map(p => p.spans.map(s => s.spoken).join(""));
+  const original = await finish(await call("start", (await prepare(spoken, key, [0], language)).order));
+  expect(render.mock.calls[0][0].some(span => span.voice_id === "m")).toBe(true);
+
+  const added = insertion.spans.map(s => s.spoken).join("");
+  spoken.splice(base.findIndex(p => p.id === insertAfter) + 1, 0, added);
+  const { quote, order } = await prepare(spoken, key, [0], language);
+  const cost = [...added].length;
+  expect(quote).toMatchObject({ credits: cost, reused: 10, uploads: [3, 4, 5] });
+  const revised = await finish(await call("start", order));
+  expect(revised).toMatchObject({ used: cost, completed: 11 });
+  expect(revised.parts.map(part => part.starts.length)).toEqual([4, 1, 6]);
+  expect(render).toHaveBeenLastCalledWith([{ text: added, voice_id: "n" }]);
+  expect((await prepare(spoken, key, [0], language)).quote.credits).toBe(0);
+  expect(await balance()).toBe(initial - original.used - cost);
+});
+
+test("a changed speaker cue also re-records a dependent reply", async () => {
+  await grant();
+  const source = ["Mira called.", "“Wait!”", "He stopped."];
+  await finish(await call("start", (await prepare(source)).order));
+  const { quote } = await prepare(["The ferryman called.", ...source.slice(1)]);
+  expect(quote).toMatchObject({ reused: 1, credits: "The ferryman called.“Wait!”".length });
+});
+
+test("a contextual reply at the chapter break stays free when chapters are combined", async () => {
+  await grant();
+  const one = ["Mira called.", "“Wait!”"], two = ["He stopped."];
+  for (const chapter of [one, two]) await finish(await call("start", (await prepare(chapter)).order));
+  const { quote } = await prepare([...one, ...two], key, [0, 2]);
+  expect(quote).toMatchObject({ credits: 0, reused: 3, uploads: [] });
+});
