@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerTimeoutMs } from "./config";
 import { retirement } from "../retirements";
 
 export type Span = {
@@ -20,7 +21,7 @@ export type Timing = {
 const sampleRate = 24_000;
 const endpoint = "https://api.elevenlabs.io/v1/text-to-dialogue/with-timestamps?output_format=pcm_24000";
 const maxResponseBytes = 12 * 1024 * 1024;
-const maxCharacters = 2_000;
+export const maxCharacters = 2_000;
 
 export class SynthesisError extends Error {
   constructor(
@@ -43,6 +44,15 @@ export const delivery = z.enum(["neutral", "calm", "warm", "urgent", "quiet", "l
   "confident", "proud", "puzzled", "curious", "startled", "reassuring", "suspicious"]);
 const deliveries: string[] = delivery.options;
 const pauses = ["none", "short", "long"];
+
+// The director can add up to twelve delivery cues and twelve pauses.
+// Keep the estimate and pronunciation preflight on the same upper bound.
+const longestCue = delivery.options.reduce((a, b) => b.length > a.length ? b : a);
+export function maximumCues(turns: readonly Span[]) {
+  return turns.map((s, i) => ({
+    ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
+  }));
+}
 
 export function characterCount(request: { inputs: { text: string }[] }) {
   return request.inputs.reduce((n, input) => n + [...input.text].length, 0);
@@ -92,18 +102,19 @@ const alignmentSchema = z.object({
   character_start_times_seconds: z.array(seconds).max(maxCharacters),
   character_end_times_seconds: z.array(seconds).max(maxCharacters),
 });
-const responseSchema = z.object({
-  audio_base64: z.string().min(1),
-  alignment: alignmentSchema,
-  normalized_alignment: alignmentSchema.nullish(),
-  voice_segments: z.array(z.object({
+export const voiceSegments = z.array(z.object({
     voice_id: z.string(),
     start_time_seconds: seconds,
     end_time_seconds: seconds,
     dialogue_input_index: z.int().nonnegative(),
     character_start_index: z.int().nonnegative(),
     character_end_index: z.int().positive(),
-  })).min(1).max(maxCharacters),
+  })).min(1).max(maxCharacters);
+const responseSchema = z.object({
+  audio_base64: z.string().min(1),
+  alignment: alignmentSchema,
+  normalized_alignment: alignmentSchema.nullish(),
+  voice_segments: voiceSegments,
 });
 
 function verify(condition: boolean) {
@@ -177,10 +188,12 @@ function finishSilence(data: z.infer<typeof responseSchema>, request: ReturnType
       JSON.stringify(a) !== JSON.stringify(data.normalized_alignment)) throw new SynthesisError(false);
   const first = a.characters.length - suffix.length;
   const suffixStart = frame(a.character_start_times_seconds[first]);
-  // A pause may start exactly at the boundary. For a partially recorded
-  // tag, the entire missing tick must belong to the final bracket. It can
-  // start right at the boundary or earlier if its recorded part is quiet.
-  const cut = suffixStart === n ? first : a.characters.length - 1;
+  // Either the separating space or the opening bracket of an explicit
+  // final pause may start at EOF. Otherwise only a quiet final punctuation
+  // mark or closing bracket may extend past the recorded audio.
+  const bracketAtEnd = suffix.startsWith(" [") && a.characters[first + 1] === "[" &&
+    frame(a.character_start_times_seconds[first + 1]) === n;
+  const cut = suffixStart === n ? first : bracketAtEnd ? first + 1 : a.characters.length - 1;
   const cutStart = frame(a.character_start_times_seconds[cut]);
   const quietFrom = suffix.length === 1 ? n - 1200 : Math.min(cutStart, n - 1200);
   verify(first > last.character_start_index && last.character_end_index === a.characters.length &&
@@ -305,7 +318,7 @@ export async function renderScene(
   }
   let requestId: string | null = null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000);
+  const timer = setTimeout(() => controller.abort(), providerTimeoutMs);
   try {
     const response = await fetch(endpoint, {
       method: "POST",

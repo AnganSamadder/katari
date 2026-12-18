@@ -97,9 +97,47 @@ struct AudiobookAPITests {
             #expect(fields["maxCredits"] as? Int == 17)
             #expect(fields["approved"] as? Bool == true)
             #expect(fields["archiveConsent"] as? String == "private-archive-v1")
+            #expect(fields["audioReview"] == nil)
             return try JSONEncoder().encode(queued)
         })
         _ = try await api.start(selection, quote: offer, request: UUID().uuidString)
+    }
+
+    @Test func onlyAnApprovedPaidStartSendsTheOfferedAudioReviewVersion() async throws {
+        let selection = try AudiobookSelection(edition: book(), range: 1..<4)
+        var offer = quote(credits: 17)
+        offer.audioReview = "astra-v1"
+        let encoded = try JSONEncoder().encode(offer), queued = job(credits: 17)
+        let api = AudiobookAPI(service: Fixture { route, body in
+            let fields = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+            if route == "quote" {
+                #expect(fields["audioReview"] == nil)
+                return encoded
+            }
+            #expect(route == "start")
+            #expect(fields["audioReview"] as? String == "astra-v1")
+            return try JSONEncoder().encode(queued)
+        })
+        let received = try await api.quote(selection)
+        #expect(received == offer)
+        _ = try await api.start(selection, quote: received, request: UUID().uuidString)
+    }
+
+    @Test func unknownOrFreeAudioReviewCannotTriggerAnUpload() async throws {
+        let selection = try AudiobookSelection(edition: book(), range: 1..<4)
+        for (credits, mode) in [(17, "unknown"), (0, "astra-v1")] {
+            var offer = quote(credits: credits)
+            offer.audioReview = mode
+            let encoded = try JSONEncoder().encode(offer)
+            let api = AudiobookAPI(service: Fixture { route, _ in
+                #expect(route == "quote")
+                return encoded
+            })
+            await #expect(throws: AudiobookServiceError.invalidResponse) { try await api.quote(selection) }
+            await #expect(throws: AudiobookServiceError.invalidResponse) {
+                try await api.start(selection, quote: offer, request: UUID().uuidString)
+            }
+        }
     }
 
     @Test func repairUploadsOnlyRequestedPassagesFromTheApprovedRange() async throws {

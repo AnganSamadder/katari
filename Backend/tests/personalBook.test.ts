@@ -10,6 +10,24 @@ function transcript(texts: string[]) {
     offset: 4, chapters: [0], texts, passages: texts.map(t => ({ hash: sha(t), count: [...t].length })) };
 }
 
+it.each(["knight", "nite", "night", "Kuh-nite"])(
+  "bounds a line with a shorter guessed reading when another speaker uses %s", async other => {
+    const line = "“A knight and a knight.”";
+    const voices = ["narrator", "guest", "keeper"].map(voiceId => ({ voiceId, language: "en", style: "Quiet" }));
+    const roles = voices.map(({ voiceId }) => ({ roleId: voiceId, voiceId, aliases: [], description: "Quiet" }));
+    const cast = { roles, pronunciations: [{ name: "knight", reading: "nite" }] };
+    const base = prepareBook(readTranscript(transcript([line])), [], cast);
+    const saved = [
+      { roleId: "guest", name: "knight", spoken: "nite" },
+      { roleId: "keeper", name: "knight", spoken: other },
+    ];
+    const result = await measure({ ...base, readingProfile: { saved } }, voices);
+    expect(result.spoken).toBe(line.replaceAll("knight", "nite").length);
+    const longest = Math.max(line.length, line.replaceAll("knight", other).length);
+    expect(result.maxTagged).toBe(longest + "[disappointed]  [short pause]".length);
+  },
+);
+
 it("matches private speech text exactly and rejects an invalid selection before billing", () => {
   const good = transcript(["“𠮷”", "Look!"]);
   expect(readTranscript(good).texts).toEqual(good.texts);

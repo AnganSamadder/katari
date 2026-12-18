@@ -44,6 +44,9 @@ struct AudiobookRecording: View {
                      ? "Catalog access has ended. You can still play your own passages or check for audio to fill the gaps."
                      : "Catalog access has ended. Check for audio to find another recording.")
                     .foregroundStyle(.secondary)
+            } else if status.error == "quality_hold" {
+                Text("The next scene didn’t pass its listening check. You can play completed passages. You weren’t charged for the held scene.")
+                    .foregroundStyle(.secondary)
             } else if status.error == "rate_limited" {
                 Text("The daily narration limit has been reached. Check for audio again tomorrow to continue.")
                     .foregroundStyle(.secondary)

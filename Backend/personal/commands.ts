@@ -38,6 +38,9 @@ export const usage = `Katari personal narration · Mac
   --model gpt-6.3-astra|gpt-6.2-sol    Defaults to Astra
   --scope preview|chapter|book         Defaults to a short preview
   --from N                 One-based passage for a preview or chapter
+  --review-audio           Check new audio with three separately billed Astra API listeners
+                           Includes prepared drafts without approving them for the series
+  --retake-characters N    Extra input for retakes and longer readings later in this run (default 0)
   --skip-quota             Use only Voices read for voices, check or audition --check-only
   --json                   Offline estimate, private guide or dry run of an audition
 
@@ -62,6 +65,8 @@ const command = z.strictObject({
   from: z.string().regex(/^[1-9]\d{0,7}$/).transform(Number).optional().transform(n => n ?? 0),
   json: z.boolean().default(false),
   skipQuota: z.boolean().default(false),
+  reviewAudio: z.boolean().default(false),
+  retakeCharacters: z.string().regex(/^(0|[1-9]\d{0,5})$/).transform(Number).pipe(z.int().max(750000)).default(0),
   checkOnly: z.boolean().optional(), replacementOnly: z.boolean().optional(), alternative: z.boolean().optional(),
   series: z.string().trim().min(1).max(160).optional(), fromSeries: z.string().trim().min(1).max(160).optional(),
   seed: file, edits: file, reference: file,
@@ -79,6 +84,7 @@ export function parseCommand(args: string[]) {
     const { values, positionals, tokens } = parseArgs({ args, strict: true, allowPositionals: true, tokens: true, options: {
       profile: { type: "string" }, billing: { type: "string" }, model: { type: "string" },
       scope: { type: "string" }, from: { type: "string" }, output: { type: "string" }, json: { type: "boolean" },
+      "review-audio": { type: "boolean" }, "retake-characters": { type: "string" },
       "skip-quota": { type: "boolean" }, "check-only": { type: "boolean" }, "replacement-only": { type: "boolean" },
       series: { type: "string" }, "from-series": { type: "string" }, seed: { type: "string" }, edits: { type: "string" },
       limit: { type: "string" }, characters: { type: "string" }, term: { type: "string" }, role: { type: "string" },
@@ -89,8 +95,8 @@ export function parseCommand(args: string[]) {
     const names = tokens.filter(t => t.kind === "option").map(t => t.name);
     if (new Set(names).size !== names.length) throw new Error();
     const [action, path] = positionals;
-    const { "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, "from-series": fromSeries, ...options } = values;
-    const result = command.parse({ action, path, skipQuota, checkOnly, replacementOnly, fromSeries, ...options });
+    const { "review-audio": reviewAudio, "retake-characters": retakeCharacters, "skip-quota": skipQuota, "check-only": checkOnly, "replacement-only": replacementOnly, "from-series": fromSeries, ...options } = values;
+    const result = command.parse({ action, path, reviewAudio, retakeCharacters, skipQuota, checkOnly, replacementOnly, fromSeries, ...options });
     const series = isSeriesAction(action);
     if (series) result.scope = "book";
     const book = ["estimate", "check", "render", "reconcile"].includes(action);
@@ -98,6 +104,7 @@ export function parseCommand(args: string[]) {
     if (backup) z.uuidv4().lowercase().parse(path);
     if (positionals.length !== (book || series || backup || action === "archive-saved" ? 2 : 1) || !!values.output !== (action === "render") ||
         (!book && (values.scope || values.from || (!series && values.model))) || (result.scope === "book" && result.from) ||
+        (reviewAudio && !["estimate","check","render"].includes(action)) || (retakeCharacters !== undefined && !reviewAudio) ||
         (values.series && !book && !series && action !== "archive-saved") ||
         (action === "recast" ? !result.series : !!fromSeries) ||
         (values.seed && (action !== "prepare" || values.billing)) || (!!values.edits !== (action === "revise")) ||
@@ -141,14 +148,22 @@ export function describe(q: Estimate, route: Route) {
     `${q.model} · ${q.directorCalls} direction requests · ${price}`,
     q.directorCalls ? `Eleven v4 · ${q.spoken} spoken characters · ${usd(q.voice.typical)} with moderate cues` :
       `Eleven v4 · ${q.spoken} spoken characters · ${q.tagged} including saved cues · ${usd(q.voice.typical)}`,
-    q.directorCalls ? `Plain ${usd(q.voice.plain)} · maximum cues ${usd(q.voice.withMaxCues)} · if all context also counts ${usd(q.voice.includingContext)}` :
+    q.directorCalls ? `Plain ${usd(q.voice.plain)} · maximum cues and saved readings ${usd(q.voice.withMaxCues)} · if all context also counts ${usd(q.voice.includingContext)}` :
       `Plain ${usd(q.voice.plain)} · if all ${q.context} context characters also count ${usd(q.voice.includingContext)}`,
+    ...(q.audioReview ? [
+      `OpenAI API · new audio and text go to three Astra listeners per scene · ${q.audioReview.calls} calls, up to ${q.audioReview.maximumCalls} with comparisons.`,
+      ...(q.audioReview.draft ? ["Automatic draft · Check the saved cast and proposed pronunciations by ear. Your series approvals stay unchanged."] : []),
+      `Add about ${usd(q.audioReview.usdOnePass)} for a first pass, even with ChatGPT direction. Excludes earlier examples, extra comparisons and cache writes.`,
+      `Retake limit for this run · ${q.audioReview.retakeCharacters} extra ElevenLabs input characters, including cues, context and longer readings in later scenes.`,
+      ...(q.audioReview.resuming ? ["Includes a held recording. Its initial speech request will not repeat."] : []),
+    ] : []),
     "Estimates for one pass. Actual usage, cache writes, voice rates, plan credits and taxes may differ.",
   ].join("\n");
 }
 
 export function approvalText(quote: Estimate, route: Route) {
-  return `RECORD AND BACK UP ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}`;
+  const check = quote.audioReview ? ` REVIEW API ${quote.audioReview.retakeCharacters}${quote.audioReview.draft ? " DRAFT" : ""}` : "";
+  return `RECORD AND BACK UP ${route.toUpperCase()} ${quote.model} ${quote.start}-${quote.end}${check}`;
 }
 
 export function requireVoiceBalance(remaining: number | undefined) {

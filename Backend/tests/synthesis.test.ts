@@ -280,10 +280,14 @@ it("finishes precisely one omitted silent v4 punctuation frame and rejects missi
 it("pads an incomplete final pause only after the last word and a verified quiet tail", async () => {
   const line = { passageIndex: 0, text: "Go.", voiceId: "a", pause: "long" };
   const characters = [...dialogueRequest([line], "en").inputs[0].text];
-  const take = (pauseAt: number, soundUntil = 2400, end = 0.48, bracketAt = 0.36, gap = 0) => {
+  const take = (pauseAt: number, soundUntil = 2400, end = 0.48, bracketAt = 0.36, gap = 0, openAt?: number) => {
     const pcm = new Int16Array(9600);
     pcm.fill(2500, 0, soundUntil);
     const pause = characters.slice(3).map((_, i) => pauseAt + (bracketAt - pauseAt) * i / (characters.length - 4));
+    if (openAt !== undefined) {
+      for (let i = 1; i < pause.length; i++)
+        pause[i] = openAt + (bracketAt - openAt) * (i - 1) / (pause.length - 2);
+    }
     const times = [0, 0.05, 0.09, ...pause, end];
     const alignment = {
       characters, character_start_times_seconds: times.slice(0, -1), character_end_times_seconds: times.slice(1),
@@ -305,6 +309,12 @@ it("pads an incomplete final pause only after the last word and a verified quiet
   await expect(take(0.4, 2400, 0.48, 0.45)).resolves.toMatchObject({ frames: 11520 });
   // Exactly aligned is safe only with a contiguous, already quiet ending.
   await expect(take(0.194, 2400, 0.48, 0.4)).resolves.toMatchObject({ frames: 11520 });
+  // Some takes finish the separating space, then start the entire tag at EOF.
+  const completed = await take(0.19, 3100, 0.48, 0.47, 0, 0.4);
+  expect(completed.frames).toBe(11520);
+  expect(completed.pcm.subarray(19200).every(byte => byte === 0)).toBe(true);
+  await expect(take(0.19, 8401, 0.48, 0.47, 0, 0.4)).rejects.toMatchObject({ rejected: false });
+  await expect(take(0.19, 3100, 0.48, 0.47, 0, 9601 / 24000)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.194, 8401, 0.48, 0.4)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.194, 2400, 0.48, 9601 / 24000)).rejects.toMatchObject({ rejected: false });
   await expect(take(0.401, 2400, 0.48, 0.45)).rejects.toMatchObject({ rejected: false });

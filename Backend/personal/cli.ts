@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { AudioQualityError } from "../listening";
 import { DirectorError } from "../convex/director";
 import { SynthesisError } from "../convex/synthesis";
 import { archiveOrigin } from "./archive";
@@ -66,7 +67,9 @@ export async function run(args: string[], root: string, prompt = answer) {
     return console.log(cmd.action === "archive-delete" ? "Backup deleted. Local audio kept." : "No pending backups remain.");
   }
   const session = new ChatGPTSession(directory, root);
-  const billing = () => billingFor(cmd.billing, session, () => key("OPENAI_API_KEY"));
+  let apiKey: Promise<string> | undefined;
+  const api = () => apiKey ??= key("OPENAI_API_KEY");
+  const billing = () => billingFor(cmd.billing, session, api);
   const models = async () => {
     const choices = await listModels(await billing());
     for (const choice of choices) console.log(`${choice.display_name}  (${choice.slug})`);
@@ -115,12 +118,12 @@ export async function run(args: string[], root: string, prompt = answer) {
   // Never reuse, upload or alter a standalone take for a new named production.
   if (cmd.series && !series.score) {
     if (cmd.action !== "estimate") throw new LocalError("Prepare this volume with the same --series name first.");
-    const quote = await measure(prepareBook(book));
+    const quote = await measure(prepareBook(book), undefined, cmd);
     if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: earlier, approved: false }));
     console.log(describe(quote, cmd.billing));
     return console.log("Preliminary estimate. Run prepare with the same --series name for a cast-specific estimate.");
   }
-  const library = await openLibrary(directory, book, series);
+  const library = await openLibrary(directory, book, series, cmd.reviewAudio);
   if (cmd.action === "archive-saved") {
     const saved = savedSelection(library);
     if (!saved.count) return console.log("No unqueued recordings for this edition. Use archive-retry for pending backups.");
@@ -133,21 +136,34 @@ export async function run(args: string[], root: string, prompt = answer) {
     return console.log("Saved recordings backed up.");
   }
   if (cmd.action === "reconcile") {
+    if (library.state.held) {
+      console.log("A paid recording is held here. Check both providers’ usage before resuming. No recording will start now.");
+      if (library.state.held.retakeDispatched && !library.state.held.second)
+        console.log("A retake may have counted. CHECKED can recheck the original but cannot request another retake.");
+      const decision = await prompt("Type CHECKED to keep the audio for another review or DISCARD to allow a fresh paid recording later · ");
+      if (decision === "CHECKED" || decision === "DISCARD") {
+        await library.reconcile(decision === "DISCARD");
+        console.log(decision === "CHECKED" ? "Resume the same selection with --review-audio." : "Hold released. Run a new estimate before recording.");
+      }
+      return;
+    }
     if (!library.pending) return console.log("No interrupted request for this work.");
     console.log(`An earlier ${library.pending} request may have counted. Check OpenAI and ElevenLabs usage before allowing a retry.`);
     if (await prompt("Type CHECKED to clear the hold without generating anything · ") !== "CHECKED") return;
     await library.reconcile();
     return console.log("Hold cleared. Run a new estimate before recording.");
   }
+  const review = { ...cmd, held: library.heldScene, comparing: !!library.state.held?.second };
   if (cmd.action === "estimate") {
-    const quote = await measure(library.production, library.voices);
+    const quote = await measure(library.production, library.voices, review);
     if (cmd.json) return console.log(JSON.stringify({ ...quote, pending: earlier ?? library.pending, approved: series.score && series.approved }));
     console.log(describe(quote, cmd.billing));
-    if (series.score && !series.approved) console.log("Draft estimate. Review the cast before recording.");
+    if (series.score && !series.approved && !library.draft)
+      console.log("Draft estimate. Use --review-audio for automatic checks or approve this cast before recording.");
     if (library.pending) console.log("Check usage before resuming the interrupted " + library.pending + " request.");
     return;
   }
-  if (cmd.action === "render") {
+  if (cmd.action === "render" || (library.draft && cmd.action === "check")) {
     if (earlier) throw new LocalError("Check provider usage, then run reconcile for this book.");
     library.assertReady();
   }
@@ -158,25 +174,33 @@ export async function run(args: string[], root: string, prompt = answer) {
     await render(library, resolve(cmd.output!));
     return console.log("Saved your recording. No provider requests were needed.");
   }
+  if (library.state.held && (!cmd.reviewAudio || library.heldScene === undefined))
+    throw new LocalError("Resume the same selection with --review-audio or reconcile the held recording first.");
   const origin = cmd.action === "render" ? archiveOrigin() : undefined;
   const send = needsDirector(library.production) ? await connectDirector(await billing(), book.model) : undefined;
   if (send) console.log(`${book.model} listed for ${cmd.billing === "chatgpt" ? "your ChatGPT plan" : "OpenAI API billing"}.`);
-  else console.log("Directions are saved. No OpenAI access is needed.");
-  const elevenKey = await key("ELEVENLABS_API_KEY");
-  const { voices, remaining, balance } = await checkRoster(elevenKey, book.language, {
+  else console.log("Directions are saved. No new direction requests are needed.");
+  const audioReview = cmd.reviewAudio ? { apiKey: await api(), retakeCharacters: cmd.retakeCharacters } : undefined;
+  if (audioReview && !(send && cmd.billing === "api" && book.model === "gpt-6.3-astra") &&
+      !(await listModels({ apiKey: audioReview.apiKey })).some(m => m.slug === "gpt-6.3-astra"))
+    throw new LocalError("The Astra audio reviewer is not listed for this OpenAI API account. Recording has not started.");
+  const needsSpeech = library.needsSynthesis(cmd.retakeCharacters);
+  const elevenKey = needsSpeech ? await key("ELEVENLABS_API_KEY") : "";
+  const { voices, remaining, balance } = needsSpeech ? await checkRoster(elevenKey, book.language, {
     saved: library.voices, assigned: library.requiredVoices, skipQuota: cmd.skipQuota, series: true,
-  });
+  }) : { voices: library.voices!, remaining: 0, balance: "Held audio only. No ElevenLabs request." };
   console.log(`${balance} ${voices.length} voice candidate${voices.length === 1 ? "" : "s"}.`);
   if (voices.length === 1) console.log("Add more eligible voices for a distinct cast.");
-  const quote = await measure(library.production, voices);
+  const quote = await measure(library.production, voices, review);
   console.log(describe(quote, cmd.billing));
-  console.log("Confirm voice eligibility, rate multipliers, v4 dialogue access and any overages in ElevenLabs.");
+  if (needsSpeech) console.log("Confirm voice eligibility, rate multipliers, v4 dialogue access and any overages in ElevenLabs.");
   if (cmd.action === "check") return console.log("Setup check finished. No book text was sent and no recording has started.");
 
-  requireVoiceBalance(remaining);
+  if (needsSpeech) requireVoiceBalance(remaining);
   console.log("Approval confirms you have rights to use this selection with both services and accept the usage shown above.");
   if (send) console.log("Katari sends the title, excerpts and voice styles to OpenAI.");
-  console.log("Katari sends spoken text with context to ElevenLabs.");
+  if (audioReview) console.log("OpenAI API listeners receive the new audio, scene text, reading and acting notes, and short examples from this recording, including the same examples on a retry. Only new scenes need review. Saved recordings are reused as is.");
+  if (needsSpeech) console.log("Katari sends spoken text with context to ElevenLabs.");
   console.log("The cast, audio and progress are saved privately on this Mac. Choose only a private output location.");
   console.log(`Katari backs up this entire selection, including reused clips and partial work, in Convex at ${origin}.`);
   console.log("Katari’s operator can access the audio, title, book and passage hashes, language, timing, model and cast IDs.");
@@ -186,13 +210,14 @@ export async function run(args: string[], root: string, prompt = answer) {
     return console.log("Cancelled before submitting book text.");
   await privateDirectory(directory);
   const onPending = (id: string) => console.log(`Backup ${id} pending. Run scripts/katari-voices archive-retry --profile ${cmd.profile} when connected.`);
-  await render(library, resolve(cmd.output!), { send, voices, elevenKey, onPending }, n => console.log(`Saved part ${n} of ${quote.parts}`));
+  await render(library, resolve(cmd.output!), { send, voices, elevenKey, onPending, audioReview }, n => console.log(`Saved part ${n} of ${quote.parts}`));
   console.log("Recording saved. In Katari on iPhone, open the same EPUB and choose Premium voice → From Mac → Import recording.");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) exclusive(root, () => run(process.argv.slice(2), root)).catch(error => {
   let message = "Katari stopped. Check disk space, file access and provider usage before trying again.";
   if (error instanceof LocalError || error instanceof ChatGPTAuthError || error instanceof PlanError) message = error.message;
+  if (error instanceof AudioQualityError) message = "Audio checks could not verify this scene. No unverified audio was delivered. Check usage, then run reconcile.";
   if (error instanceof DirectorError || error instanceof SynthesisError) {
     const provider = error instanceof DirectorError ? "OpenAI" : "ElevenLabs";
     message = provider + " could not finish the request. Check usage before resuming. Katari did not retry.";

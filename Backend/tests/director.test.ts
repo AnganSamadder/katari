@@ -105,6 +105,17 @@ it.each(["en", "ja"] as const)("reconstructs the %s audition by ID with two dist
   expect(body.input).not.toContain("roleId");
 });
 
+it("keeps directing long books when the pronunciation guide fills up without replacing any readings", async () => {
+  const pronunciations = Array.from({ length: 99 }, (_, i) => ({ name: "Crossing " + i, reading: "Cross-ing " + i }));
+  const additions = [{ name: "Mira", reading: "MEER-ah" }, { name: "Faen", reading: "FAY-en" }];
+  const prior = { ...cast, pronunciations };
+  mockResponse(completed({ roles: [], pronunciations: additions }));
+  const result = await directBook({ ...input, cast: prior });
+  expect(result.cast.pronunciations).toEqual([...pronunciations, additions[0]]);
+  mockResponse(completed({ roles: [], pronunciations: [additions[1], { name: "Mira", reading: "MY-ra" }] }));
+  await expect(directBook({ ...input, cast: result.cast })).rejects.toMatchObject({ code: "invalid_output" });
+});
+
 it("keeps a supplied cast and readings across revisions and uses restrained narration for uncertainty", async () => {
   const request = mockResponse(completed({
     roles: [{ ...mira, aliases: ["Mira", "Traveler"] }], pronunciations: [],

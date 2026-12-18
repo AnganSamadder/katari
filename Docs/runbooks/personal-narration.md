@@ -49,6 +49,31 @@ Review the range, model, billing source and estimate. Press Return to cancel. Ty
 
 Save the file somewhere private in Files. On iPhone, import the **same EPUB**. In Listen or the reader open **Premium voice**, then **From Mac → Import recording**. In the Audiobook view, scroll to **From Mac**. Katari checks the edition, passage hashes, audio and timing before saving the recording for offline use. Keep the original file if you might remove the book or clear downloads.
 
+## Check new audio automatically
+
+Start with a preview. Add `--review-audio` to have three Astra listeners check each new scene. The [ChatGPT sign-in preview](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) supports text direction but excludes audio inputs. Listening needs a separate OpenAI API key even with ChatGPT direction. Keep the key private and enter it at the hidden prompt or use `OPENAI_API_KEY`.
+
+```bash
+scripts/katari-voices estimate "$book" --review-audio --retake-characters 600
+scripts/katari-voices check "$book" --review-audio --retake-characters 600
+scripts/katari-voices render "$book" --review-audio --retake-characters 600 \
+  --output "$HOME/Downloads/Checked preview.katariaudio"
+```
+
+Estimate works offline. Check queries model access, voices and balance. Only the last command asks for recording approval. A check can confirm that the model is listed. It cannot establish that a paid audio request will succeed.
+
+For a fresh book, the director proposes readings for names and invented terms. Katari tries the printed words first. Two listeners must agree on the same word and speaker before a pronunciation retake. All three must accept the result and at least two must prefer it. The estimate includes previously accepted spellings and the new listener instructions. If the speaker is still unknown, the maximum allows for the longest saved reading of each term. A pronunciation retake shares the same allowance as an acting correction.
+
+For a [prepared series draft](series-direction.md#try-a-draft-with-automatic-listening), the same flag offers a checked recording without approving the series. A confirmation ending in `DRAFT` authorizes just this recording and its backup. Include the same `--series` name on each command for a named production.
+
+The extra ElevenLabs allowance defaults to zero. The example permits up to 600 additional input characters across the run. It covers retakes, their delivery cues and neighboring text, and any longer spellings the listeners select for later scenes. For example, if a retry takes 120 characters and the new pronunciation adds two characters in ten later lines, Katari reserves 140 characters before ordering the retry. When later speakers are unknown, it allows for every matching occurrence. It stops if the allowance is too small or a later request would exceed the speech limit.
+
+No scene gets more than one retake. The allowance does not limit API listening fees. Keep provider spending limits separate. A new character may also get a local pitch or pace adjustment. The second comparison uses three additional listening requests even for a local change. A retake keeps every word. An approved series also keeps its voices, cues, pronunciations and pauses.
+
+The [Astra estimate](https://developers.openai.com/api/docs/models/gpt-6.3-astra) counts the listening instructions, response schema and scene description. It models 768 output tokens per listener, including reasoning, and up to 2,048 in the request. It assumes 900 spoken characters a minute or 320 for Japanese, Chinese and Korean, and [1,200 billable input tokens per audio minute](https://developers.openai.com/api/docs/guides/audio-understanding). It uses $8 per million input tokens and $40 per million output tokens. Actual speech rate, example clips, extra comparisons, reasoning length, cache pricing and plan rates can change the bill.
+
+If the listeners cannot agree, the Mac keeps the take out of exports and backups. After checking usage, run `scripts/katari-voices reconcile "$book"` with the same profile and series. Choose `CHECKED` to keep the held take, then run the same reviewed selection again. The same short voice examples accompany a resumed check. If both takes were already recorded, only the comparison runs again. If the retake response was lost, `CHECKED` can recheck the original but cannot submit the retake again. Choose `DISCARD` only if you want to release the hold and allow a fresh recording on the next approval. Reconciliation itself never spends credits.
+
 ## Manage your backups
 
 Run these commands under the same Mac profile and archive origin you used for recording. Append `--profile NAME` if you used a named profile. Replace `UUID` with the identifier from the list or a pending upload message.

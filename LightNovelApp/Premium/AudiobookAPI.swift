@@ -12,10 +12,12 @@ struct AudiobookQuote: Codable, Sendable, Equatable {
     let popular: String?
     let voices: [AudiobookVoice]
     var uploads: [Int]? = nil
+    var audioReview: String? = nil
 
     fileprivate func validate(for selection: AudiobookSelection) throws {
         guard !token.isEmpty, (0...750_000).contains(credits), balance >= 0, total == selection.passages.count,
               reused >= 0, reused <= total,
+              audioReview == nil || (audioReview == "astra-v1" && credits > 0),
               narrator.map(AudiobookVoice.validID) ?? true, popular.map(AudiobookVoice.validID) ?? true,
               Set(voices.map(\.voiceId)).count == voices.count,
               voices.allSatisfy({ AudiobookVoice.validID($0.voiceId) && (1...200).contains($0.style.utf16.count) })
@@ -94,6 +96,7 @@ struct AudiobookAPI: Sendable {
         var request: String?
         var approved: Bool?
         var archiveConsent: String?
+        var audioReview: String?
         var maxCredits: Int?
         var title: String?
         var texts: [String]?
@@ -125,6 +128,7 @@ struct AudiobookAPI: Sendable {
         body.maxCredits = quote.credits
         if quote.credits > 0 {
             body.archiveConsent = "private-archive-v1"
+            body.audioReview = quote.audioReview
             var title = String(selection.title.prefix(512))
             while title.utf16.count > 512 { title.removeLast() }
             body.title = title

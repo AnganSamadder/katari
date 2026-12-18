@@ -1,7 +1,8 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { directBook, directScene, type Cast, type DirectorTransport, type Voice } from "../convex/director";
-import { characterCount, delivery, dialogueRequest } from "../convex/synthesis";
-import type { Production } from "./book";
+import { characterCount, dialogueRequest, maximumCues } from "../convex/synthesis";
+import { listeningScript, listeningText, responseLimit } from "../listening";
+import { savedReadingLimits, sceneReadings, type Production } from "./book";
 
 // Fictional voices and assignments used only to estimate the request and JSON sizes offline.
 function sampleVoices(language: string) {
@@ -27,11 +28,11 @@ function tokens(text: string) {
   return encode(text, { disallowedSpecial: new Set() }).length;
 }
 
-const longestCue = delivery.options.reduce((a, b) => b.length > a.length ? b : a);
-
 // List prices are estimates in USD. Provider usage, tax, voice rates and retries can change the bill.
-export async function measure(production: Production, voices = sampleVoices(production.book.language)) {
+export async function measure(production: Production, voices = sampleVoices(production.book.language),
+  options?: { reviewAudio: boolean; retakeCharacters: number; held?: number; comparing?: boolean }) {
   const { book, scenes, reused } = production;
+  const limits = savedReadingLimits(production);
   const { language, model, offset, texts } = book;
   const cast = production.cast ?? sampleCast(voices);
   const speaker = cast.roles.find(r => r.roleId !== "narrator")?.roleId;
@@ -57,6 +58,11 @@ export async function measure(production: Production, voices = sampleVoices(prod
   };
 
   let spoken = 0, tagged = 0, maxTagged = 0, context = 0, rests = 0, speech = 0, spans = 0;
+  // Model one clean pass using the actual reviewer instructions and schema.
+  // Elapsed audio and reasoning length are estimates, not spending limits.
+  const minutesPerCharacter = 1 / (/^(ja|zh|ko)\b/i.test(language) ? 320 : 900);
+  const overhead = options?.reviewAudio ? tokens(JSON.stringify(listeningScript(true))) : 0;
+  let reviewText = 0, audioMinutes = 0;
   const config = { send, model, language, voices };
   for (const scene of scenes) {
     if (scene.source) continue;
@@ -65,10 +71,24 @@ export async function measure(production: Production, voices = sampleVoices(prod
     const directed = scene.cached ? { spans: scene.cached } : await directScene({
       ...config, cast, passages: scene.texts!, previousText: scene.previous, nextText: scene.next,
     });
+    const stage = "cast" in directed ? directed.cast : cast;
+    const scripted = directed.spans.map(s => ({ ...s, roleId: s.roleId ??
+      stage.roles.find(r => r.voiceId === s.voiceId)?.roleId ?? "narrator" }));
+    const readings = sceneReadings(production, scene, scripted, stage, !!options?.reviewAudio);
+    const turns = readings?.script() ?? scripted;
+    if (options?.reviewAudio) {
+      reviewText += overhead + tokens(listeningText({
+        language, cast: stage, texts: scene.texts!, spans: turns, previous: scene.previous, next: scene.next,
+        score: production.performance?.score, readings,
+      }));
+      const comparing = options.held === scene.first && options.comparing;
+      audioMinutes += characterCount({ inputs: turns }) * minutesPerCharacter * (comparing ? 2 : 1);
+      if (options.held === scene.first) continue;
+    }
     speech++;
-    spans += directed.spans.length;
-    const body = dialogueRequest(directed.spans, language, scene.previous, scene.next);
-    spoken += characterCount({ inputs: directed.spans });
+    spans += turns.length;
+    const body = dialogueRequest(turns, language, scene.previous, scene.next, !!readings);
+    spoken += characterCount({ inputs: turns });
     context += [...(body.previous_text ?? "")].length + [...(body.future_text ?? "")].length;
     if (scene.cached) {
       tagged += characterCount(body);
@@ -77,19 +97,32 @@ export async function measure(production: Production, voices = sampleVoices(prod
     }
     // Moderate scenario uses one warm cue every six spans and a short pause every ten.
     // The director permits at most 12 cues and 12 pauses per scene.
-    tagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
+    tagged += characterCount(dialogueRequest(turns.map((s, i) => ({
       ...s, delivery: i % 6 === 2 && i < 72 ? "warm" : "neutral", pause: i % 10 === 6 && i < 120 ? "short" : "none",
     })), language));
-    maxTagged += characterCount(dialogueRequest(directed.spans.map((s, i) => ({
-      ...s, delivery: i < 12 ? longestCue : "neutral", pause: i < 12 ? "short" : "none",
-    })), language));
+    // A different speaker can still say the printed words even if our
+    // sample speaker uses a shorter form. Use print as the minimum ceiling.
+    maxTagged += limits.get(scene.first) ?? characterCount(dialogueRequest(maximumCues(scripted), language));
   }
 
   const [input, output] = model === "gpt-6.3-astra" ? [8, 40] : [2, 10];
   const price = (reasoning: number) =>
     (inputTokens * input + (outputTokens + reasoning * (directorCalls + 3 * castingCalls)) * output) / 1_000_000;
   const voice = (n: number) => n * 0.08 / 1_000;
+  const resuming = options?.held !== undefined;
+  const reviewed = speech + Number(resuming);
+  const audioReview = options?.reviewAudio && reviewed ? {
+    draft: !!production.performance && !!production.readingProfile,
+    model: "gpt-6.3-astra", calls: 3 * reviewed, resuming,
+    maximumCalls: 3 * (reviewed + (options.retakeCharacters || !production.performance
+      ? reviewed - Number(!!options.comparing) : 0)),
+    // Standard Astra rates, including 1,200 billable audio tokens/minute.
+    usdOnePass: 3 * ((reviewText + audioMinutes * 1200) * 8 + reviewed * 768 * 40) / 1_000_000,
+    audioMinutes, textTokensPerListener: reviewText, outputTokensPerCall: 768, outputLimitPerCall: responseLimit,
+    retakeCharacters: options.retakeCharacters,
+  } : undefined;
   return {
+    ...(audioReview && { audioReview }),
     model, start: offset + 1, end: offset + texts.length, sections: book.chapters.length,
     words: texts.join(" ").match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0,
     characters: book.passages.reduce((n, p) => n + p.count, 0), reused, rests,

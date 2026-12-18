@@ -1,10 +1,11 @@
+import { examples } from "../continuity";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { authorizeCatalog, catalogRoles, contribute, contributionState, popularVoice, vote } from "./catalog";
 import { balance, hold, settle } from "./credits";
-import { voicesFor } from "./config";
+import { audioReview, enabled, voicesFor } from "./config";
 import { cursor, forgetEdition, indexEdition, landmarks, matches as matchEditions } from "./editions";
 import { cast, take } from "./schema";
 import type { Candidate, Script } from "./planning";
@@ -202,6 +203,7 @@ export const enqueue = internalMutation({
     ...identity, ...requestKey, model: v.string(), config: v.string(),
     title: v.optional(v.string()), selection: v.string(),
     archiveConsent: v.optional(v.literal("private-archive-v1")),
+    audioReview: v.optional(v.literal("astra-v1")),
     landmarks: v.array(v.string()), related: v.array(v.id("books")),
     total: v.number(), credits: v.number(), parent: v.optional(v.id("books")),
     cast: v.optional(cast), narrator: v.optional(v.string()),
@@ -277,10 +279,27 @@ export const fail = internalMutation({
   args: { ...ticket, uncertain: v.boolean(), error: v.string() }, returns: v.null(),
   handler: async (ctx, { id, attempt, error, uncertain }) => {
     const b = await ctx.db.get(id);
-    if (b?.attempt === attempt) await stop(ctx, b, uncertain ? "uncertain" : "failed", error);
+    if (b?.attempt === attempt) {
+      if (!uncertain && b.speech === "stopping") await stop(ctx, b, "cancelled");
+      else await stop(ctx, b, uncertain ? "uncertain" : "failed", error);
+    }
     return null;
   },
 });
+
+async function reserveSpeech(ctx: MutationCtx, book: Doc<"books">) {
+  if (process.env.KATARI_DAILY_SCENES === undefined && !book.audioReview) return true;
+  const limit = Number(process.env.KATARI_DAILY_SCENES);
+  const day = Math.floor(Date.now() / 86_400_000);
+  const meter = await ctx.db.query("productionDays").withIndex("by_day", q => q.eq("day", day)).unique();
+  if (!Number.isSafeInteger(limit) || limit <= (meter?.scenes ?? 0)) {
+    await stop(ctx, book, "failed", "rate_limited");
+    return false;
+  }
+  if (meter) await ctx.db.patch(meter._id, { scenes: meter.scenes + 1 });
+  else await ctx.db.insert("productionDays", { day, scenes: 1 });
+  return true;
+}
 
 export const claim = internalMutation({
   args: ticket,
@@ -296,17 +315,7 @@ export const claim = internalMutation({
     const scene = scripts.find(s => s.first === book.completed);
     if (!scene) throw new ConvexError("stale");
     if (scene.source && await attachExisting(ctx, book, page!._id, scripts)) return null;
-    if (!scene.source && !scene.rest && process.env.KATARI_DAILY_SCENES !== undefined) {
-      const limit = Number(process.env.KATARI_DAILY_SCENES);
-      const day = Math.floor(Date.now() / 86_400_000);
-      const meter = await ctx.db.query("productionDays").withIndex("by_day", q => q.eq("day", day)).unique();
-      if (!Number.isSafeInteger(limit) || limit <= (meter?.scenes ?? 0)) {
-        await stop(ctx, book, "failed", "rate_limited");
-        return null;
-      }
-      if (meter) await ctx.db.patch(meter._id, { scenes: meter.scenes + 1 });
-      else await ctx.db.insert("productionDays", { day, scenes: 1 });
-    }
+    if (!scene.source && !scene.rest && !await reserveSpeech(ctx, book)) return null;
     await ctx.db.patch(id, { state: "running", updated: Date.now() });
     return { book, scene, endOfPage: scene === scripts.at(-1) ? page!._id : null };
   },
@@ -316,7 +325,8 @@ export const current = internalQuery({
   args: ticket, returns: v.boolean(),
   handler: async (ctx, { id, attempt }) => {
     const book = await ctx.db.get(id);
-    return book?.state === "running" && book.attempt === attempt && await canRead(ctx, book, book.owner);
+    return book?.state === "running" && book.attempt === attempt && book.speech !== "stopping" &&
+      await canRead(ctx, book, book.owner);
   },
 });
 
@@ -327,8 +337,23 @@ export const dispatchSpeech = internalMutation({
   handler: async (ctx, { id, attempt }) => {
     const book = await ctx.db.get(id);
     if (book?.state !== "running" || book.attempt !== attempt || book.speech ||
+        book.audioReview !== audioReview() || !enabled() ||
         !await canRead(ctx, book, book.owner)) return false;
     await ctx.db.patch(id, { speech: "dispatched", updated: Date.now() });
+    return true;
+  },
+});
+
+// Never treat an ambiguous network result as a reason to retry. Only the
+// worker that heard a completed take can claim one fresh performance.
+export const dispatchRetake = internalMutation({
+  args: ticket, returns: v.boolean(),
+  handler: async (ctx, { id, attempt }) => {
+    const book = await ctx.db.get(id);
+    if (book?.state !== "running" || book.attempt !== attempt || book.speech !== "dispatched" ||
+        !book.audioReview || book.audioReview !== audioReview() || !enabled() ||
+        !await canRead(ctx, book, book.owner) || !await reserveSpeech(ctx, book)) return false;
+    await ctx.db.patch(id, { speech: "retaking", updated: Date.now() });
     return true;
   },
 });
@@ -346,6 +371,28 @@ async function resolveSource(ctx: QueryCtx, book: Doc<"books">, part: Id<"parts"
   if (!asset) throw new ConvexError("stale");
   return { p, asset, license };
 }
+
+// Never send a previous order, a catalog recording or a reused clip as
+// a reference. One verified asset from this job bounds storage reads.
+export const reference = internalQuery({
+  args: { ...ticket, roles: v.array(v.string()) },
+  handler: async (ctx, { id, attempt, roles }) => {
+    const book = await ctx.db.get(id);
+    if (book?.state !== "running" || book.attempt !== attempt || !book.audioReview ||
+        book.audioReview !== audioReview() || !enabled() || !await canRead(ctx, book, book.owner))
+      throw new ConvexError("access_denied");
+    const recent = await ctx.db.query("parts").withIndex("by_book", q => q.eq("book", id)).order("desc").take(8);
+    for (const part of recent) {
+      if (part.origin?.kind !== "generated" || part.license || part.checked !== book.audioReview) continue;
+      const ranges = examples(part, roles);
+      if (!ranges.length) continue;
+      const asset = await ctx.db.get(part.asset);
+      if (!asset) throw new ConvexError("stale");
+      return { file: asset.file, sha256: part.sha256, frames: part.frames, ranges };
+    }
+    return null;
+  },
+});
 
 export const source = internalQuery({
   args: { ...ticket, part: v.id("parts") },
@@ -403,18 +450,28 @@ export const complete = internalMutation({
   args: {
     ...ticket, endOfPage: v.union(v.id("scripts"), v.null()), cast: v.optional(cast), cost: v.number(),
     clip: v.object({ ...take, license: v.optional(v.id("books")), providerCost: v.optional(v.number()), providerId: v.optional(v.string()) }),
-    file: v.id("_storage"),
+    file: v.id("_storage"), heard: v.optional(v.string()),
   },
   returns: v.boolean(),
-  handler: async (ctx, { id, attempt, endOfPage, clip, cost, cast, file }): Promise<boolean> => {
+  handler: async (ctx, { id, attempt, endOfPage, clip, cost, cast, file, heard }): Promise<boolean> => {
     const b = await ctx.db.get(id);
     if (b?.state !== "running" || b.attempt !== attempt) return false;
     if (!await canRead(ctx, b, b.owner) || (clip.license && clip.license !== b.parent)) {
       await stop(ctx, b, "failed", "access_denied");
       return false;
     }
+    const checking = b.audioReview && (cost > 0 || clip.origin?.kind === "generated");
+    if (checking && b.speech === "stopping") {
+      await stop(ctx, b, "cancelled");
+      return false;
+    }
+    if (checking && (heard !== clip.sha256 || b.audioReview !== audioReview() || !enabled() ||
+        (b.speech !== "dispatched" && b.speech !== "retaking"))) {
+      await stop(ctx, b, "failed", "quality_hold");
+      return false;
+    }
     const asset = await ctx.db.insert("assets", { file, references: 1 });
-    await ctx.db.insert("parts", { ...clip, asset, book: id, first: b.completed });
+    await ctx.db.insert("parts", { ...clip, asset, book: id, first: b.completed, checked: checking ? b.audioReview : undefined });
     await advance(ctx, b, b.completed + clip.hashes.length, b.used + cost, cast, endOfPage);
     return true;
   },

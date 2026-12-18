@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerTimeoutMs } from "./config";
 import { delivery } from "./synthesis";
 
 type SourceSpan = { id: string; passageIndex: number; text: string };
@@ -59,9 +60,10 @@ export const voice = z.object({
 const role = z.strictObject({
   roleId, description: note(240), aliases: z.array(note(64)).max(8), voiceId,
 });
+const maxPronunciations = 100;
 export const castSchema = z.strictObject({
   roles: z.array(role).max(40),
-  pronunciations: z.array(z.strictObject({ name: note(64), reading: note(96) })).max(100),
+  pronunciations: z.array(z.strictObject({ name: note(64), reading: note(96) })).max(maxPronunciations),
 });
 const options = z.object({
   model: z.string().optional(), language, title: z.string().max(512).optional(),
@@ -70,7 +72,29 @@ const options = z.object({
 });
 export type Voice = z.infer<typeof voice>;
 export type Role = z.infer<typeof role>;
-export type Cast = z.infer<typeof castSchema>;
+export const voiceFit = z.strictObject({ roleId, preset: z.enum(["original", "clearer", "lighter", "springier", "grounded"]) });
+export type VoiceFit = z.infer<typeof voiceFit>;
+// A director can propose a spelling. Only the listening panel can lock it
+// for one performer. These decisions never form part of model output.
+export const printedForm = z.string().min(1).max(64)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'·.‑-]*$/u)
+  .refine(v => v.trim() === v && v.split(" ").length <= 6);
+export const readingChoice = z.strictObject({ roleId, name: printedForm, spoken: note(96) });
+export type ReadingChoice = z.infer<typeof readingChoice>;
+// Leave space for roles and aliases on the private book document, even
+// when every saved form uses multibyte characters.
+export const maxReadingDecisions = 1024;
+export type Cast = z.infer<typeof castSchema> & { fits?: VoiceFit[]; readings?: ReadingChoice[] };
+
+// Only call on a cast with earlier audio. Before per-speaker decisions
+// existed the engine always spoke the printed form. Keep those words fixed
+// both when joining orders and when extending a single older recording.
+export function recordedReadings(cast: Cast) {
+  if (cast.readings) return cast.readings;
+  const names = cast.pronunciations.map(p => p.name).filter(name => printedForm.safeParse(name).success);
+  return cast.roles.flatMap(({ roleId }) => names.map(name => ({ roleId, name, spoken: name })))
+    .slice(0, maxReadingDecisions);
+}
 export type DirectorRequest = {
   model: ReturnType<typeof directorModel>;
   instructions: string;
@@ -121,14 +145,43 @@ function mergeCast(base: Cast, addition: Cast, code: Failure): Cast {
   }
   if (code === "invalid_output" && !roles.has("narrator")) throw new DirectorError(code);
   return parse(castSchema, {
-    roles: [...roles.values()], pronunciations: Array.from(readings, ([name, reading]) => ({ name, reading })),
+    roles: [...roles.values()],
+    // At capacity, leave surplus director suggestions out of the guide.
+    // Keep every existing reading. Conflicts and invalid inputs still fail.
+    pronunciations: Array.from(readings, ([name, reading]) => ({ name, reading }))
+      .slice(0, code === "invalid_output" ? maxPronunciations : undefined),
   }, code);
 }
 
 // Reuse the director's role, alias and pronunciation rules when combining takes.
 export function compatibleCast(base: Cast, addition: Cast): Cast | undefined {
   try {
-    return mergeCast(base, addition, "invalid_input");
+    const result = mergeCast(base, addition, "invalid_input");
+    if (base.readings || addition.readings) {
+      const heard = new Map<string, ReadingChoice>();
+      for (const cast of [base, addition]) {
+        for (const choice of recordedReadings(cast)) {
+          const key = JSON.stringify([choice.roleId, choice.name]);
+          const prior = heard.get(key);
+          if (prior && prior.spoken !== choice.spoken) return undefined;
+          heard.set(key, choice);
+        }
+      }
+      if (heard.size > maxReadingDecisions) return undefined;
+      result.readings = [...heard.values()];
+    }
+    if (!base.fits && !addition.fits) return result;
+    const fits = new Map<string, VoiceFit>();
+    for (const cast of [base, addition]) {
+      // Legacy recordings used the original voice. Never interleave them
+      // with differently adjusted audio of the same role.
+      for (const fit of cast.fits ?? cast.roles.map(({ roleId }) => ({ roleId, preset: "original" as const }))) {
+        const earlier = fits.get(fit.roleId);
+        if (earlier && earlier.preset !== fit.preset) return undefined;
+        fits.set(fit.roleId, fit);
+      }
+    }
+    return { ...result, fits: [...fits.values()] };
   } catch (error) {
     if (error instanceof DirectorError) return undefined;
     throw error;
@@ -179,6 +232,13 @@ Study viewpoint, register, recurring speakers, relationships, aliases and name r
 Return new roles and pronunciation notes only, plus existing roles gaining aliases. Use plain, compact notes.
 Keep a narrator with roleId narrator. Choose listed voices by language and style, distinct for leads where possible.
 Keep first-person narration and the viewpoint character's speech related. Never imitate an identifiable actor.
+Look for difficult names, lowercase invented words, magic, places, units and related forms. Use explicit
+glossaries, dialogue and consistent sound patterns in the text. For each reliable pronunciation, give the
+exact printed form as name and a short speakable respelling as reading. Mark syllables with hyphens.
+Keep one word per original word. No definitions, translation, instructions or expanded abbreviations.
+Prioritize recurring and difficult terms. Keep at most ${maxPronunciations} distinct readings across the entire cast.
+Skip typos, homographs with different readings, uncertain guesses and ordinary words. Do not use an
+entire sentence as a name. Preserve the readings already provided in the text.
 Use short lowercase ASCII roleIds. Reuse roleId and voiceId even if a speaker's name is revealed later.
 Never change a saved reading or invent an uncertain reading. Never supply replacement prose.\n` + performanceNotes;
 
@@ -201,7 +261,7 @@ export function apiDirector(apiKey: string): DirectorTransport {
 export async function apiResponse(apiKey: string, body: object) {
   if (!apiKey.trim()) throw new DirectorError("invalid_input");
   const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(180_000),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(providerTimeoutMs),
     headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }).catch(() => { throw new DirectorError("unknown"); });

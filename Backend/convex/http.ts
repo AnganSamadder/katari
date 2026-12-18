@@ -4,7 +4,7 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { catalogTransfersEnabled, digest, enabled, version, voicesFor } from "./config";
+import { audioReview, catalogTransfersEnabled, digest, enabled, version, voicesFor } from "./config";
 import { landmarks, related } from "./editions";
 import { uploadLimit } from "./localArchive";
 import { order, Planner, scripts, selection, validateSelection, type Order, type Selection } from "./planning";
@@ -80,6 +80,7 @@ async function estimate(ctx: ActionCtx, owner: string, input: Selection) {
   ]));
   const quote = {
     token, credits: result.credits, balance, reused: result.reused, total: input.passages.length,
+    audioReview: result.credits ? audioReview() : undefined,
     narrator: result.narrator ?? null, shared: !!result.parent, available, uploads: [...uploads].sort((a,b) => a - b),
     popular: popular && approved.has(popular) ? popular : null,
     voices: voices.map(({ voiceId, style }) => ({ voiceId, style })),
@@ -112,7 +113,8 @@ async function start(ctx: ActionCtx, owner: string, input: Order) {
   const previous = await ctx.runQuery(internal.jobs.existing, { owner, request, token });
   if (previous) return previous;
   const { quote, result, latest, config, keys, alternatives } = await estimate(ctx, owner, input);
-  if (quote.token !== token || quote.credits !== input.maxCredits) throw new ConvexError("stale");
+  if (quote.token !== token || quote.credits !== input.maxCredits || quote.audioReview !== input.audioReview)
+    throw new ConvexError("stale");
   if (!quote.available) throw new ConvexError("disabled");
   if (quote.balance < quote.credits) throw new ConvexError("insufficient_credits");
   const verified = await verifyText(input, quote.uploads);
@@ -130,6 +132,7 @@ async function start(ctx: ActionCtx, owner: string, input: Order) {
   }
   return await ctx.runMutation(internal.jobs.enqueue, {
     owner, request, token, work, language, model, total: quote.total, credits, latest, config,
+    audioReview: verified.audioReview,
     // Earlier clients approved casting with a title but did not disclose keeping it.
     title: verified.archiveConsent ? verified.title : undefined, archiveConsent: verified.archiveConsent,
     selection: await digest(JSON.stringify(["katari-selection-v1", language, input.chapters, input.passages.map(p => p.hash)])),

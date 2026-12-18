@@ -162,6 +162,7 @@ export function mixScene(
     }
   }
   let frames = 0;
+  let skippedTuning = false;
   const pieces = turns.map((turn, i) => {
     const p = profiles.get(turn.id);
     const end = turns[i + 1]?.cut ?? x.length;
@@ -169,9 +170,14 @@ export function mixScene(
     const offset = frames;
     requireThat(dry.length > 0);
     let data = dry;
-    if (p && !turn.protect && (p.pitch !== 1 || p.pace !== 1 || p.gain !== 0) && dry.length >= 2400) {
+    const needsTuning = p && (p.pitch !== 1 || p.pace !== 1 || p.gain !== 0);
+    if (needsTuning && (turn.protect || dry.length < 2400)) {
+      skippedTuning = true;
+    } else if (needsTuning) {
       const first = transpose(dry, p.pitch);
-      const y = pace(first, Math.round(dry.length / p.pace));
+      const target = Math.round(dry.length / p.pace);
+      const y = pace(first, target);
+      if (y.length !== target) skippedTuning = true;
       let peak = 1;
       for (const v of y) peak = Math.max(peak, Math.abs(v));
       const gain = Math.min(10 ** (p.gain / 20), 30000 / peak);
@@ -211,6 +217,7 @@ export function mixScene(
     pcm: new Uint8Array(audio.buffer),
     frames,
     timings: moved,
+    skippedTuning,
     edits: pieces.map((p) => ({
       role: p.role,
       source: p.start,
