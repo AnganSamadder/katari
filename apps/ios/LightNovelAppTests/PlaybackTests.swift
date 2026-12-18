@@ -155,6 +155,11 @@ final class PlaybackTests: XCTestCase {
     }
 
     func testChapterNumberRecoveryIsLocalToEachRun() {
+        var published = listeningBook(["Chapter 1", "4", "2", "Chapter 3"].map { ($0, ["A ferry."]) })
+        published.contentsStarts = [0, 2, 3]
+        XCTAssertEqual(published.listeningChapters.map(\.start), [0, 2, 3])
+        XCTAssertEqual(published.audiobookRange(containing: 1), 0..<2)
+        XCTAssertEqual(published.audiobookRange(containing: 2), 2..<3)
         let mixed = listeningBook(["Chapter 1", "2", "Chapter 3", "8", "Chapter 4"].map { ($0, ["They sailed."]) })
         XCTAssertEqual(mixed.listeningChapters.map(\.title), ["Chapter 1", "2", "Chapter 3", "Chapter 4"])
         let numbered = listeningBook(["Prologue: Night", "1", "Moon River", "Moon River", "2"].map { ($0, ["A ferry."]) })

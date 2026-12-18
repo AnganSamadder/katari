@@ -831,7 +831,6 @@ final class PlaybackCoordinator {
     @discardableResult
     private func seek(to index: Int, target: AudiobookTimeline.Target?, restartCurrent: Bool = false) -> Bool {
         guard edition.passages.indices.contains(index) else { return false }
-        let previous = position
         let reposition = index != position || restartCurrent || target != nil
         let resume = isPlaying && reposition
         // A line tap replaces the current utterance, not the audio session.
@@ -855,8 +854,8 @@ final class PlaybackCoordinator {
             if message == Self.positionSaveFailure { message = nil }
         }
         reachedBookEnd = false
-        if case .chapterEnd = sleepTimer,
-           target == nil || sleepBoundary(at: previous) != sleepBoundary(at: index) { clearSleep() }
+        if case let .chapterEnd(end) = sleepTimer,
+           target == nil || sleepBoundary(at: index) != end { clearSleep() }
         if reposition {
             if !isUsingAudiobook { timeline.audiobookTiming = nil }
             heldSpeech = .zero
@@ -873,12 +872,11 @@ final class PlaybackCoordinator {
               let first = clip.timings.first, !expireSleep() else { return }
         let target = min(clip.duration.nextDown, max(first.start, seconds))
         let passage = clip.timings.last(where: { $0.start <= target })?.passage ?? first.passage
-        let previousChapter = currentChapter
         if passage != position, !commitPosition(passage) {
             stopOutput(deactivate: true)
             return
         }
-        if case .chapterEnd = sleepTimer, currentChapter != previousChapter { clearSleep() }
+        if case let .chapterEnd(end) = sleepTimer, sleepBoundary(at: passage) != end { clearSleep() }
         playbackIntent += 1
         seekRevision += 1
         clipOffset = target
@@ -934,23 +932,17 @@ final class PlaybackCoordinator {
     }
 
     private func sleepBoundary(at passage: Int) -> Int? {
-        audiobookTimeline?.chapterEnd(at: passage) ?? edition.spokenChapterEnd(at: passage)
+        if let boundary = audiobookTimeline?.chapterEnd(at: passage) { return boundary }
+        if listeningChapters.current(at: passage) != nil {
+            return listeningChapters.first { $0.start > passage }?.start ?? edition.passages.endIndex
+        }
+        return edition.spokenChapterEnd(at: passage)
     }
 
     func sleepAtChapterEnd() {
-        guard edition.passages.indices.contains(position) else { return }
         // A chapter may span more than one publisher file. Stop at the next
         // destination the listener can choose, even across those internal splits.
-        let end: Int
-        if let boundary = audiobookTimeline?.chapterEnd(at: position) {
-            end = boundary
-        } else if currentChapter != nil {
-            end = listeningChapters.first { $0.start > position }?.start ?? edition.passages.endIndex
-        } else if let boundary = edition.spokenChapterEnd(at: position) {
-            end = boundary
-        } else {
-            return
-        }
+        guard edition.passages.indices.contains(position), let end = sleepBoundary(at: position) else { return }
         clearSleep()
         sleepTimer = .chapterEnd(end)
     }

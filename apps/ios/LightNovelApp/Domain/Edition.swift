@@ -227,7 +227,14 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
         // Test each run of bare numbers against its surrounding chapter headings.
         // A stray file number in a later chapter must not hide an earlier valid run.
         guard titled.contains(where: { ListeningChapter.number(in: $0.title) != nil }) else { return titled }
-        let numbered = titled.filter { !placeholder($0.title) || bareNumber($0.title) != nil }
+        // Ignore unlisted file numbers before testing the sequence. A split file
+        // called "4" must not invalidate a published "2" between chapters 1 and 3.
+        let listed = Set(contentsStarts ?? [])
+        let numbered = titled.filter { chapter in
+            if !placeholder(chapter.title) { return true }
+            guard bareNumber(chapter.title) != nil else { return false }
+            return listed.count < 2 || listed.contains(chapter.start)
+        }
         var result: [ListeningChapter] = []
         var index = 0
         while index < numbered.count {

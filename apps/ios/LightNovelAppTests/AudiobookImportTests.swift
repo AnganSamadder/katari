@@ -536,13 +536,14 @@ struct MacRecordingImportTests {
         #expect(FileManager.default.fileExists(atPath: source.path))
     }
 
-    @Test(arguments: [[], [0, 1, 2, 3]])
+    @Test(arguments: [[], [0, 1, 2, 3], [0, 3]])
     func importedChapterSleepAndScrubbingFollowTheMenuAcrossSplitDocuments(contents: [Int]) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var book = edition
         book.title = "Moon River, Volume 1"
         book.contentsStarts = contents
-        let labels = ["Chapter 1: Departure", "4", book.title, "Chapter 2: Return"]
+        let subsection = contents == [0, 3] ? "A named subsection" : "4"
+        let labels = ["Chapter 1: Departure", subsection, book.title, "Chapter 2: Return"]
         book.chapters = labels.enumerated().map { i, title in
             BookChapter(href: "\(i).xhtml", title: title, firstPassage: i)
         }
@@ -551,7 +552,7 @@ struct MacRecordingImportTests {
             book.passages[i].anchor.href = book.chapters[document].href
             book.passages[i].anchor.spineIndex = document
         }
-        #expect(book.listeningChapters.map(\.start) == [0, 3])
+        #expect(book.listeningChapters.map(\.start) == (contents == [0, 3] ? [0, 1, 3] : [0, 3]))
         #expect(AudiobookScope.chapter.range(book, at: 1) == 0..<3)
         let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
         try await add(0..<5, to: library, book: book)
@@ -569,6 +570,17 @@ struct MacRecordingImportTests {
         player.seekAudiobook(toFrame: 24_000, in: clock.id)
         #expect(player.sleepTimer == .chapterEnd(3))
         player.seekAudiobook(toFrame: 36_000, in: clock.id)
+        #expect(player.sleepTimer == nil)
+        // A loaded clip takes the in-place seek path rather than loading a new part.
+        try #require(player.seekAudiobook(toFrame: 0, in: clock.id))
+        player.play()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while player.isLoadingAudiobook && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(player.currentClip != nil)
+        player.sleepAtChapterEnd()
+        try #require(player.seekAudiobook(toFrame: 12_000, in: clock.id))
+        #expect(player.sleepTimer == .chapterEnd(3))
+        try #require(player.seekAudiobook(toFrame: 36_000, in: clock.id))
         #expect(player.sleepTimer == nil)
     }
 
