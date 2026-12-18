@@ -107,7 +107,7 @@ struct PremiumChapterQuote: Equatable, Sendable {
         }
         guard chunks.count <= 12 else { throw PremiumQuoteError.chapterLimit }
         let attempted = !history.attempts.subtracting(cachedBytesByRequest.keys).isDisjoint(with: possibleAttempts)
-        let quote = Self(editionID: edition.id, bookTitle: edition.title, language: language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
+        let quote = Self(editionID: edition.id, bookTitle: edition.narrationTitle, language: language, hasRecordedAttempt: attempted, chapter: (chapter ?? 0) + 1, title: chapter.map { edition.chapters[$0].title },
                     passages: range, chunks: chunks, voice: voice, model: model, cachedBytesByRequest: cachedBytesByRequest,
                     resolvedRequestIDs: requestIDs)
         guard quote.cachedRequestIDs.isSubset(of: quote.requestIDs) else { throw PremiumReservationError.stale }

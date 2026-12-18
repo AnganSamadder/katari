@@ -536,6 +536,41 @@ struct MacRecordingImportTests {
         #expect(FileManager.default.fileExists(atPath: source.path))
     }
 
+    @Test func importedChapterSleepAndScrubbingFollowTheMenuAcrossSplitDocuments() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = edition
+        book.title = "Moon River, Volume 1"
+        book.contentsStarts = []
+        let labels = ["Chapter 1: Departure", "4", book.title, "Chapter 2: Return"]
+        book.chapters = labels.enumerated().map { i, title in
+            BookChapter(href: "\(i).xhtml", title: title, firstPassage: i)
+        }
+        for i in book.passages.indices {
+            let document = min(i, 3)
+            book.passages[i].anchor.href = book.chapters[document].href
+            book.passages[i].anchor.spineIndex = document
+        }
+        #expect(book.listeningChapters.map(\.start) == [0, 3])
+        #expect(AudiobookScope.chapter.range(book, at: 1) == 0..<3)
+        let library = AudiobookLibrary(directory: index, files: AudiobookFiles(directory: downloads))
+        try await add(0..<5, to: library, book: book)
+        let entry = try #require(library.entries(for: book).first)
+        try #require(library.select(entry, edition: book))
+        let recording = try #require(library.selectedRecording(for: book))
+        let clock = try #require(AudiobookTimeline(recording, edition: book))
+        #expect(clock.bounds(.chapter, at: 1) == 0..<36_000)
+        let player = PlaybackCoordinator(edition: book, position: 0, output: PlaybackTests.Output(),
+                                         selectVoice: { nil }, savePosition: { _ in true })
+        defer { player.close() }
+        player.restoreAudiobook(timeline: clock, loader: library.loader(entry, edition: book, api: AudiobookAPI(service: Offline())))
+        player.sleepAtChapterEnd()
+        #expect(player.sleepTimer == .chapterEnd(3))
+        player.seekAudiobook(toFrame: 24_000, in: clock.id)
+        #expect(player.sleepTimer == .chapterEnd(3))
+        player.seekAudiobook(toFrame: 36_000, in: clock.id)
+        #expect(player.sleepTimer == nil)
+    }
+
     @Test func joiningAdjacentFilesPreservesBoundariesAndSeeksAcrossPartsWithoutPlayingWhilePaused() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var book = edition

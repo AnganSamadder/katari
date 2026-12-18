@@ -2,6 +2,7 @@ import Foundation
 
 /// Publication facts are independent of the rendition and the reader's saved locations.
 struct BookInformation: Codable, Hashable, Sendable {
+    var publisherTitle: String?
     var subtitle = ""
     var series = ""
     var volume = ""

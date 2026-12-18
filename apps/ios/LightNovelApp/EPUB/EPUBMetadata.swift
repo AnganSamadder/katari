@@ -33,6 +33,7 @@ struct EPUBMetadata {
         let main = titles.first { refinements($0, "title-type").contains("main") }
             ?? titles.first { refinements($0, "title-type").isEmpty } ?? titles.first
         title = main?.metadataText ?? "Untitled"
+        info.publisherTitle = title
         info.titleFileAs = main.flatMap(fileAs)
         let tag = (values("language").first { $0.lowercased() != "und" } ?? "und")
             .replacingOccurrences(of: "_", with: "-")

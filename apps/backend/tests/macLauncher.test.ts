@@ -1,9 +1,39 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { importBook, sha } from "../personal/book";
+import { seriesKey } from "../personal/series";
+
+test.runIf(process.env.KATARI_TEST_MAC_IMPORT === "1")("EPUB metadata upgrades preserve series-v1 and keep filenames local", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "katari metadata "));
+  try {
+    const fixture = fileURLToPath(new URL("../../../fixtures/narration/PaperFerry-en.epub", import.meta.url));
+    execFileSync("unzip", ["-q", fixture], { cwd });
+    const opf = join(cwd, "EPUB/content.opf");
+    const original = readFileSync(opf, "utf8");
+    const variant = async (name: string, titles: string) => {
+      writeFileSync(opf, original.replace("<dc:title>The Paper Ferry</dc:title>", titles)
+        .replace("<dc:creator>Katari</dc:creator>", '<dc:creator>Katari</dc:creator>' +
+          '<dc:creator id="art">River Lee</dc:creator><meta refines="#art" property="role">ill</meta>'));
+      execFileSync("zip", ["-q0", name, "mimetype"], { cwd });
+      execFileSync("zip", ["-qr", name, "META-INF", "EPUB"], { cwd });
+      return importBook(join(cwd, name), { scope: "book", from: 0, model: "gpt-6.3-astra" });
+    };
+    const book = await variant("numbered.epub", '<dc:title>Crossings, Vol. 2</dc:title>' +
+      '<dc:title id="main">The Ferry, Vol. 1</dc:title><meta refines="#main" property="title-type">main</meta>');
+    expect(seriesKey(book)).toBe(sha(JSON.stringify(["series-v1", "en", "series", "katari, river lee", "crossings"])));
+    const unnamed = await variant("Private_Notes_Vol._1.epub", "");
+    expect(unnamed.title).toBe("Untitled");
+    expect(unnamed.series).toBeUndefined();
+    expect(seriesKey(unnamed)).toBe(sha(JSON.stringify(["series-v1", "en", "book", unnamed.work])));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("the Mac launcher uses the selected iOS archive origin without executing local settings", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "katari launcher ")));

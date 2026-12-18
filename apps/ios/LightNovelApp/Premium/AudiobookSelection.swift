@@ -54,7 +54,7 @@ struct AudiobookSelection: Sendable, Equatable {
         work = Self.workID(edition)
         self.range = range
         self.language = language
-        title = edition.title
+        title = edition.narrationTitle
         self.texts = texts
         self.model = model
         self.narrator = narrator
@@ -102,7 +102,11 @@ extension Edition {
     /// ask for a whole chapter or seek across the publisher's page breaks.
     var audiobookChapterStarts: [Int] {
         if let starts = contentsStarts {
-            return starts.count > 1 ? starts : []
+            if starts.count > 1 { return starts }
+            // Without a useful contents list, the chapter menu may still recover
+            // numbered headings across several otherwise anonymous documents.
+            let recovered = listeningChapters.map(\.start)
+            return recovered.count > 1 ? recovered : []
         }
         // Pre-contents indexes hold the resolved titles only. In a book with
         // numbered chapter headings, ignore running titles and section numbers.

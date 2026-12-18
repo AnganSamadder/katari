@@ -103,6 +103,13 @@ struct Edition: Codable, Hashable, Sendable, Identifiable {
         narrationIdentity ?? NarrationIdentity(title: title, author: author, language: language)
     }
 
+    /// Indexes from before BookInformation used only OPF titles. Newer shelf
+    /// labels can include a local filename, so require a known publisher title.
+    var narrationTitle: String {
+        guard let information else { return title }
+        return information.publisherTitle ?? "Untitled"
+    }
+
     var needsRenditionUpdate: Bool { (renditionVersion ?? 0) < EPUBImporter.renditionVersion }
 
     func spokenChapterIndex(at position: Int) -> Int? {

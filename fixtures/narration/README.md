@@ -29,3 +29,5 @@ Use the same text and loudness for three readings in each language. Compare the 
 Record the preferred version, speaker mistakes, missing or repeated words, pronunciation errors, audible joins, largest highlight drift and actual provider cost. Keep the best performance for a longer fatigue test. A quality winner still needs to pass the text and timing checks.
 
 [Expected roles](expected-roles.json) gives the hand-labeled answer by paragraph ID, with exact display and spoken strings. The revised version inserts the `bell` paragraph after `p4`. Keep this key out of the director’s input when evaluating automatic attribution. It deliberately omits provider voice IDs so the pilot can audition licensed candidates that are actually available.
+
+On a Mac with the iOS packages resolved, run `KATARI_TEST_MAC_IMPORT=1 npm run ci` from the repository root to include the Swift importer. The test edits temporary copies of the English fixture to check series continuity and filename privacy without contacting a provider.

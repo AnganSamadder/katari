@@ -481,6 +481,15 @@ extension EPUBImportTests {
         XCTAssertEqual(edition.title, "Ferry Tales Vol. 02")
         XCTAssertEqual(edition.information?.series, "Ferry Tales")
         XCTAssertEqual(edition.information?.volume, "2")
+        var previous = edition
+        previous.narrationIdentity = nil
+        previous.information?.publisherTitle = nil
+        for copy in [edition, previous] {
+            let selection = try AudiobookSelection(edition: copy, range: 0..<1)
+            XCTAssertEqual(selection.title, "Untitled")
+            let quote = try await PremiumChapterQuote.estimate(edition: copy, position: 0, voice: "V", model: .flash)
+            XCTAssertEqual(quote.bookTitle, "Untitled")
+        }
     }
 
     func testFilenameCanSupplyMissingVolumeOnlyWhenItMatchesTheWork() async throws {
